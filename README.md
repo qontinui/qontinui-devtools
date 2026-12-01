@@ -1,6 +1,6 @@
 # Qontinui DevTools
 
-> Sophisticated analysis, debugging, and diagnostic tools for the Qontinui automation ecosystem
+> Static-analysis, debugging, and diagnostic tools for the Qontinui codebase
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
@@ -9,7 +9,7 @@
 
 ## Overview
 
-Qontinui DevTools is a comprehensive suite of analysis and debugging tools designed to detect, diagnose, and prevent common issues in the Qontinui automation framework. Built from real-world debugging experiences, it provides powerful static analysis, runtime monitoring, and testing utilities.
+Qontinui is a **software factory**: AI agents develop software autonomously and in parallel against a digital twin of the software-development process, governed by served policy, gates and evidence. Code produced at that pace needs objective, machine-readable quality signals, and Qontinui DevTools is a suite of analysis and debugging tools that provides them: it detects, diagnoses and helps prevent structural and concurrency problems (import cycles, god classes, coupling, race conditions) in Qontinui's Python code. Built from real-world debugging experiences, it offers static analysis, runtime monitoring, and testing utilities. Its mock HAL components support hardware-free testing of the [`qontinui`](https://github.com/qontinui/qontinui) GUI-automation library, the project's origin capability.
 
 ### Key Features
 
@@ -28,7 +28,7 @@ Qontinui DevTools is a comprehensive suite of analysis and debugging tools desig
 DevTools is maintained separately from the main Qontinui repositories to:
 - Keep production code lean (no heavy dev dependencies)
 - Allow independent versioning and release cycles
-- Enable reuse across multiple Qontinui projects
+- Enable reuse across multiple Qontinui repositories
 - Support experimental features without production impact
 
 ## Quick Start
