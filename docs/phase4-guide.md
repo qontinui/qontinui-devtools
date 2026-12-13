@@ -964,7 +964,6 @@ def full_analysis(project_path):
 
 - [GitHub Issues](https://github.com/qontinui/qontinui-devtools/issues)
 - [Documentation](https://qontinui-devtools.readthedocs.io)
-- [Discussions](https://github.com/qontinui/qontinui-devtools/discussions)
 
 ---
 

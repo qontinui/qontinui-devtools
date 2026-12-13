@@ -662,7 +662,6 @@ qontinui-devtools analyze .
 
 - Documentation: https://qontinui-devtools.readthedocs.io
 - Issues: https://github.com/qontinui/qontinui-devtools/issues
-- Discussions: https://github.com/qontinui/qontinui-devtools/discussions
 
 ## Examples
 

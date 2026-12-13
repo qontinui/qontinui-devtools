@@ -410,7 +410,6 @@ Licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-
 ## Support
 
 - [Issue Tracker](https://github.com/qontinui/qontinui-devtools/issues)
-- [Discussions](https://github.com/qontinui/qontinui-devtools/discussions)
 - [Documentation](https://qontinui-devtools.readthedocs.io)
 - Email: support@qontinui.dev
 

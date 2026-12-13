@@ -524,7 +524,6 @@ on_failure:
 
 - 📚 [Full Documentation](../ci-integration.md)
 - 🚀 [Quick Start Guide](QUICK_START.md)
-- 💬 [GitHub Discussions](https://github.com/qontinui/qontinui-devtools/discussions)
 - 🐛 [Report Issues](https://github.com/qontinui/qontinui-devtools/issues)
 - 📧 Email: support@qontinui.com
 

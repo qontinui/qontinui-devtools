@@ -302,7 +302,6 @@ qontinui-devtools import check /path/to/your/project
 - **Command Help**: `qontinui-devtools <command> --help`
 - **Documentation**: [docs/](docs/)
 - **Issues**: [GitHub Issues](https://github.com/qontinui/qontinui-devtools/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/qontinui/qontinui-devtools/discussions)
 
 ## Tips and Tricks
 

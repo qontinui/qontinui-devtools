@@ -349,7 +349,6 @@ Once set up, you automatically get:
 ## Need Help?
 
 - 📚 [Full Documentation](../ci-integration.md)
-- 💬 [GitHub Discussions](https://github.com/qontinui/qontinui-devtools/discussions)
 - 🐛 [Report Issues](https://github.com/qontinui/qontinui-devtools/issues)
 - 📧 Email: support@qontinui.com
 
