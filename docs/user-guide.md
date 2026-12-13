@@ -884,4 +884,4 @@ for cycle in cycles:
 
 **Version:** 0.1.0
 **Last Updated:** 2025-10-28
-**License:** MIT
+**License:** AGPL-3.0-or-later

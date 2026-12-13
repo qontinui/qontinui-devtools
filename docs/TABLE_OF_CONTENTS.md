@@ -303,7 +303,7 @@ Version history and release notes.
 - Links
 
 ### License (`../LICENSE`)
-MIT License
+GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)
 
 ### Implementation Summary (`../IMPLEMENTATION_SUMMARY.md`)
 Detailed summary of current implementation.
@@ -444,10 +444,9 @@ All Documentation
 - **Documentation:** https://qontinui-devtools.readthedocs.io
 - **PyPI:** https://pypi.org/project/qontinui-devtools/
 - **Issues:** https://github.com/qontinui/qontinui-devtools/issues
-- **Discussions:** https://github.com/qontinui/qontinui-devtools/discussions
 
 ---
 
 **Version:** 0.1.0  
 **Last Updated:** 2025-10-28  
-**License:** MIT
+**License:** AGPL-3.0-or-later

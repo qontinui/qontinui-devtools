@@ -577,7 +577,6 @@ poetry install
 
 - **Documentation**: [docs/](docs/)
 - **Issues**: [GitHub Issues](https://github.com/qontinui/qontinui-devtools/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/qontinui/qontinui-devtools/discussions)
 - **Contributing Guide**: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Code of Conduct
@@ -586,7 +585,7 @@ Please be respectful and constructive in all interactions. See [CODE_OF_CONDUCT.
 
 ## License
 
-By contributing to qontinui-devtools, you agree that your contributions will be licensed under the MIT License.
+This project is licensed under `AGPL-3.0-or-later`, and non-trivial contributions are made under the qontinui CLA, as the "License & CLA" section of [CONTRIBUTING.md](CONTRIBUTING.md) sets out.
 
 ---
 

@@ -755,12 +755,10 @@ poetry version major  # 0.1.0 -> 1.0.0
 
 - **Documentation:** https://qontinui-devtools.readthedocs.io
 - **Issues:** https://github.com/qontinui/qontinui-devtools/issues
-- **Discussions:** https://github.com/qontinui/qontinui-devtools/discussions
 
 ### Contact
 
-- **GitHub Issues:** For bugs and feature requests
-- **Discussions:** For questions and general discussion
+- **GitHub Issues:** For bugs, feature requests and questions
 - **Email:** dev@qontinui.com
 
 ---
@@ -778,4 +776,4 @@ Thank you for contributing to Qontinui DevTools!
 
 **Version:** 0.1.0
 **Last Updated:** 2025-10-28
-**License:** MIT
+**License:** AGPL-3.0-or-later

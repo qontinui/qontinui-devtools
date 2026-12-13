@@ -246,10 +246,11 @@ Start strict from day one:
 
 - 📚 [Main Documentation](../ci-integration.md)
 - 🚀 [Quick Start](QUICK_START.md)
-- 💬 [GitHub Discussions](https://github.com/qontinui/qontinui-devtools/discussions)
 - 🐛 [Report Issues](https://github.com/qontinui/qontinui-devtools/issues)
 
 ## Contributing
+
+Outside pull requests are not accepted at present (see [CONTRIBUTING.md](../../CONTRIBUTING.md)). The steps below are the ones that apply if outside contributions open.
 
 Found a better way to integrate? Have an example for a new platform?
 
@@ -266,8 +267,8 @@ We welcome contributions for:
 
 ## License
 
-All examples in this directory are provided under the MIT License.
-Feel free to copy, modify, and use them in your projects!
+The examples in this directory are covered by the repository's `AGPL-3.0-or-later` licence (see [LICENSE](../../LICENSE)).
+You may copy, modify, and use them under its terms.
 
 ---
 

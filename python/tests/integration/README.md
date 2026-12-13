@@ -486,4 +486,4 @@ For issues with integration tests:
 
 ## License
 
-MIT License - Same as qontinui-devtools main project
+AGPL-3.0-or-later - Same as qontinui-devtools main project

@@ -361,4 +361,4 @@ See main project documentation for contribution guidelines.
 
 ## License
 
-MIT License - See main project LICENSE file.
+AGPL-3.0-or-later - See main project LICENSE file.
