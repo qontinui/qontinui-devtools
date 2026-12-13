@@ -766,7 +766,7 @@ poetry version major  # 0.1.0 -> 1.0.0
 ## Recognition
 
 Contributors are recognized in:
-- CONTRIBUTORS.md file
+- `CONTRIBUTORS` file
 - GitHub contributors page
 - Release notes
 

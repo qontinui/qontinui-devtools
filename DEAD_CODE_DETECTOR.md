@@ -485,7 +485,7 @@ class DeadCode:
 
 ## Contributing
 
-Contributions are welcome! Areas for improvement:
+Outside pull requests are not accepted at present (see [CONTRIBUTING.md](CONTRIBUTING.md)). Areas for improvement:
 
 1. **Better dynamic detection**: Handle `getattr()`, decorators, etc.
 2. **Configuration files**: Support for `.deadcoderc` config

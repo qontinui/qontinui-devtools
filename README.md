@@ -362,7 +362,7 @@ poetry run ruff format --check python/ && poetry run ruff check python/ && poetr
 
 ### Contributing
 
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Outside pull requests are not accepted at present. Bug reports are welcome as [GitHub issues](https://github.com/qontinui/qontinui-devtools/issues); see [CONTRIBUTING.md](CONTRIBUTING.md) for how to report one and for the terms that would apply if outside contributions open.
 
 ## Test Coverage
 
