@@ -44,9 +44,9 @@ colorama = "^0.4.6"
 pillow = ">=13,<14"
 aiohttp = "^3.9.1"
 # No extras = ["ml"]: core's ML stack (torch, easyocr, ultralytics, ...) is an optional extra and
-# devtools imports none of it. To restore it, request the extra AND declare core's cu128 source:
+# devtools imports none of it. To restore it, request the extra AND declare core's CUDA source:
 #   qontinui = {path = "../qontinui", extras = ["ml"]}
-#   [[tool.poetry.source]] name = "pytorch-cu128", url = "https://download.pytorch.org/whl/cu128", priority = "explicit"
+#   [[tool.poetry.source]] name = "pytorch-cuda", url = "https://download.pytorch.org/whl/cu132", priority = "explicit"
 qontinui = {path = "../qontinui"}
 qontinui-schemas = {path = "../qontinui-schemas"}
 
