@@ -258,6 +258,10 @@ class RaceConditionDetector:
                 # No unprotected writes, likely safe
                 continue
 
+            # Creating a lock is no race, unless a check decides whether to create it
+            if not patterns and self._holds_lock(state, context):
+                continue
+
             # Calculate severity
             severity = calculate_severity(
                 state_name=state.name,
@@ -265,6 +269,8 @@ class RaceConditionDetector:
                 accesses=accesses,
                 locks=context.locks,
             )
+            if patterns and severity == "low":
+                severity = "medium"  # A fault even if every write is locked
 
             # Build description
             description = self._build_description(state, accesses, context)
@@ -328,6 +334,22 @@ class RaceConditionDetector:
 
         return accesses
 
+    @staticmethod
+    def _holds_lock(state: SharedState, context: AnalysisContext) -> bool:
+        """Check if the variable is where a lock is kept."""
+        for lock in context.locks:
+            if lock.name != state.name:
+                continue
+            if state.type == "module_global":
+                if lock.scope == "module":
+                    return True
+            elif lock.scope in ("class", "instance") and (
+                lock.class_name == state.class_name
+                or state.inferred_type in {"NoneType", *LOCK_TYPES}
+            ):
+                return True
+        return False
+
     def _build_description(
         self, state: SharedState, accesses: list[StateAccess], context: AnalysisContext
     ) -> str:
@@ -386,7 +408,7 @@ class RaceConditionDetector:
         python_files: list[Any] = []
         for file_path in self.root_path.rglob("*.py"):
             # Only what is below the root counts, not the directory it lives in
-            relative_path = str(file_path.relative_to(self.root_path))
+            relative_path = "/" + file_path.relative_to(self.root_path).as_posix()
             if any(pattern in relative_path for pattern in self.exclude_patterns):
                 continue
             python_files.append(file_path)

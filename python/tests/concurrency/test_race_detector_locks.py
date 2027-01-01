@@ -160,6 +160,85 @@ PROTECTED = {
                 _lock.acquire()
                 _data[key] = 1
     """,
+    "write lock": """
+        with session.write_lock():
+            _data[key] = 1
+    """,
+    "result kept in a variable": """
+        ok = _lock.acquire(timeout=1)
+        if ok:
+            _data[key] = 1
+            _lock.release()
+    """,
+    "return unless the kept result is true": """
+        ok = _lock.acquire(timeout=1)
+        if not ok:
+            return
+        _data[key] = 1
+        _lock.release()
+    """,
+    "return unless acquired and something else": """
+        if not _lock.acquire(False) or not key:
+            return
+        _data[key] = 1
+    """,
+    "loop until acquired": """
+        while not _lock.acquire(timeout=1):
+            session.wait()
+        _data[key] = 1
+        _lock.release()
+    """,
+    "loop left once acquired": """
+        while True:
+            if _lock.acquire(False):
+                break
+        _data[key] = 1
+        _lock.release()
+    """,
+    "blocking acquire whose result is kept": """
+        ok = _lock.acquire()
+        _data[key] = 1
+        _lock.release()
+    """,
+    "acquire(1)": """
+        _lock.acquire(1)
+        _data[key] = 1
+        _lock.release()
+    """,
+    "acquired in every case": """
+        match key:
+            case 1:
+                _lock.acquire()
+            case _:
+                _lock.acquire()
+        _data[key] = 1
+    """,
+    "handler, when only else releases": """
+        _lock.acquire()
+        try:
+            session.send()
+        except OSError:
+            _data[key] = 1
+            _lock.release()
+        else:
+            _lock.release()
+    """,
+    "return out of an inner lock after a release": """
+        _lock.acquire()
+        with _other_lock:
+            if not key:
+                _lock.release()
+                return
+        _data[key] = 1
+        _lock.release()
+    """,
+    "continue out of an inner lock": """
+        with _lock:
+            for k in key:
+                with _other_lock:
+                    continue
+            _data[key] = 1
+    """,
 }
 
 
@@ -355,7 +434,120 @@ UNPROTECTED = {
         _lock.release()
         _data[key] = 1
     """,
+    "after break through a finally that releases": """
+        _lock.acquire()
+        while True:
+            try:
+                break
+            finally:
+                _lock.release()
+        _data[key] = 1
+    """,
+    "next round after continue through a finally that releases": """
+        _lock.acquire()
+        for k in key:
+            _data[k] = 1
+            try:
+                continue
+            finally:
+                _lock.release()
+    """,
+    "after a break out of with": """
+        while True:
+            with _lock:
+                break
+        _data[key] = 1
+    """,
+    "after an error suppressed past a release": """
+        _lock.acquire()
+        with suppress(OSError):
+            _lock.release()
+            session.send()
+            _lock.acquire()
+        _data[key] = 1
+    """,
+    "after a suppressed raise": """
+        _lock.acquire()
+        with suppress(OSError):
+            _lock.release()
+            raise OSError
+        _data[key] = 1
+    """,
+    "kept result is false": """
+        ok = _lock.acquire(timeout=1)
+        if ok:
+            _lock.release()
+        else:
+            _data[key] = 1
+    """,
+    "kept result is not tested": """
+        ok = _lock.acquire(timeout=1)
+        _data[key] = 1
+    """,
+    "variable assigned again": """
+        ok = _lock.acquire(timeout=1)
+        ok = True
+        if ok:
+            _data[key] = 1
+    """,
+    "variable changed in place": """
+        ok = _lock.acquire(timeout=1)
+        ok |= True
+        if ok:
+            _data[key] = 1
+    """,
+    "kept result after a release": """
+        ok = _lock.acquire(timeout=1)
+        if ok:
+            _lock.release()
+        if ok:
+            _data[key] = 1
+    """,
+    "acquired or something else": """
+        if _lock.acquire(False) or key:
+            _data[key] = 1
+    """,
+    "body of a loop until acquired": """
+        while not _lock.acquire(timeout=1):
+            _data[key] = 1
+    """,
+    "acquire in an assertion, which python -O removes": """
+        assert _lock.acquire()
+        _data[key] = 1
+    """,
+    "timeout=-1, which not every lock takes for no limit": """
+        _lock.acquire(timeout=-1)
+        _data[key] = 1
+    """,
+    "reader side of a lock": """
+        with session.gen_rlock():
+            _data[key] = 1
+    """,
 }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "not_locked",
+        "release_lock",
+        "check_lock",
+        "shared_lock",
+        "rd_lock",
+        "rdlock",
+        "read_lock",
+        "no_lock",
+        "deadlock",
+        "warlock",
+        "unlock",
+        "block",
+        "clock",
+    ],
+)
+def test_names_that_are_not_locks(tmp_path: Path, name: str) -> None:
+    """Only the name of an exclusive lock counts as one."""
+    (race,) = analyze_body(tmp_path, f"with session.{name}:\n    _data[key] = 1")
+    assert race.severity in ("critical", "high")
 
 
 @pytest.mark.parametrize("body", UNPROTECTED.values(), ids=UNPROTECTED.keys())
@@ -525,6 +717,19 @@ if not _data:
         _data.update(a=1)
 return _data
 """
+COPY_CHECKED_OUTSIDE = """
+value = _data.get(key)
+if value is None:
+    with _lock:
+        _data[key] = 1
+"""
+COPY_NOT_CHECKED = """
+value = _data.get(key)
+value = session
+if value is None:
+    with _lock:
+        _data[key] = 1
+"""
 CHECKED_INSIDE_ONLY = """
 session.log(_data)
 with _lock:
@@ -537,9 +742,17 @@ with _lock:
     [
         (DOUBLE_CHECKED, [["double-checked-locking"]]),
         (CHECKED_OUTSIDE_ONLY, [["check-then-act"]]),
+        (COPY_CHECKED_OUTSIDE, [["check-then-act"]]),
+        (COPY_NOT_CHECKED, []),
         (CHECKED_INSIDE_ONLY, []),
     ],
-    ids=["double-checked", "checked outside only", "no check"],
+    ids=[
+        "double-checked",
+        "checked outside only",
+        "copy checked outside",
+        "copy replaced before the check",
+        "no check",
+    ],
 )
 def test_patterns_with_every_write_locked(
     tmp_path: Path, body: str, patterns: list[list[str]]
@@ -547,6 +760,83 @@ def test_patterns_with_every_write_locked(
     """A check without the lock is at fault even if the write holds it."""
     races = analyze_body(tmp_path, body)
     assert [race.patterns_detected for race in races] == patterns
+    assert all(race.severity in ("medium", "high", "critical") for race in races)
+
+
+HOLDERS = {
+    "module": """
+import threading
+_guard = None
+
+def init():
+    global _guard
+    _guard = threading.Lock()
+""",
+    "class": """
+import threading
+
+class Store:
+    _guard = None
+
+    def init(self):
+        Store._guard = threading.Lock()
+""",
+}
+
+
+@pytest.mark.parametrize("source", HOLDERS.values(), ids=HOLDERS.keys())
+def test_name_that_holds_a_lock_is_not_reported(tmp_path: Path, source: str) -> None:
+    """The lock itself is not the state that it protects."""
+    (tmp_path / "holder.py").write_text(source)
+    assert RaceConditionDetector(tmp_path / "holder.py").analyze() == []
+    # The same code is a race if the value is no lock
+    (tmp_path / "other.py").write_text(source.replace("threading.Lock()", "object()"))
+    assert len(RaceConditionDetector(tmp_path / "other.py").analyze()) == 1
+
+
+def test_local_lock_does_not_hide_a_global_of_the_same_name(tmp_path: Path) -> None:
+    """A lock in a local variable says nothing about the module's variable."""
+    source = """
+import threading
+_data = None
+
+def init():
+    global _data
+    _data = object()
+
+def other():
+    _data = threading.Lock()
+    return _data
+"""
+    assert len(analyze(tmp_path, source)) == 1
+
+
+def test_state_created_in_a_loop_is_reported_once(tmp_path: Path) -> None:
+    """A loop that is analyzed twice defines its variables once."""
+    source = """
+import threading
+_lock = threading.Lock()
+_lock.acquire()
+for _ in range(2):
+    _data = {}
+    _lock.release()
+
+def update(key):
+    _data[key] = 1
+"""
+    assert len(analyze(tmp_path, source)) == 1
+
+
+def test_exclude_pattern_matches_a_directory_at_the_root(tmp_path: Path) -> None:
+    """A pattern with slashes matches at every level, the first included."""
+    source = "_data = {}\n\ndef update(key):\n    _data[key] = 1\n"
+    for directory in ("tests", "app/tests", "contests"):
+        (tmp_path / directory).mkdir(parents=True)
+        (tmp_path / directory / "module.py").write_text(source)
+
+    detector = RaceConditionDetector(tmp_path, exclude_patterns=["/tests/"])
+    (race,) = detector.analyze()
+    assert race.shared_state.file_path == str(tmp_path / "contests" / "module.py")
 
 
 def test_pattern_does_not_span_functions(tmp_path: Path) -> None:

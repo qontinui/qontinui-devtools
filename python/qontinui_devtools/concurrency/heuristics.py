@@ -285,17 +285,17 @@ def suggest_fix(
             "Even a single unprotected write can cause data corruption."
         )
 
+    # A check made outside the lock that the write takes
+    elif is_check_then_act_pattern(accesses):
+        suggestions.append(
+            f"Check '{state_name}' under the same lock as the write that follows."
+        )
+
     # Medium severity
     elif severity == "medium":
         suggestions.append(
             f"Consider using a thread-safe data structure for '{state_name}' "
             "(e.g., queue.Queue) or add read locks."
-        )
-
-    # A check made outside the lock that the write takes
-    elif is_check_then_act_pattern(accesses):
-        suggestions.append(
-            f"Check '{state_name}' under the same lock as the write that follows."
         )
 
     # Check for alternatives
