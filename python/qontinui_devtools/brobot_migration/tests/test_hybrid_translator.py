@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     MockUsage,
     TestFile,
     TestMethod,
     TestType,
 )
-from qontinui.test_migration.execution.hybrid_test_translator import (
+from qontinui_devtools.brobot_migration.execution.hybrid_test_translator import (
     HybridTestTranslator,
     TranslationResult,
 )

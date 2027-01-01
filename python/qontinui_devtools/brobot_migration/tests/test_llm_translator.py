@@ -8,13 +8,13 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     MockUsage,
     TestFile,
     TestMethod,
     TestType,
 )
-from qontinui.test_migration.translation.llm_test_translator import (
+from qontinui_devtools.brobot_migration.translation.llm_test_translator import (
     LLMTestTranslator,
     LLMTranslationResult,
     MockLLMClient,
@@ -359,7 +359,7 @@ This translation preserves the test intent.
         assert isinstance(result, LLMTranslationResult)
         assert result.translated_code is not None
 
-    @patch("qontinui.test_migration.translation.llm_test_translator.json.loads")
+    @patch("qontinui_devtools.brobot_migration.translation.llm_test_translator.json.loads")
     def test_parse_invalid_json_response(self, mock_json_loads: Any) -> None:
         """Test handling of invalid JSON response."""
         mock_json_loads.side_effect = json.JSONDecodeError("Invalid JSON", "", 0)

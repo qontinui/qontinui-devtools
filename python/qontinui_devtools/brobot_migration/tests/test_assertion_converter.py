@@ -2,7 +2,7 @@
 Unit tests for AssertionConverter.
 """
 
-from qontinui.test_migration.translation.assertion_converter import AssertionConverter
+from qontinui_devtools.brobot_migration.translation.assertion_converter import AssertionConverter
 
 
 class TestAssertionConverter:

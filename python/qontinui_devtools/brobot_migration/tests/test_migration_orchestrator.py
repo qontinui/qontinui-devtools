@@ -98,10 +98,10 @@ public class SampleTest {
         assert orchestrator.config.preserve_structure is True
         assert orchestrator.config.enable_mock_migration is True
 
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.BrobotTestScanner")
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.TestClassifier")
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.HybridTestTranslator")
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.PytestRunner")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.TestClassifier")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
     def test_migrate_test_suite_success(
         self,
         mock_runner: Any,
@@ -162,7 +162,7 @@ public class SampleTest {
         assert len(orchestrator.migration_state["migrated_tests"]) == 1
         assert len(orchestrator.migration_state["failed_migrations"]) == 0
 
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
     def test_migrate_test_suite_no_tests_found(
         self, mock_scanner: Any, orchestrator: Any, temp_directories: Any
     ) -> None:
@@ -180,9 +180,9 @@ public class SampleTest {
         assert results.passed_tests == 0
         assert results.failed_tests == 0
 
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.BrobotTestScanner")
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.TestClassifier")
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.HybridTestTranslator")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.TestClassifier")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
     def test_migrate_test_suite_translation_failure(
         self,
         mock_translator: Any,
@@ -226,7 +226,7 @@ public class SampleTest {
         assert failed_migration["success"] is False
         assert "Translation failed" in failed_migration["error"]
 
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.PytestRunner")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
     def test_validate_migration(
         self, mock_runner: Any, orchestrator: Any, temp_directories: Any
     ) -> None:
@@ -282,7 +282,7 @@ public class SampleTest {
         assert progress["execution_status"] == "completed"
         assert progress["validation_status"] == "pending"
 
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.TestFailureAnalyzer")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.TestFailureAnalyzer")
     def test_recover_from_failure(self, mock_analyzer: Any, orchestrator: Any) -> None:
         """Test failure recovery mechanism."""
         # Mock failure analysis

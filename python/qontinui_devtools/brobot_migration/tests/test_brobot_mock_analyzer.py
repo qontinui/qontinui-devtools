@@ -5,7 +5,7 @@ Unit tests for BrobotMockAnalyzer.
 from pathlib import Path
 from unittest.mock import patch
 
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     GuiModel,
     MockUsage,
@@ -13,7 +13,7 @@ from qontinui.test_migration.core.models import (
     TestMethod,
     TestType,
 )
-from qontinui.test_migration.mocks.brobot_mock_analyzer import BrobotMockAnalyzer
+from qontinui_devtools.brobot_migration.mocks.brobot_mock_analyzer import BrobotMockAnalyzer
 
 
 class TestBrobotMockAnalyzer:
@@ -236,7 +236,7 @@ class TestBrobotMockAnalyzer:
         assert "io.github.jspinak.brobot.mock" in mappings
         assert (
             mappings["io.github.jspinak.brobot.mock"]
-            == "qontinui.test_migration.mocks.brobot_mocks"
+            == "qontinui_devtools.brobot_migration.mocks.brobot_mocks"
         )
         assert "io.github.jspinak.brobot.actions" in mappings
         assert mappings["io.github.jspinak.brobot.actions"] == "qontinui.actions"

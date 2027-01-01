@@ -14,7 +14,7 @@ sys.path.insert(0, str(qontinui_src))
 
 # Now imports work correctly as a package
 try:
-    from qontinui.test_migration.cli import TestMigrationCLI
+    from qontinui_devtools.brobot_migration.cli import TestMigrationCLI
 
     def main() -> None:
         """Main entry point."""

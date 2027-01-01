@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
-from qontinui.test_migration.core.models import TestResult, TestResults
-from qontinui.test_migration.execution.pytest_runner import PytestRunner
+from qontinui_devtools.brobot_migration.core.models import TestResult, TestResults
+from qontinui_devtools.brobot_migration.execution.pytest_runner import PytestRunner
 
 
 class TestPytestRunner:

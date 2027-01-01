@@ -81,9 +81,9 @@ class TestMigrationConfig:
     def get_brobot_mock_mappings(cls) -> dict[str, str]:
         """Get mappings for Brobot-specific mock classes."""
         return {
-            "io.github.jspinak.brobot.mock.Mock": "qontinui.test_migration.mocks.QontinuiMock",
-            "io.github.jspinak.brobot.mock.MockBuilder": "qontinui.test_migration.mocks.QontinuiMockBuilder",
-            "io.github.jspinak.brobot.mock.GuiMock": "qontinui.test_migration.mocks.GuiMock",
+            "io.github.jspinak.brobot.mock.Mock": "qontinui_devtools.brobot_migration.mocks.QontinuiMock",
+            "io.github.jspinak.brobot.mock.MockBuilder": "qontinui_devtools.brobot_migration.mocks.QontinuiMockBuilder",
+            "io.github.jspinak.brobot.mock.GuiMock": "qontinui_devtools.brobot_migration.mocks.GuiMock",
             "io.github.jspinak.brobot.actions.BrobotSettings": "qontinui.core.settings.QontinuiSettings",
             "io.github.jspinak.brobot.database.services.AllStatesInProject": "qontinui.core.state.StateManager",
         }

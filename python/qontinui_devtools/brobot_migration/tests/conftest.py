@@ -7,7 +7,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     GuiModel,
     MigrationConfig,

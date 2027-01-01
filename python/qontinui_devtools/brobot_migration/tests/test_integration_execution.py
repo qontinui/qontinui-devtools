@@ -8,14 +8,14 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     TestFile,
     TestMethod,
     TestType,
 )
-from qontinui.test_migration.execution.pytest_runner import PytestRunner
-from qontinui.test_migration.execution.python_test_generator import PythonTestGenerator
+from qontinui_devtools.brobot_migration.execution.pytest_runner import PytestRunner
+from qontinui_devtools.brobot_migration.execution.python_test_generator import PythonTestGenerator
 
 
 class TestExecutionIntegration:
@@ -192,7 +192,7 @@ test_service.py::test_processData PASSED
 
     def test_generate_test_with_mocks(self) -> None:
         """Test generating a test file with mock usage."""
-        from qontinui.test_migration.core.models import MockUsage
+        from qontinui_devtools.brobot_migration.core.models import MockUsage
 
         mock_usage = MockUsage(mock_type="spring_mock", mock_class="UserRepository")
 

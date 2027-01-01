@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 from unittest.mock import patch
 
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     FailureAnalysis,
     TestFile,
@@ -17,7 +17,7 @@ from qontinui.test_migration.core.models import (
     TestResults,
     TestType,
 )
-from qontinui.test_migration.validation.diagnostic_reporter import (
+from qontinui_devtools.brobot_migration.validation.diagnostic_reporter import (
     AssertionDifference,
     DependencyDifference,
     DiagnosticReport,
@@ -662,7 +662,7 @@ def test_example() -> None:
         assert isinstance(setup_diffs, list)
         assert isinstance(assert_diffs, list)
 
-    @patch("qontinui.test_migration.validation.diagnostic_reporter.datetime")
+    @patch("qontinui_devtools.brobot_migration.validation.diagnostic_reporter.datetime")
     def test_report_timestamp_generation(self, mock_datetime: Any) -> None:
         """Test that reports include proper timestamps."""
         mock_now = datetime(2023, 1, 1, 12, 0, 0)

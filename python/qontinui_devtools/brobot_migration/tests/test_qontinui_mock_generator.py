@@ -4,8 +4,8 @@ Unit tests for QontinuiMockGenerator.
 
 from typing import cast
 
-from qontinui.test_migration.core.models import GuiModel, MockUsage
-from qontinui.test_migration.mocks.qontinui_mock_generator import QontinuiMockGenerator
+from qontinui_devtools.brobot_migration.core.models import GuiModel, MockUsage
+from qontinui_devtools.brobot_migration.mocks.qontinui_mock_generator import QontinuiMockGenerator
 
 
 class TestQontinuiMockGenerator:

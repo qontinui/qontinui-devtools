@@ -5,14 +5,14 @@ Unit tests for the FixSuggestionEngine class.
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     FailureAnalysis,
     FailureType,
     TestFile,
     TestMethod,
     TestType,
 )
-from qontinui.test_migration.validation.fix_suggestion_engine import (
+from qontinui_devtools.brobot_migration.validation.fix_suggestion_engine import (
     FixComplexity,
     FixSuggestion,
     FixSuggestionEngine,

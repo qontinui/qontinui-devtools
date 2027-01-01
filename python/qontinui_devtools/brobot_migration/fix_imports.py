@@ -161,7 +161,7 @@ class WorkingTestMigrationCLI(StandaloneTestMigrationCLI):
 
         if any("brobot" in dep.java_import.lower() for dep in test_file.dependencies):
             lines.append('# TODO: Add Qontinui mock equivalents')
-            lines.append('# from qontinui.test_migration.mocks import QontinuiMock')
+            lines.append('# from qontinui_devtools.brobot_migration.mocks import QontinuiMock')
 
         if any("mockito" in dep.java_import.lower() for dep in test_file.dependencies):
             lines.append('from unittest.mock import Mock, patch')

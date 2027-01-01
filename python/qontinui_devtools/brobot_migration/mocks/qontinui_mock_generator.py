@@ -53,7 +53,7 @@ class QontinuiMockGenerator(MockGenerator):
             "qontinui.find": ["FindImage", "Match", "Matches"],
             "qontinui.model.element": ["Element"],
             "qontinui.model.state": ["StateImage"],
-            "qontinui.test_migration.mocks.brobot_mocks": [
+            "qontinui_devtools.brobot_migration.mocks.brobot_mocks": [
                 "QontinuiMock",
                 "QontinuiState",
             ],
@@ -180,7 +180,7 @@ class GuiSimulator:
         if mock_usage.mock_type == "brobot_test_environment":
             imports.append("import pytest")
             imports.append(
-                "from qontinui.test_migration.mocks.brobot_mocks import QontinuiTestEnvironment"
+                "from qontinui_devtools.brobot_migration.mocks.brobot_mocks import QontinuiTestEnvironment"
             )
 
         return "\n".join(imports)

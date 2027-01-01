@@ -27,5 +27,5 @@ __all__ = [
 
 # Note: LLM and Hybrid translators are available as separate modules
 # Import them directly to avoid circular import issues:
-# from qontinui.test_migration.translation.llm_test_translator import LLMTestTranslator
-# from qontinui.test_migration.translation.hybrid_test_translator import HybridTestTranslator
+# from qontinui_devtools.brobot_migration.translation.llm_test_translator import LLMTestTranslator
+# from qontinui_devtools.brobot_migration.translation.hybrid_test_translator import HybridTestTranslator

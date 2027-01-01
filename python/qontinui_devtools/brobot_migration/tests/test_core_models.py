@@ -4,7 +4,7 @@ Tests for core data models.
 
 from pathlib import Path
 
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     FailureType,
     GuiModel,

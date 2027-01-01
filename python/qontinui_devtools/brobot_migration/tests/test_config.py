@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from qontinui.test_migration.config import TestMigrationConfig
-from qontinui.test_migration.core.models import MigrationConfig
+from qontinui_devtools.brobot_migration.config import TestMigrationConfig
+from qontinui_devtools.brobot_migration.core.models import MigrationConfig
 
 
 class TestTestMigrationConfig:
@@ -82,7 +82,7 @@ class TestTestMigrationConfig:
 
         # Check that mappings point to Qontinui equivalents
         assert (
-            "qontinui.test_migration.mocks"
+            "qontinui_devtools.brobot_migration.mocks"
             in mappings["io.github.jspinak.brobot.mock.Mock"]
         )
         assert (

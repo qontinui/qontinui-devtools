@@ -209,7 +209,7 @@ class PythonTestGenerator(TestTranslator):
         # Add mock imports if needed
         if test_file.mock_usage:
             imports.append(
-                "from qontinui.test_migration.mocks import QontinuiMockGenerator"
+                "from qontinui_devtools.brobot_migration.mocks import QontinuiMockGenerator"
             )
 
         # Add integration test imports for integration tests

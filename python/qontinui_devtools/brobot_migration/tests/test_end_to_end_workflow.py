@@ -155,9 +155,9 @@ public class BrobotMockTest {
         assert progress["discovered_tests"] > 0
         assert progress["migrated_tests"] > 0
 
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.BrobotTestScanner")
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.HybridTestTranslator")
-    @patch("qontinui.src.qontinui.test_migration.orchestrator.PytestRunner")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
+    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
     def test_migration_workflow_with_mocked_components(
         self,
         mock_runner: Any,

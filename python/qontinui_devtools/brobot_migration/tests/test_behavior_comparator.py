@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
-from qontinui.test_migration.core.models import TestFile, TestResult, TestType
-from qontinui.test_migration.validation.behavior_comparator import (
+from qontinui_devtools.brobot_migration.core.models import TestFile, TestResult, TestType
+from qontinui_devtools.brobot_migration.validation.behavior_comparator import (
     BehaviorComparatorImpl,
     ComparisonResult,
     TestIsolationConfig,

@@ -2,8 +2,8 @@
 Unit tests for the TestFailureAnalyzer class.
 """
 
-from qontinui.test_migration.core.models import FailureType, SuspectedCause, TestFailure
-from qontinui.test_migration.validation.test_failure_analyzer import (
+from qontinui_devtools.brobot_migration.core.models import FailureType, SuspectedCause, TestFailure
+from qontinui_devtools.brobot_migration.validation.test_failure_analyzer import (
     FailurePattern,
     TestFailureAnalyzer,
 )

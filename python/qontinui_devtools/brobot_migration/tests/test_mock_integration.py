@@ -6,14 +6,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from qontinui.test_migration.core.models import (
+from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     TestFile,
     TestMethod,
     TestType,
 )
-from qontinui.test_migration.mocks.brobot_mock_analyzer import BrobotMockAnalyzer
-from qontinui.test_migration.mocks.qontinui_mock_generator import QontinuiMockGenerator
+from qontinui_devtools.brobot_migration.mocks.brobot_mock_analyzer import BrobotMockAnalyzer
+from qontinui_devtools.brobot_migration.mocks.qontinui_mock_generator import QontinuiMockGenerator
 
 
 class TestMockIntegration:
@@ -165,7 +165,7 @@ class TestMockIntegration:
     def test_mock_behavior_mapping(self) -> None:
         """Test behavior mapping from Brobot to Qontinui patterns."""
         # Create mock usage with specific behavior patterns
-        from qontinui.test_migration.core.models import MockUsage
+        from qontinui_devtools.brobot_migration.core.models import MockUsage
 
         mock_usage = MockUsage(
             mock_type="brobot_state_mock",
@@ -271,7 +271,7 @@ class TestMockIntegration:
 
     def test_mock_complexity_analysis_and_generation(self) -> None:
         """Test mock complexity analysis affects generation strategy."""
-        from qontinui.test_migration.core.models import MockUsage
+        from qontinui_devtools.brobot_migration.core.models import MockUsage
 
         # Simple mock
         simple_mock = MockUsage(
@@ -338,7 +338,7 @@ class TestMockIntegration:
 
     def test_error_handling_integration(self) -> None:
         """Test error handling when analyzer and generator work together."""
-        from qontinui.test_migration.core.models import GuiModel, MockUsage
+        from qontinui_devtools.brobot_migration.core.models import GuiModel, MockUsage
 
         # Test with malformed mock usage
         mock_usage = MockUsage(
