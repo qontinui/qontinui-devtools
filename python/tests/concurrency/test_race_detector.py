@@ -151,10 +151,10 @@ class Singleton:
         races = detector.analyze()
 
         # Should detect the pattern
-        if races:
-            instance_races = [r for r in races if r.shared_state.name == "_instance"]
-            if instance_races:
-                assert "double-checked-locking" in instance_races[0].patterns_detected
+        instance_races = [r for r in races if r.shared_state.name == "_instance"]
+        assert len(instance_races) == 1
+        assert "double-checked-locking" in instance_races[0].patterns_detected
+        assert instance_races[0].severity == "medium"
 
     def test_write_write_conflict(self, tmp_path: Path) -> None:
         """Test detection of write-write conflicts."""

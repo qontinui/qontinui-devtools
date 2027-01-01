@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .ast_analyzer import AnalysisContext, StateAccess, analyze_file
+from .ast_analyzer import LOCK_TYPES, AnalysisContext, StateAccess, analyze_file
 from .heuristics import (
     calculate_severity,
     get_false_positive_indicators,
@@ -66,6 +66,7 @@ class RaceConditionDetector:
             ".venv",
         ]
         self.contexts: dict[str, AnalysisContext] = {}
+        self.parse_errors: dict[str, str] = {}  # file path -> error
         self.shared_states: list[SharedState] = []
         self.race_conditions: list[RaceCondition] = []
 
@@ -81,13 +82,7 @@ class RaceConditionDetector:
 
         # Step 2: Analyze each file
         for file_path in python_files:
-            try:
-                context = analyze_file(file_path)
-                self.contexts[str(file_path)] = context
-            except Exception as e:
-                # Log and continue
-                print(f"Error analyzing {file_path}: {e}")
-                continue
+            self._load_file(file_path)
 
         # Step 3: Find shared state
         self.shared_states = self.find_shared_state()
@@ -113,13 +108,7 @@ class RaceConditionDetector:
         """
         file_path = Path(file_path)
 
-        # Analyze the file and store context
-        try:
-            context = analyze_file(file_path)
-            self.contexts[str(file_path)] = context
-        except Exception as e:
-            # Return empty list on error
-            print(f"Error analyzing {file_path}: {e}")
+        if not self._load_file(file_path):
             return []
 
         # Find shared state for this file
@@ -143,6 +132,19 @@ class RaceConditionDetector:
         file_race_conditions.sort(key=lambda r: severity_order.get(r.severity, 4))
 
         return file_race_conditions
+
+    def _load_file(self, file_path: Path) -> bool:
+        """Analyze a file and store its context, or the error if it has one."""
+        key = str(file_path)
+        self.contexts.pop(key, None)
+        self.parse_errors.pop(key, None)
+
+        context = analyze_file(file_path)
+        if context.parse_error:
+            self.parse_errors[key] = context.parse_error
+            return False
+        self.contexts[key] = context
+        return True
 
     def find_shared_state(self) -> list[SharedState]:
         """Find all shared mutable state across analyzed files."""
@@ -168,6 +170,7 @@ class RaceConditionDetector:
                     inferred_type=state_dict.get("inferred_type", "unknown"),
                     class_name=state_dict.get("class_name"),
                 )
+                shared_state.is_protected = self.check_protection(shared_state)
 
                 shared_states.append(shared_state)
 
@@ -244,7 +247,14 @@ class RaceConditionDetector:
                 if "write" in a.access_type and not a.in_lock_context
             ]
 
-            if not unprotected_writes:
+            # Detect patterns. Both can be at fault with every write locked.
+            patterns: list[Any] = []
+            if is_check_then_act_pattern(accesses):
+                patterns.append("check-then-act")
+            if is_double_checked_locking(accesses):
+                patterns.append("double-checked-locking")
+
+            if not unprotected_writes and not patterns:
                 # No unprotected writes, likely safe
                 continue
 
@@ -267,13 +277,6 @@ class RaceConditionDetector:
                 accesses=accesses,
                 context=context,
             )
-
-            # Detect patterns
-            patterns: list[Any] = []
-            if is_check_then_act_pattern(accesses):
-                patterns.append("check-then-act")
-            if is_double_checked_locking(accesses):
-                patterns.append("double-checked-locking")
 
             # Get false positive indicators
             fp_indicators = get_false_positive_indicators(
@@ -307,16 +310,20 @@ class RaceConditionDetector:
         """Get all accesses to a shared state."""
         accesses: list[Any] = []
 
-        # Simple name matching (could be improved with scope analysis)
-        state_name = state.name.lstrip("_")
-
         for access in context.state_accesses:
-            access_name = access.name.lstrip("_")
-            # Check for exact match or attribute match
-            # Strip underscores from each part for comparison
-            access_parts = [part.lstrip("_") for part in access.name.split(".")]
+            # Event.clear() and its like are thread-safe; rebinding the name is not
+            if access.is_method_call and state.inferred_type in LOCK_TYPES:
+                continue
 
-            if state_name == access_name or state_name in access_parts:
+            variable, *attributes = access.name.split(".")
+            if state.type == "module_global":
+                matches = access.is_global and variable == state.name
+            else:
+                # Strip underscores, so that a property counts as its variable
+                state_name = state.name.lstrip("_")
+                matches = state_name in [part.lstrip("_") for part in attributes]
+
+            if matches:
                 accesses.append(access)
 
         return accesses
@@ -354,6 +361,8 @@ class RaceConditionDetector:
             )
         elif unprotected_writes == 1:
             parts.append("has unprotected write operation")
+        elif unprotected_reads > 0:
+            parts.append("is checked without the lock that its write holds")
 
         # Lock context
         if protected_accesses > 0:
@@ -376,8 +385,9 @@ class RaceConditionDetector:
 
         python_files: list[Any] = []
         for file_path in self.root_path.rglob("*.py"):
-            # Check exclusion patterns
-            if any(pattern in str(file_path) for pattern in self.exclude_patterns):
+            # Only what is below the root counts, not the directory it lives in
+            relative_path = str(file_path.relative_to(self.root_path))
+            if any(pattern in relative_path for pattern in self.exclude_patterns):
                 continue
             python_files.append(file_path)
 
@@ -393,7 +403,15 @@ class RaceConditionDetector:
         Returns:
             Formatted report string
         """
+        not_analyzed = [
+            f"Not analyzed: {path}: {error}"
+            for path, error in self.parse_errors.items()
+        ]
         if not self.race_conditions:
+            if not_analyzed:
+                return "\n".join(
+                    ["No race conditions detected in the analyzed files.", *not_analyzed]
+                )
             return "No race conditions detected. Good job!"
 
         lines: list[Any] = []
@@ -415,6 +433,7 @@ class RaceConditionDetector:
         lines.append(f"  High:     {high}")
         lines.append(f"  Medium:   {medium}")
         lines.append(f"  Low:      {low}")
+        lines.extend(not_analyzed)
         lines.append("")
 
         # Detailed findings
@@ -488,6 +507,7 @@ class RaceConditionDetector:
         """Get statistics about the analysis."""
         return {
             "files_analyzed": len(self.contexts),
+            "parse_errors": dict(self.parse_errors),
             "shared_states_found": len(self.shared_states),
             "race_conditions_found": len(self.race_conditions),
             "critical_issues": sum(

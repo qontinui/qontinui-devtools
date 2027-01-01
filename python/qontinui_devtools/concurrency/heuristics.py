@@ -25,10 +25,6 @@ def is_likely_thread_safe(
     if _is_likely_constant(state_name):
         return True
 
-    # Check for protected state (has associated lock)
-    if _has_associated_lock(state_name, context):
-        return True
-
     # Check for queue-based communication (thread-safe)
     if _is_queue_type(type_annotation):
         return True
@@ -76,23 +72,6 @@ def _is_likely_constant(name: str) -> bool:
     # Starts with multiple capitals (e.g., APIKey, HTTPConnection)
     if len(name) > 1 and name[0].isupper() and name[1].isupper():
         return True
-    return False
-
-
-def _has_associated_lock(state_name: str, context: AnalysisContext) -> bool:
-    """Check if state has an associated lock nearby in code."""
-    # Look for locks with similar names
-    state_base = state_name.lstrip("_")
-    for lock in context.locks:
-        lock_base = lock.name.lstrip("_")
-        # Check for naming patterns like: _cache/_cache_lock, data/data_lock
-        if (
-            state_base in lock_base
-            or lock_base in state_base
-            or state_base.replace("_", "") in lock_base.replace("_", "")
-        ):
-            return True
-
     return False
 
 
@@ -183,19 +162,26 @@ def is_check_then_act_pattern(accesses: list[StateAccess]) -> bool:
     Example:
         if key not in cache:  # Check
             cache[key] = value  # Act
+
+    Taking the lock only for the act is the same fault, unless the check is
+    repeated under the lock.
     """
-    # Look for read followed by write without lock
     for i, access in enumerate(accesses[:-1]):
-        next_access = accesses[i + 1]
-        if (
-            access.access_type == "read"
-            and next_access.access_type in ("write", "read_write")
-            and not access.in_lock_context
-            and not next_access.in_lock_context
-            # Within a few lines of each other
-            and abs(next_access.line_number - access.line_number) <= 5
-        ):
-            return True
+        if access.access_type != "read" or access.in_lock_context:
+            continue
+        for next_access in accesses[i + 1 :]:
+            if (
+                next_access.function != access.function
+                # Within a few lines of each other
+                or abs(next_access.line_number - access.line_number) > 5
+            ):
+                break
+            if "write" in next_access.access_type:
+                if not next_access.in_lock_context or access.in_condition:
+                    return True
+                break
+            if next_access.in_lock_context:
+                break  # Checked again under the lock
     return False
 
 
@@ -210,16 +196,19 @@ def is_double_checked_locking(accesses: list[StateAccess]) -> bool:
                     obj = create()
     """
     # Look for: unprotected read -> protected read -> protected write
-    for i in range(len(accesses) - 2):
-        if (
-            accesses[i].access_type == "read"
-            and not accesses[i].in_lock_context
-            and accesses[i + 1].access_type == "read"
-            and accesses[i + 1].in_lock_context
-            and accesses[i + 2].access_type == "write"
-            and accesses[i + 2].in_lock_context
-        ):
-            return True
+    for i, first in enumerate(accesses):
+        if first.access_type != "read" or first.in_lock_context:
+            continue
+        checked_again = False
+        for access in accesses[i + 1 :]:
+            if access.function != first.function or not access.in_lock_context:
+                break
+            if access.access_type == "read":
+                checked_again = True
+            elif checked_again:
+                return True
+            else:
+                break
     return False
 
 
@@ -303,6 +292,12 @@ def suggest_fix(
             "(e.g., queue.Queue) or add read locks."
         )
 
+    # A check made outside the lock that the write takes
+    elif is_check_then_act_pattern(accesses):
+        suggestions.append(
+            f"Check '{state_name}' under the same lock as the write that follows."
+        )
+
     # Check for alternatives
     if state_type == "dict":
         suggestions.append(
@@ -352,18 +347,6 @@ def get_false_positive_indicators(
 
     # Check for documentation suggesting single-threaded
     # (Would need to parse docstrings - simplified here)
-
-    # Check if state is only accessed in __init__
-    init_only = all(
-        (
-            "init" in context.current_function.lower()
-            if context.current_function
-            else False
-        )
-        for _ in [1]  # Simplified check
-    )
-    if init_only:
-        indicators.append("State appears to only be accessed during initialization")
 
     return indicators
 

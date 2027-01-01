@@ -6,6 +6,7 @@ from typing import Any
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
@@ -262,6 +263,11 @@ def check_concurrency(
     try:
         detector = RaceConditionDetector(path)
         races = detector.analyze()
+
+        for file_path, error in detector.parse_errors.items():
+            console.print(
+                f"[yellow]Not analyzed: {escape(file_path)}: {escape(error)}[/yellow]"
+            )
 
         # Filter by severity
         severity_order = {"low": 0, "medium": 1, "high": 2, "critical": 3}
