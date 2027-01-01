@@ -187,7 +187,7 @@ class DependencyInfo:
         if self.last_release_date:
             last_release = self.last_release_date
             if last_release.utcoffset() is None:
-                # A naive date is in UTC, as PyPI reports it
+                # A naive date is taken as UTC
                 last_release = last_release.replace(tzinfo=UTC)
 
             age_days = (utc_now() - last_release).days

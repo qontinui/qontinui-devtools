@@ -180,7 +180,9 @@ class MemoryProfiler:
 
         The garbage collector does not track strings, numbers, or containers that
         hold only such values, so the untracked objects that tracked ones refer to
-        are counted too. The walk covers every object, so each step iterates in C.
+        are counted too. What only an untracked object refers to, such as a string in
+        a tuple of strings, is missed. The walk covers every object, so each step
+        iterates in C.
 
         Returns:
             The types, and the count of each followed by the number of tracked
