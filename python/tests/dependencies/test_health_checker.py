@@ -10,9 +10,11 @@ This module tests all aspects of the dependency health checker including:
 """
 
 import json
+import os
 import tempfile
+import time
 from collections.abc import Generator
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -139,6 +141,20 @@ class TestPyPIClient:
 
             version = client.get_latest_version("requests")
             assert version == "2.31.0"
+
+    def test_expired_cache_is_not_used(self, tmp_path: Path) -> None:
+        """Test that the age of a cache file is compared with its lifetime."""
+        client = PyPIClient(
+            cache_dir=tmp_path, cache_ttl=timedelta(hours=1), offline_mode=True
+        )
+        cache_file = client._get_cache_file("requests")
+        cache_file.write_text(json.dumps({"info": {"version": "2.31.0"}}))
+
+        os.utime(cache_file, (time.time() - 3000,) * 2)
+        assert client.get_latest_version("requests") == "2.31.0"
+
+        os.utime(cache_file, (time.time() - 4200,) * 2)
+        assert client.get_latest_version("requests") is None
 
     def test_clear_cache_specific_package(self) -> None:
         """Test clearing cache for specific package."""
@@ -325,6 +341,27 @@ class TestDependencyModels:
         )
 
         assert dep.health_score == 75.0  # 100 - 25 for deprecation
+
+    @pytest.mark.parametrize(
+        ("age_days", "score"), [(10, 100.0), (400, 95.0), (731, 90.0)]
+    )
+    def test_dependency_info_health_score_release_age(
+        self, age_days: int, score: float
+    ) -> None:
+        """Test that a release date counts as the same instant in any time zone."""
+        released = utc_now() - timedelta(days=age_days, hours=1)
+        for last_release_date in (
+            released,
+            released.replace(tzinfo=None),  # A naive date is in UTC
+            released.astimezone(timezone(timedelta(hours=14))),
+        ):
+            dep = DependencyInfo(
+                name="requests",
+                current_version="2.31.0",
+                health_status=HealthStatus.HEALTHY,
+                last_release_date=last_release_date,
+            )
+            assert dep.health_score == score
 
     def test_circular_dependency(self) -> None:
         """Test CircularDependency model."""

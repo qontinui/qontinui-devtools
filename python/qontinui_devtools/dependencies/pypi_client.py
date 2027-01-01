@@ -9,7 +9,7 @@ import hashlib
 import json
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from urllib.error import HTTPError, URLError
@@ -168,7 +168,9 @@ class PyPIClient:
     def _get_cache_file(self, package_name: str) -> Path:
         """Get cache file path for a package."""
         # Use hash to avoid filesystem issues with special characters
-        name_hash = hashlib.md5(package_name.encode()).hexdigest()
+        name_hash = hashlib.md5(
+            package_name.encode(), usedforsecurity=False
+        ).hexdigest()
         return self.cache_dir / f"{package_name}_{name_hash}.json"
 
     def _load_from_cache(self, package_name: str) -> dict[str, Any] | None:
@@ -186,7 +188,9 @@ class PyPIClient:
             return None
 
         # Check if cache is expired
-        cache_age = utc_now() - datetime.fromtimestamp(cache_file.stat().st_mtime)
+        cache_age = utc_now() - datetime.fromtimestamp(
+            cache_file.stat().st_mtime, tz=UTC
+        )
         if cache_age > self.cache_ttl:
             return None
 

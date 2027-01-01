@@ -5,7 +5,7 @@ including health status enums, update types, and comprehensive dependency report
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -185,19 +185,12 @@ class DependencyInfo:
 
         # Deduct for old packages (no release in 2+ years)
         if self.last_release_date:
-            # Handle both timezone-aware and naive datetimes
-            now = utc_now()
             last_release = self.last_release_date
+            if last_release.utcoffset() is None:
+                # A naive date is in UTC, as PyPI reports it
+                last_release = last_release.replace(tzinfo=UTC)
 
-            # If last_release is timezone-aware, make now timezone-aware too
-            if (
-                last_release.tzinfo is not None
-                and last_release.tzinfo.utcoffset(last_release) is not None
-            ):
-                # Convert last_release to naive datetime in UTC
-                last_release = last_release.replace(tzinfo=None)
-
-            age_days = (now - last_release).days
+            age_days = (utc_now() - last_release).days
             if age_days > 730:  # 2 years
                 score -= 10
             elif age_days > 365:  # 1 year
