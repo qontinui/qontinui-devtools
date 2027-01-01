@@ -1,0 +1,163 @@
+"""
+Tests for the command-line interface.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ..cli import TestMigrationCLI
+
+JAVA_TESTS = {
+    "CalculatorTest.java": """
+package com.example.calculator;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Assertions;
+
+public class CalculatorTest {
+
+    @Test
+    public void testAddition() {
+        Assertions.assertEquals(5, 2 + 3);
+    }
+}
+""",
+    "DatabaseIntegrationTest.java": """
+package com.example.integration;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+@SpringBootTest
+public class DatabaseIntegrationTest {
+
+    @Test
+    public void testDatabaseConnection() {
+    }
+}
+""",
+    "BrobotGuiTest.java": """
+package com.example.gui;
+
+import org.junit.jupiter.api.Test;
+import io.github.jspinak.brobot.mock.Mock;
+
+public class BrobotGuiTest {
+
+    @Test
+    public void testLoginFlow() {
+    }
+}
+""",
+}
+
+
+@pytest.fixture
+def java_tests(tmp_path: Path) -> Path:
+    """A source directory with a unit, an integration and a Brobot test."""
+    source = tmp_path / "brobot_tests"
+    source.mkdir()
+    for name, content in JAVA_TESTS.items():
+        (source / name).write_text(content)
+    return source
+
+
+@pytest.fixture
+def cli() -> TestMigrationCLI:
+    return TestMigrationCLI()
+
+
+def test_discover_saves_every_test_file(
+    cli: TestMigrationCLI, java_tests: Path, tmp_path: Path
+) -> None:
+    output_file = tmp_path / "discovered.json"
+
+    exit_code = cli.run(["discover", str(java_tests), "--output-file", str(output_file)])
+
+    assert exit_code == 0
+    discovered = json.loads(output_file.read_text())
+    assert {test["name"]: test["type"] for test in discovered["test_files"]} == {
+        "CalculatorTest.java": "unit",
+        "DatabaseIntegrationTest.java": "integration",
+        "BrobotGuiTest.java": "unit",
+    }
+
+
+def test_dry_run_lists_targets_and_writes_no_test(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = tmp_path / "output"
+
+    exit_code = cli.run(["migrate", str(java_tests), str(target), "--dry-run"])
+
+    assert exit_code == 0
+    assert str(target / "Calculator_test.py") in capsys.readouterr().out
+    assert list(target.rglob("*.py")) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "exit_code", "passed", "failed"),
+    [
+        ("def test_sample():\n    assert 1 == 1\n", 0, 1, 0),
+        ("def test_sample():\n    assert 1 == 2\n", 1, 0, 1),
+        ("import no_such_module\n", 1, 0, 1),
+        ("# no test\n", 1, 0, 1),
+    ],
+    ids=["passing", "failing", "import error", "no test"],
+)
+def test_validate_runs_the_tests_of_a_relative_directory(
+    cli: TestMigrationCLI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    exit_code: int,
+    passed: int,
+    failed: int,
+) -> None:
+    (tmp_path / "migrated").mkdir()
+    (tmp_path / "migrated" / "test_sample.py").write_text(body)
+    report_file = tmp_path / "report.json"
+    monkeypatch.chdir(tmp_path)
+
+    assert cli.run(["validate", "migrated", "--report-file", str(report_file)]) == exit_code
+
+    results = json.loads(report_file.read_text())["validation_results"]
+    assert (results["passed_tests"], results["failed_tests"]) == (passed, failed)
+
+
+def test_no_command_prints_help(
+    cli: TestMigrationCLI, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.run([]) == 1
+    help_text = capsys.readouterr().out
+    for command in ("discover", "migrate", "validate", "report", "config"):
+        assert command in help_text
+
+
+def test_runs_as_a_module(tmp_path: Path) -> None:
+    config_file = tmp_path / "config.json"
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qontinui_devtools.brobot_migration.cli",
+            "config",
+            "--create",
+            "--output",
+            str(config_file),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=50,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert config_file.exists()

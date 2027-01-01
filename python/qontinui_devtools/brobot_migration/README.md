@@ -27,26 +27,48 @@ This migration tool was originally part of the qontinui core library but has bee
 # Discover tests
 python -m qontinui_devtools.brobot_migration.cli discover /path/to/brobot/tests
 
-# Migrate tests
-python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests --output /path/to/qontinui/tests
+# Preview the target files without writing them
+python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests --dry-run
 
-# Validate migration
+# Migrate tests, then run them
+python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests
+
+# Run previously migrated tests
 python -m qontinui_devtools.brobot_migration.cli validate /path/to/qontinui/tests
 
 # Generate report
 python -m qontinui_devtools.brobot_migration.cli report /path/to/qontinui/tests --output migration-report.html
+
+# Create and check a configuration file
+python -m qontinui_devtools.brobot_migration.cli config --create --output migration_config.json
+python -m qontinui_devtools.brobot_migration.cli config --validate --input migration_config.json
 ```
+
+`-h` after a command lists its options. `-v`, `-vv` and `-vvv`, before the command, raise the log level; `-vvv` also prints the traceback of an unexpected error.
 
 ### Programmatic API
 
 ```python
-from qontinui_devtools.brobot_migration import TestMigrationCLI
+from pathlib import Path
 
-cli = TestMigrationCLI()
-cli.run_migration(
-    source_dir="/path/to/brobot/tests",
-    output_dir="/path/to/qontinui/tests"
+from qontinui_devtools.brobot_migration.core.models import MigrationConfig
+from qontinui_devtools.brobot_migration.orchestrator import TestMigrationOrchestrator
+
+source = Path("/path/to/brobot/tests")
+target = Path("/path/to/qontinui/tests")
+orchestrator = TestMigrationOrchestrator(
+    MigrationConfig(source_directories=[source], target_directory=target)
 )
+results = orchestrator.migrate_test_suite(source, target)
+print(results.passed_tests, results.failed_tests)
+```
+
+## Tests
+
+`poetry run pytest` at the repository root runs them together with `python/tests`. To run only these:
+
+```bash
+poetry run pytest python/qontinui_devtools/brobot_migration/tests
 ```
 
 ## Architecture
@@ -54,7 +76,9 @@ cli.run_migration(
 ```
 brobot_migration/
 ├── cli.py                    # Command-line interface
+├── cli_commands/             # One module per command
 ├── orchestrator.py           # Main migration orchestrator
+├── minimal_orchestrator.py   # Discovery and validation only
 ├── discovery/                # Test discovery and classification
 │   ├── scanner.py
 │   └── classifier.py
@@ -68,21 +92,23 @@ brobot_migration/
 ├── validation/               # Test validation
 │   ├── behavior_comparator.py
 │   └── coverage_tracker.py
-└── reporting/                # Report generation
-    └── dashboard.py
+├── reporting/                # Report generation
+│   └── dashboard.py
+└── tests/
 ```
 
 ## Configuration
 
-Create a `migration_config.json`:
+`config --create` writes a file with the defaults. Pass it before the command: `--config migration_config.json`.
 
 ```json
 {
-  "source_directory": "/path/to/brobot/tests",
-  "output_directory": "/path/to/qontinui/tests",
-  "llm_provider": "openai",
-  "parallel_workers": 4,
-  "validation_enabled": true
+  "source_directories": ["/path/to/brobot/tests"],
+  "target_directory": "/path/to/qontinui/tests",
+  "preserve_structure": true,
+  "enable_mock_migration": true,
+  "diagnostic_level": "detailed",
+  "parallel_execution": true
 }
 ```
 
