@@ -177,24 +177,30 @@ class EventTracer:
             EventTrace instance
         """
         with self._lock:
-            # Evict oldest trace if at capacity
-            if len(self._traces) >= self._max_traces:
-                oldest_id = min(
-                    self._traces.keys(), key=lambda k: self._traces[k].created_at
-                )
-                del self._traces[oldest_id]
+            return self._create_trace_locked(event_id, event_type, metadata)
 
-            trace = EventTrace(
-                event_id=event_id, event_type=event_type, created_at=time.time()
+    def _create_trace_locked(
+        self, event_id: str, event_type: str, metadata: dict[str, Any] | None = None
+    ) -> EventTrace:
+        """Create and store a trace. The caller must hold ``_lock``."""
+        # Evict oldest trace if at capacity
+        if len(self._traces) >= self._max_traces:
+            oldest_id = min(
+                self._traces.keys(), key=lambda k: self._traces[k].created_at
             )
+            del self._traces[oldest_id]
 
-            self._traces[event_id] = trace
+        trace = EventTrace(
+            event_id=event_id, event_type=event_type, created_at=time.time()
+        )
 
-            # Add initial checkpoint with metadata
-            if self._enable_metadata:
-                trace.add_checkpoint("trace_start", metadata=metadata)
+        self._traces[event_id] = trace
 
-            return trace
+        # Add initial checkpoint with metadata
+        if self._enable_metadata:
+            trace.add_checkpoint("trace_start", metadata=metadata)
+
+        return trace
 
     def checkpoint(
         self,
@@ -213,7 +219,7 @@ class EventTracer:
             trace = self._traces.get(event_id)
             if trace is None:
                 # Auto-create trace if not found
-                trace = self.start_trace(event_id, "unknown")
+                trace = self._create_trace_locked(event_id, "unknown")
 
             trace.add_checkpoint(
                 checkpoint_name, metadata=metadata if self._enable_metadata else None
@@ -290,8 +296,10 @@ class EventTracer:
         completed_events = sum(1 for t in traces if t.completed)
         lost_events = total_events - completed_events
 
-        # Calculate latencies
-        latencies = [t.total_latency for t in traces if t.total_latency > 0]
+        # Calculate latencies. An unfinished event has no latency yet.
+        latencies = [
+            t.total_latency for t in traces if t.completed and t.total_latency > 0
+        ]
 
         if latencies:
             avg_latency = sum(latencies) / len(latencies)

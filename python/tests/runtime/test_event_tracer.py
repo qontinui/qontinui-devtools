@@ -301,6 +301,30 @@ class TestEventTracer:
         assert flow.avg_latency >= 0.03
         assert flow.bottleneck_stage != "N/A"
 
+    def test_checkpoint_auto_create_respects_max_traces(self) -> None:
+        """Test that an auto-created trace evicts the oldest one like any other."""
+        tracer = EventTracer(max_traces=2)
+        for i in range(3):
+            tracer.checkpoint(f"evt_{i}", "frontend_emit")
+
+        assert [t.event_id for t in tracer.get_all_traces()] == ["evt_1", "evt_2"]
+
+    def test_latency_of_unfinished_events_is_ignored(self) -> None:
+        """Test that only completed events enter the latency figures."""
+        tracer = EventTracer(enable_metadata=False)
+        for event_id, latency in (("evt_done", 1.0), ("evt_lost", 9.0)):
+            trace = tracer.start_trace(event_id, "click")
+            trace.add_checkpoint("emit", timestamp=100.0)
+            trace.add_checkpoint("receive", timestamp=100.0 + latency)
+        trace = tracer.get_trace("evt_done")
+        assert trace is not None
+        trace.completed = True
+
+        flow = tracer.analyze_flow()
+
+        assert flow.lost_events == 1
+        assert flow.avg_latency == flow.p95_latency == flow.p99_latency == 1.0
+
     def test_find_lost_events(self) -> None:
         """Test finding lost events."""
         tracer = EventTracer()
