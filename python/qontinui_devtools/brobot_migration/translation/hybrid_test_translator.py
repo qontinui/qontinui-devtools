@@ -475,7 +475,7 @@ class HybridTestTranslator(TestTranslator):
 
         # Create hash from test file content and strategy
         content = f"{test_file.class_name}_{test_file.package}_{len(test_file.test_methods)}_{strategy.value}"
-        return hashlib.md5(content.encode()).hexdigest()
+        return hashlib.md5(content.encode(), usedforsecurity=False).hexdigest()
 
     def _update_stats(self, result: TranslationResult) -> None:
         """Update translation statistics."""

@@ -90,7 +90,7 @@ class MockPatternMatcher(IPatternMatcher):
         Returns:
             Hash string
         """
-        return hashlib.md5(image.tobytes()).hexdigest()
+        return hashlib.md5(image.tobytes(), usedforsecurity=False).hexdigest()
 
     def _record_attempt(self, attempt_type: str, **kwargs: Any) -> None:
         """Record a match attempt."""

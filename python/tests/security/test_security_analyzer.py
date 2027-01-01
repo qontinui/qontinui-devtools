@@ -591,6 +591,45 @@ def hash_data(data) -> Any:
     assert len(crypto_vulns) == 0
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import hashlib\nhashlib.md5(data, usedforsecurity=False).hexdigest()\n",
+        "from hashlib import md5\nmd5(data, usedforsecurity=False)\n",
+        "import hashlib\nhashlib.new('md5', data, usedforsecurity=False)\n",
+    ],
+)
+def test_hash_declared_not_for_security(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that usedforsecurity=False is taken at its word."""
+    file_path = temp_dir / "checksum.py"
+    file_path.write_text(code)
+
+    assert analyzer.analyze_file(str(file_path)) == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import hashlib\ncache_hash = hashlib.md5(image_data).hexdigest()\n",
+        "import hashlib\nhashlib.md5(data, usedforsecurity=True)\n",
+        "import hashlib as h\nh.sha1(data)\n",
+        "from hashlib import md5 as digest\ndigest(password)\n",
+        "import hashlib\nhashlib.new('md5', data)\n",
+    ],
+)
+def test_undeclared_weak_hash(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that neither names nor import style hide a weak hash."""
+    file_path = temp_dir / "weak_hash.py"
+    file_path.write_text(code)
+
+    vulns = analyzer.analyze_file(str(file_path))
+    assert [v.type for v in vulns] == [VulnerabilityType.WEAK_CRYPTO]
+
+
 # SSRF Tests
 
 
@@ -746,6 +785,51 @@ def parse_xml(xml_str) -> Any:
 
     xxe_vulns = [v for v in vulns if v.type == VulnerabilityType.XXE]
     assert len(xxe_vulns) == 0
+
+
+@pytest.mark.parametrize(
+    ("imports", "call"),
+    [
+        ("from xml.etree import ElementTree", "ElementTree.parse(f)"),
+        ("from xml.etree import ElementTree as ET", "ET.parse(f)"),
+        ("from xml.etree.ElementTree import fromstring", "fromstring(f)"),
+        ("from xml.dom.minidom import parseString as load", "load(f)"),
+        ("import xml.etree.ElementTree", "xml.etree.ElementTree.parse(f)"),
+        (
+            "try:\n    import xml.etree.ElementTree as ET\n"
+            "except ImportError:\n    import defusedxml.ElementTree as ET",
+            "ET.parse(f)",
+        ),
+    ],
+)
+def test_xxe_import_styles(
+    analyzer: SecurityAnalyzer, temp_dir: Path, imports: str, call: str
+) -> None:
+    """Test that every way to import a parser is recognized."""
+    file_path = temp_dir / "xxe_imports.py"
+    file_path.write_text(f"{imports}\n\ntree = {call}\n")
+
+    vulns = analyzer.analyze_file(str(file_path))
+    assert [v.type for v in vulns] == [VulnerabilityType.XXE]
+
+
+@pytest.mark.parametrize(
+    ("imports", "call"),
+    [
+        ("import defusedxml.ElementTree as ET", "ET.parse(f)"),
+        ("from defusedxml import ElementTree", "ElementTree.parse(f)"),
+        ("from .etree import parse", "parse(f)"),
+        ("from json_tools import parse", "parse(f)"),
+    ],
+)
+def test_no_xxe_for_other_parsers(
+    analyzer: SecurityAnalyzer, temp_dir: Path, imports: str, call: str
+) -> None:
+    """Test that a parser of another module is not reported."""
+    file_path = temp_dir / "other_parser.py"
+    file_path.write_text(f"{imports}\n\ntree = {call}\n")
+
+    assert analyzer.analyze_file(str(file_path)) == []
 
 
 # Directory Analysis Tests

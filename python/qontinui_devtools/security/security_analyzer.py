@@ -492,18 +492,23 @@ class SecurityAnalyzer:
 
     def _detect_weak_crypto(self, tree: ast.AST) -> None:
         """Detect weak cryptographic algorithms."""
+        aliases = self._collect_import_aliases(tree)
+        declared_algorithms: set[int] = set()  # hashlib.new("md5", usedfor...=False)
+
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
-                func_name = self._get_func_name(node.func).lower()
+                if self._is_declared_non_security(node):
+                    declared_algorithms.update(id(arg) for arg in node.args)
+                    declared_algorithms.update(id(kw.value) for kw in node.keywords)
+                    continue
+
+                func_name = " ".join(
+                    self._resolve_func_names(node.func, aliases)
+                ).lower()
 
                 # Check for weak hash algorithms
                 for weak_algo, (algo_name, cwe) in self.WEAK_CRYPTO.items():
                     if weak_algo in func_name and "hashlib" in func_name:
-                        # Check if this is likely non-security use (content hashing, caching, etc.)
-                        # by examining the surrounding context
-                        if self._is_likely_non_security_hash(node):
-                            continue
-
                         self._add_vulnerability(
                             VulnerabilityType.WEAK_CRYPTO,
                             Severity.MEDIUM,
@@ -518,7 +523,7 @@ class SecurityAnalyzer:
 
             # Check for algorithm specification in strings
             elif isinstance(node, ast.Constant):
-                if isinstance(node.value, str):
+                if isinstance(node.value, str) and id(node) not in declared_algorithms:
                     value_lower = node.value.lower()
                     for weak_algo, (algo_name, cwe) in self.WEAK_CRYPTO.items():
                         if weak_algo == value_lower:
@@ -561,35 +566,19 @@ class SecurityAnalyzer:
 
     def _detect_xxe(self, tree: ast.AST) -> None:
         """Detect XML External Entity vulnerabilities."""
+        aliases = self._collect_import_aliases(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
-                func_name = self._get_func_name(node.func)
+                func_name = next(
+                    (
+                        name
+                        for name in self._resolve_func_names(node.func, aliases)
+                        if self._is_xml_parser(name)
+                    ),
+                    None,
+                )
 
-                # Check if this is an actual XML parser call
-                # Must match the full path or end with a known XML module prefix
-                is_xml_parser = False
-                for xml_parser in self.XML_PARSERS:
-                    # Check for exact match or proper suffix match
-                    if func_name == xml_parser:
-                        is_xml_parser = True
-                        break
-                    # Also check if it ends with the parser function and starts with xml/lxml
-                    if func_name.endswith(xml_parser.split(".")[-1]):
-                        # Verify it's actually from an XML module
-                        if any(
-                            func_name.startswith(prefix)
-                            for prefix in [
-                                "xml.",
-                                "lxml.",
-                                "ElementTree.",
-                                "etree.",
-                                "minidom.",
-                            ]
-                        ):
-                            is_xml_parser = True
-                            break
-
-                if is_xml_parser:
+                if func_name:
                     # Check if secure processing is enabled
                     has_secure_processing = self._has_secure_xml_processing(node)
 
@@ -608,6 +597,17 @@ class SecurityAnalyzer:
                             "CWE-611",
                             "A05:2021 - Security Misconfiguration",
                         )
+
+    def _is_xml_parser(self, func_name: str) -> bool:
+        """Check if a resolved function name is a parser of an XML module."""
+        if func_name in self.XML_PARSERS:
+            return True
+        # Also accept a parser function reached by a shorter or longer path
+        return func_name.startswith(
+            ("xml.", "lxml.", "ElementTree.", "etree.", "minidom.")
+        ) and func_name.endswith(
+            tuple(parser.split(".")[-1] for parser in self.XML_PARSERS)
+        )
 
     def _get_func_name(self, node: ast.AST) -> str:
         """Extract full function name from AST node."""
@@ -705,69 +705,50 @@ class SecurityAnalyzer:
         text_lower = text.lower()
         return any(fp in text_lower for fp in false_positives)
 
-    def _is_likely_non_security_hash(self, node: ast.Call) -> bool:
+    @staticmethod
+    def _is_declared_non_security(node: ast.Call) -> bool:
+        """Check if a hash call passes ``usedforsecurity=False``."""
+        return any(
+            kw.arg == "usedforsecurity"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is False
+            for kw in node.keywords
+        )
+
+    @staticmethod
+    def _collect_import_aliases(tree: ast.AST) -> dict[str, set[str]]:
+        """Map each imported name to everything it may stand for.
+
+        A name can have several origins, as in
+        ``try: import lxml.etree as ET / except: import xml.etree.ElementTree as ET``.
         """
-        Check if a hash function is likely used for non-security purposes.
+        aliases: dict[str, set[str]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname:
+                        aliases.setdefault(alias.asname, set()).add(alias.name)
+                    else:
+                        package = alias.name.split(".")[0]
+                        aliases.setdefault(package, set()).add(package)
+            elif isinstance(node, ast.ImportFrom):
+                # The leading dots keep a relative import apart from a top-level one
+                module = "." * node.level + (node.module + "." if node.module else "")
+                for alias in node.names:
+                    aliases.setdefault(alias.asname or alias.name, set()).add(
+                        module + alias.name
+                    )
+        return aliases
 
-        Non-security uses include: content fingerprinting, cache keys,
-        deduplication, checksums, etc. These are fine with MD5/SHA1.
-        """
-        # Check the code snippet around this line for context clues
-        snippet = self._get_code_snippet(node.lineno).lower()
-
-        # Keywords suggesting non-security use
-        non_security_keywords = [
-            "hash",
-            "fingerprint",
-            "cache",
-            "checksum",
-            "digest",
-            "content",
-            "file_hash",
-            "image",
-            "pixel",
-            "data",
-            "dedupe",
-            "duplicate",
-            "etag",
-            "signature",
-            # Variable names suggesting content hashing
-            "img_hash",
-            "content_hash",
-            "file_hash",
-            "data_hash",
-            "pixel_hash",
-            "frame_hash",
-            "state_hash",
-        ]
-
-        if any(keyword in snippet for keyword in non_security_keywords):
-            return True
-
-        # Check if the hash input is image/binary data (tobytes, encode for non-password)
-        for arg in node.args:
-            arg_str = ast.dump(arg).lower()
-            if "tobytes" in arg_str or "encode" in arg_str:
-                # Check it's not password-related
-                if "password" not in snippet and "passwd" not in snippet:
-                    return True
-
-        # Keywords suggesting security use (should NOT skip)
-        security_keywords = [
-            "password",
-            "passwd",
-            "secret",
-            "token",
-            "auth",
-            "credential",
-            "api_key",
-            "private",
-        ]
-
-        if any(keyword in snippet for keyword in security_keywords):
-            return False
-
-        return False
+    def _resolve_func_names(
+        self, node: ast.AST, aliases: dict[str, set[str]]
+    ) -> list[str]:
+        """Return the full names a function may have, with imports resolved."""
+        name = self._get_func_name(node)
+        root, dot, rest = name.partition(".")
+        if root not in aliases:
+            return [name]
+        return sorted(origin + dot + rest for origin in aliases[root])
 
     def _add_vulnerability(
         self,

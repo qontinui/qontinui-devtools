@@ -74,7 +74,7 @@ class MockOCREngine(IOCREngine):
         Returns:
             Hash string
         """
-        return hashlib.md5(image.tobytes()).hexdigest()
+        return hashlib.md5(image.tobytes(), usedforsecurity=False).hexdigest()
 
     def _record_call(self, call_type: str, **kwargs: Any) -> None:
         """Record an OCR call."""
