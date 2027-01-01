@@ -617,6 +617,7 @@ def test_hash_declared_not_for_security(
         "import hashlib as h\nh.sha1(data)\n",
         "from hashlib import md5 as digest\ndigest(password)\n",
         "import hashlib\nhashlib.new('md5', data)\n",
+        "from hashlib import *\nmd5(data)\n",
     ],
 )
 def test_undeclared_weak_hash(
@@ -795,6 +796,11 @@ def parse_xml(xml_str) -> Any:
         ("from xml.etree.ElementTree import fromstring", "fromstring(f)"),
         ("from xml.dom.minidom import parseString as load", "load(f)"),
         ("import xml.etree.ElementTree", "xml.etree.ElementTree.parse(f)"),
+        ("from xml.etree.ElementTree import *", "parse(f)"),
+        ("from xml.dom.minidom import *", "parseString(f)"),
+        ("import xml.etree.ElementTree as ET", "ET.XML(f)"),
+        ("from xml.etree.ElementTree import *", "XML(f)"),
+        ("from lxml.etree import *", "XML(f)"),
         (
             "try:\n    import xml.etree.ElementTree as ET\n"
             "except ImportError:\n    import defusedxml.ElementTree as ET",
@@ -820,6 +826,15 @@ def test_xxe_import_styles(
         ("from defusedxml import ElementTree", "ElementTree.parse(f)"),
         ("from .etree import parse", "parse(f)"),
         ("from json_tools import parse", "parse(f)"),
+        ("import lxml.html", "lxml.html.parse(f)"),
+        ("from lxml import html", "html.fromstring(f)"),
+        ("from json_tools import *", "parse(f)"),
+        ("from .xml.etree.ElementTree import *", "parse(f)"),
+        ("from xml.dom import *", "parse(f)"),
+        (
+            "from xml.etree.ElementTree import *\n\ndef parse(f):\n    return f",
+            "parse(f)",
+        ),
     ],
 )
 def test_no_xxe_for_other_parsers(

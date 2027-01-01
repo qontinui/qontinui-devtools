@@ -126,11 +126,13 @@ class SecurityAnalyzer:
     XML_PARSERS = {
         "xml.etree.ElementTree.parse",
         "xml.etree.ElementTree.fromstring",
+        "xml.etree.ElementTree.XML",
         "xml.etree.ElementTree.XMLParser",
         "xml.dom.minidom.parse",
         "xml.dom.minidom.parseString",
         "lxml.etree.parse",
         "lxml.etree.fromstring",
+        "lxml.etree.XML",
         "lxml.etree.XMLParser",
     }
 
@@ -602,6 +604,8 @@ class SecurityAnalyzer:
         """Check if a resolved function name is a parser of an XML module."""
         if func_name in self.XML_PARSERS:
             return True
+        if func_name.startswith("lxml.html."):
+            return False  # An HTML parser resolves no external entities
         # Also accept a parser function reached by a shorter or longer path
         return func_name.startswith(
             ("xml.", "lxml.", "ElementTree.", "etree.", "minidom.")
@@ -721,8 +725,13 @@ class SecurityAnalyzer:
 
         A name can have several origins, as in
         ``try: import lxml.etree as ET / except: import xml.etree.ElementTree as ET``.
+        The modules of star imports are under ``"*"``, and a function or class that
+        the module defines itself stands for itself.
         """
         aliases: dict[str, set[str]] = {}
+        for node in ast.iter_child_nodes(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                aliases[node.name] = {node.name}
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -735,9 +744,12 @@ class SecurityAnalyzer:
                 # The leading dots keep a relative import apart from a top-level one
                 module = "." * node.level + (node.module + "." if node.module else "")
                 for alias in node.names:
-                    aliases.setdefault(alias.asname or alias.name, set()).add(
-                        module + alias.name
-                    )
+                    origin = node.module or "" if alias.name == "*" else module
+                    if alias.name != "*":
+                        origin += alias.name
+                    elif node.level:
+                        continue
+                    aliases.setdefault(alias.asname or alias.name, set()).add(origin)
         return aliases
 
     def _resolve_func_names(
@@ -747,7 +759,9 @@ class SecurityAnalyzer:
         name = self._get_func_name(node)
         root, dot, rest = name.partition(".")
         if root not in aliases:
-            return [name]
+            known = self.XML_PARSERS | {f"hashlib.{algo}" for algo in self.WEAK_CRYPTO}
+            starred = {f"{module}.{name}" for module in aliases.get("*", ())}
+            return [name, *sorted(starred & known)]
         return sorted(origin + dot + rest for origin in aliases[root])
 
     def _add_vulnerability(
