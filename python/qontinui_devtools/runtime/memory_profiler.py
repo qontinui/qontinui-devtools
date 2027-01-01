@@ -10,8 +10,10 @@ This module provides tools for:
 
 import gc
 import time
-from collections import defaultdict
+from array import array
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import chain, filterfalse, islice
 from typing import Any
 
 try:
@@ -130,18 +132,18 @@ class MemoryProfiler:
         mem_info = self._process.memory_info()
 
         # Count objects by type
-        objects_by_type = self._count_objects_by_type()
-
-        # Get top objects by estimated size
-        top_objects = self._get_top_objects()
+        objects_by_type, tracked_objects = self._count_objects_by_type()
 
         # Get GC statistics
-        gc_stats = self._get_gc_stats()
+        gc_stats = self._get_gc_stats(tracked_objects)
 
         # Take tracemalloc snapshot
         tm_snapshot = None
         if self._enable_tracemalloc:
             tm_snapshot = tracemalloc.take_snapshot()
+
+        # Get top objects by estimated size
+        top_objects = self._get_top_objects(tm_snapshot)
 
         snapshot = MemorySnapshot(
             timestamp=time.time(),
@@ -157,35 +159,62 @@ class MemoryProfiler:
         self._snapshots.append(snapshot)
         return snapshot
 
-    def _count_objects_by_type(self) -> dict[str, int]:
+    def _count_objects_by_type(self) -> tuple[dict[str, int], int]:
         """Count all objects by their type.
 
         Returns:
-            Dictionary mapping type names to counts
+            Dictionary mapping type names to counts, and the number of objects the
+            garbage collector tracks
         """
+        types, counts = self._count_types()
+
         objects_by_type: dict[str, int] = defaultdict(int)
+        for object_type, count in zip(types, counts, strict=False):
+            objects_by_type[object_type.__name__] += count
 
-        for obj in gc.get_objects():
-            try:
-                type_name = type(obj).__name__
-                objects_by_type[type_name] += 1
-            except Exception:
-                # Skip objects that cause issues
-                continue
+        return dict(objects_by_type), counts[-1]
 
-        return dict(objects_by_type)
+    @staticmethod
+    def _count_types() -> tuple[list[type], "array[int]"]:
+        """Count the objects of each type in one walk over the process.
 
-    def _get_top_objects(self) -> list[tuple[str, int]]:
+        The garbage collector does not track strings, numbers, or containers that
+        hold only such values, so the untracked objects that tracked ones refer to
+        are counted too. The walk covers every object, so each step iterates in C.
+
+        Returns:
+            The types, and the count of each followed by the number of tracked
+            objects. The counts are in an array because an integer object created
+            here and kept in the snapshot would share its memory arena with the
+            temporaries of the walk, and keep several MB from being returned.
+        """
+        objects = gc.get_objects()
+        referents = filterfalse(gc.is_tracked, gc.get_referents(*objects))
+        untracked = {id(obj): obj for obj in referents}
+
+        types = map(type, chain(objects, untracked.values()))
+        counts: dict[type, int] = defaultdict(int)
+        # Counts up to 256 are integers that CPython caches. Larger ones are new
+        # objects, and allocating one per counted object is slow under tracemalloc.
+        while batch := Counter(islice(types, 256)):
+            for object_type, count in batch.items():
+                counts[object_type] += count
+
+        return list(counts), array("q", [*counts.values(), len(objects)])
+
+    def _get_top_objects(self, snapshot: Any | None) -> list[tuple[str, int]]:
         """Get top N objects by estimated size.
+
+        Args:
+            snapshot: tracemalloc snapshot, or None if tracemalloc is disabled
 
         Returns:
             List of (type_name, estimated_size) tuples
         """
-        if not self._enable_tracemalloc:
+        if snapshot is None:
             return []
 
         try:
-            snapshot = tracemalloc.take_snapshot()
             top_stats = snapshot.statistics("lineno")
 
             # Group by type and sum sizes
@@ -202,15 +231,18 @@ class MemoryProfiler:
         except Exception:
             return []
 
-    def _get_gc_stats(self) -> dict[str, Any]:
+    def _get_gc_stats(self, tracked_objects: int) -> dict[str, Any]:
         """Get garbage collection statistics.
+
+        Args:
+            tracked_objects: Number of objects the collector tracks
 
         Returns:
             Dictionary with GC stats
         """
         return {
             "collections": gc.get_count(),
-            "objects": len(gc.get_objects()),
+            "objects": tracked_objects,
             "garbage": len(gc.garbage),
             "is_enabled": gc.isenabled(),
         }

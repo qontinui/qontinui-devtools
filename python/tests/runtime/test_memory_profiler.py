@@ -132,6 +132,28 @@ class TestMemoryProfiler:
 
         profiler.stop()
 
+    def test_snapshot_counts_untracked_objects_once(self) -> None:
+        """Test counting objects that the garbage collector does not track."""
+        profiler = MemoryProfiler(enable_tracemalloc=False)
+        shared = [{"key": "value"} for _ in range(3000)]
+        assert not any(map(gc.is_tracked, shared))
+
+        before = profiler.take_snapshot()
+        aliases = [list(shared) for _ in range(5)]
+        aliased = profiler.take_snapshot()
+        strings = [f"text {i}" for i in range(3000)]
+        more = profiler.take_snapshot()
+
+        # A second reference to an object is not a second object
+        dicts = aliased.objects_by_type["dict"] - before.objects_by_type["dict"]
+        assert abs(dicts) < 100
+        added = more.objects_by_type["str"] - aliased.objects_by_type["str"]
+        assert added == pytest.approx(3000, abs=100)
+        assert before.objects_by_type["dict"] > 3000
+        # The collector's own figure leaves untracked objects out
+        assert more.gc_stats["objects"] < sum(more.objects_by_type.values())
+        del aliases, strings
+
     def test_multiple_snapshots(self) -> None:
         """Test taking multiple snapshots."""
         profiler = MemoryProfiler(enable_tracemalloc=False)
