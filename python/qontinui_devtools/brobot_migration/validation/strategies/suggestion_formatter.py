@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Suggestion formatting and application utilities.
 """
 
@@ -109,6 +107,11 @@ class SuggestionFormatter:
         # Only apply simple fixes with high confidence
         if fix.complexity != FixComplexity.SIMPLE or fix.confidence < 0.8:
             return False
+
+        # An assertion fix rewrites every call to its method, whatever the arguments
+        assertion_method = fix.additional_context.get("assertion_method")
+        if fix.fix_type == FixType.ASSERTION_FIX and assertion_method:
+            return f"{assertion_method}(" in content
 
         # Check if the original code pattern exists in the content
         if fix.original_code and fix.original_code not in content:

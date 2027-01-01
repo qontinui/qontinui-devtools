@@ -2,9 +2,11 @@
 Qontinui mock generator for creating equivalent Qontinui mocks from Brobot patterns.
 """
 
+import re
 from typing import Any
 
 from ..core.interfaces import MockGenerator
+from ..core.java_literals import convert_java_literals
 from ..core.models import GuiModel, MockUsage
 
 
@@ -453,22 +455,35 @@ action_simulator = ActionSimulator()"""
 
     def _map_setup_behavior(self, setup_code: str) -> str:
         """Map Brobot setup code to Qontinui equivalent."""
-        # Replace common Brobot patterns with Qontinui patterns
+        # The text between balanced parentheses, one level of nesting deep
+        args = r"([^()]*(?:\([^()]*\)[^()]*)*)"
+        replacements = [
+            (r"\bMockito\.", ""),
+            (r"\bnew\s+(?=\w)", ""),
+            (r"\bmock\(\s*(\w+)\.class\s*\)", r"Mock(spec=\1)"),
+            (
+                rf"\bwhen\(\s*([\w.]+)\({args}\)\s*\)\s*\.thenReturn\({args}\)",
+                r"\1.return_value = \3",
+            ),
+            (
+                rf"\bwhen\(\s*([\w.]+)\({args}\)\s*\)\s*\.thenThrow\({args}\)",
+                r"\1.side_effect = \3",
+            ),
+            (
+                rf"\bverify\(\s*(\w+)\s*\)\s*\.(\w+)\({args}\)",
+                r"\1.\2.assert_called_with(\3)",
+            ),
+            (
+                rf"\bverify\(\s*(\w+)\s*,\s*times\((\w+)\)\s*\)\s*\.(\w+)\({args}\)",
+                r"assert \1.\3.call_count == \2",
+            ),
+        ]
+
         qontinui_setup = setup_code
+        for brobot_pattern, qontinui_pattern in replacements:
+            qontinui_setup = re.sub(brobot_pattern, qontinui_pattern, qontinui_setup)
 
-        # Replace method calls
-        replacements = {
-            ".when(": ".configure_mock(",
-            ".thenReturn(": ".return_value = ",
-            ".mock(": "Mock(spec=",
-            ".verify(": ".assert_called_with(",
-            "Mockito.": "",
-        }
-
-        for brobot_pattern, qontinui_pattern in replacements.items():
-            qontinui_setup = qontinui_setup.replace(brobot_pattern, qontinui_pattern)
-
-        return qontinui_setup
+        return convert_java_literals(qontinui_setup)
 
     def _map_action_behaviors(self, mock_usage: MockUsage) -> dict[str, str]:
         """Map Brobot action behaviors to Qontinui equivalents."""

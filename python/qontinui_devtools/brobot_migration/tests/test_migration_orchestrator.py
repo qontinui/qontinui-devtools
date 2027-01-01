@@ -98,21 +98,22 @@ public class SampleTest {
         assert orchestrator.config.preserve_structure is True
         assert orchestrator.config.enable_mock_migration is True
 
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.TestClassifier")
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.TestClassifier")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
     def test_migrate_test_suite_success(
         self,
         mock_runner: Any,
         mock_translator: Any,
         mock_classifier: Any,
         mock_scanner: Any,
-        orchestrator: Any,
+        sample_config: Any,
         temp_directories: Any,
         sample_java_test: Any,
     ) -> None:
         """Test successful test suite migration."""
+        orchestrator = TestMigrationOrchestrator(sample_config)
         source_dir, target_dir = temp_directories
 
         # Mock test file
@@ -162,11 +163,12 @@ public class SampleTest {
         assert len(orchestrator.migration_state["migrated_tests"]) == 1
         assert len(orchestrator.migration_state["failed_migrations"]) == 0
 
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
     def test_migrate_test_suite_no_tests_found(
-        self, mock_scanner: Any, orchestrator: Any, temp_directories: Any
+        self, mock_scanner: Any, sample_config: Any, temp_directories: Any
     ) -> None:
         """Test migration when no tests are found."""
+        orchestrator = TestMigrationOrchestrator(sample_config)
         source_dir, target_dir = temp_directories
 
         # Configure mock to return no tests
@@ -180,19 +182,20 @@ public class SampleTest {
         assert results.passed_tests == 0
         assert results.failed_tests == 0
 
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.TestClassifier")
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.TestClassifier")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
     def test_migrate_test_suite_translation_failure(
         self,
         mock_translator: Any,
         mock_classifier: Any,
         mock_scanner: Any,
-        orchestrator: Any,
+        sample_config: Any,
         temp_directories: Any,
         sample_java_test: Any,
     ) -> None:
         """Test migration with translation failures."""
+        orchestrator = TestMigrationOrchestrator(sample_config)
         source_dir, target_dir = temp_directories
 
         # Mock test file
@@ -226,11 +229,12 @@ public class SampleTest {
         assert failed_migration["success"] is False
         assert "Translation failed" in failed_migration["error"]
 
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
     def test_validate_migration(
-        self, mock_runner: Any, orchestrator: Any, temp_directories: Any
+        self, mock_runner: Any, sample_config: Any, temp_directories: Any
     ) -> None:
         """Test migration validation."""
+        orchestrator = TestMigrationOrchestrator(sample_config)
         _, target_dir = temp_directories
 
         # Create a sample migrated test file
@@ -282,9 +286,10 @@ public class SampleTest {
         assert progress["execution_status"] == "completed"
         assert progress["validation_status"] == "pending"
 
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.TestFailureAnalyzer")
-    def test_recover_from_failure(self, mock_analyzer: Any, orchestrator: Any) -> None:
+    @patch("qontinui_devtools.brobot_migration.orchestrator.TestFailureAnalyzer")
+    def test_recover_from_failure(self, mock_analyzer: Any, sample_config: Any) -> None:
         """Test failure recovery mechanism."""
+        orchestrator = TestMigrationOrchestrator(sample_config)
         # Mock failure analysis
         mock_analysis = Mock()
         mock_analysis.suggested_fixes = ["Fix suggestion 1", "Fix suggestion 2"]
@@ -331,8 +336,40 @@ public class SampleTest {
 
         # Verify structure is preserved and name is converted
         assert target_path.name == "Sample_test.py"
-        assert "com" in str(target_path)
-        assert "example" in str(target_path)
+        assert target_path.parent == target_dir / "com" / "example" / "test"
+
+    def test_generate_target_path_drops_maven_directories(
+        self, orchestrator: Any, temp_directories: Any
+    ) -> None:
+        """Test that src/test/java does not become a Python directory."""
+        source_dir, target_dir = temp_directories
+        test_file = TestFile(
+            path=source_dir / "module/src/test/java/com/example/SampleTests.java",
+            test_type=TestType.UNIT,
+            class_name="SampleTests",
+            package="com.example",
+        )
+
+        target_path = orchestrator._generate_target_path(test_file, target_dir)
+
+        # pytest collects only names that end in "_test.py"
+        assert target_path == target_dir / "module/com/example/SampleTests_test.py"
+
+    def test_generate_target_path_outside_the_source_directories(
+        self, orchestrator: Any, temp_directories: Any
+    ) -> None:
+        """Test that a test from elsewhere is placed by its package."""
+        _, target_dir = temp_directories
+        test_file = TestFile(
+            path=Path("/elsewhere/SampleTest.java"),
+            test_type=TestType.UNIT,
+            class_name="SampleTest",
+            package="com.example",
+        )
+
+        target_path = orchestrator._generate_target_path(test_file, target_dir)
+
+        assert target_path == target_dir / "com/example/Sample_test.py"
 
     def test_generate_target_path_flat_structure(self, temp_directories: Any) -> None:
         """Test target path generation without structure preservation."""

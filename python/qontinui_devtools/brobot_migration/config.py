@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Configuration management for the test migration system.
 """
 
@@ -8,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from core.models import MigrationConfig
+from .core.models import MigrationConfig
 
 
 class TestMigrationConfig:

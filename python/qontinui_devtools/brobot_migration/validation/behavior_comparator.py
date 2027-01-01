@@ -11,19 +11,10 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
-if TYPE_CHECKING:
-    from ..core.interfaces import BehaviorComparator
-    from ..core.models import TestFile, TestResult
-else:
-    try:
-        from ..core.interfaces import BehaviorComparator
-        from ..core.models import TestFile, TestResult
-    except ImportError:
-        # For standalone execution
-        from core.interfaces import BehaviorComparator
-        from core.models import TestFile, TestResult
+from ..core.interfaces import BehaviorComparator
+from ..core.models import TestFile, TestResult
 
 
 @dataclass
@@ -347,7 +338,7 @@ class BehaviorComparatorImpl(BehaviorComparator):
         # Calculate confidence based on differences
         if not differences:
             confidence = 1.0
-        elif len(differences) == 1 and "outputs differ" in differences[0].lower():
+        elif java_result.passed and python_result.passed:
             confidence = 0.7  # Output differences might be formatting
         else:
             confidence = 0.3  # Multiple or significant differences
@@ -394,7 +385,10 @@ class BehaviorComparatorImpl(BehaviorComparator):
         output = re.sub(r"0x[0-9a-fA-F]+", "[MEMORY_ADDRESS]", output)
 
         # Normalize file paths
-        output = re.sub(r"[A-Za-z]:\\[^\\]+\\", "[PATH]\\", output)  # Windows paths
+        # A function: re.sub reads a replacement string's backslash as an escape
+        output = re.sub(
+            r"[A-Za-z]:\\[^\\]+\\", lambda _: "[PATH]\\", output
+        )  # Windows paths
         output = re.sub(r"/[^/]+/", "[PATH]/", output)  # Unix paths
 
         return output

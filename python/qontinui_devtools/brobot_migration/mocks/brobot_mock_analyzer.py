@@ -210,6 +210,13 @@ class BrobotMockAnalyzer(MockAnalyzer):
         matches = re.finditer(state_mock_pattern, content)
         for match in matches:
             variable_name = match.group(1)
+            # A later test method may mock a state under the same name
+            scope = re.split(
+                rf"\b{variable_name}\s*=\s*mock\(", content[match.end() :], maxsplit=1
+            )[0]
+            setup_statements = re.findall(
+                rf"[^;{{}}]*\b{variable_name}\.[^;]*;", scope
+            )
             mock_usage = MockUsage(
                 mock_type="brobot_state_mock",
                 mock_class="StateObject",
@@ -217,6 +224,7 @@ class BrobotMockAnalyzer(MockAnalyzer):
                 configuration={
                     "variable_name": variable_name,
                     "state_simulation": True,
+                    "setup_code": "\n".join(s.strip() for s in setup_statements),
                 },
             )
             mock_usages.append(mock_usage)
@@ -255,11 +263,11 @@ class BrobotMockAnalyzer(MockAnalyzer):
         """Extract GUI model details from setup code."""
         # Extract elements
         element_matches = re.finditer(
-            r'\.element\(\s*"([^"]+)"\s*,\s*([^)]+)\)', setup_code
+            r'\.element\(\s*"([^"]+)"\s*(?:,\s*([^)]+))?\)', setup_code
         )
         for match in element_matches:
             element_name = match.group(1)
-            element_config = match.group(2)
+            element_config = match.group(2) or ""
             gui_model.elements[element_name] = element_config
 
         # Extract actions

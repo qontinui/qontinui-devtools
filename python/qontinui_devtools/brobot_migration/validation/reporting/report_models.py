@@ -4,15 +4,9 @@ Data models for diagnostic reporting.
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ...core.models import FailureAnalysis
-else:
-    try:
-        from ...core.models import FailureAnalysis
-    except ImportError:
-        from core.models import FailureAnalysis
+from ...core.models import FailureAnalysis
 
 
 @dataclass

@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Import fix suggestion strategies for Java/Brobot to Python/Qontinui migration.
 """
 

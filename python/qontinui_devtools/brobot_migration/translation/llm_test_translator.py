@@ -5,19 +5,10 @@ LLM-based test translator for complex Java to Python test conversions.
 import json
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
-if TYPE_CHECKING:
-    from ..core.interfaces import TestTranslator
-    from ..core.models import TestFile
-else:
-    try:
-        from ..core.interfaces import TestTranslator
-        from ..core.models import TestFile
-    except ImportError:
-        # For standalone testing
-        from core.interfaces import TestTranslator
-        from core.models import TestFile
+from ..core.interfaces import TestTranslator
+from ..core.models import TestFile
 
 
 @dataclass
@@ -333,8 +324,8 @@ class LLMTestTranslator(TestTranslator):
 
     def _extract_java_code(self, test_file: TestFile) -> str:
         """Extract or reconstruct Java code from TestFile object."""
-        if hasattr(test_file, "original_content") and test_file.original_content:
-            return cast(str, test_file.original_content)
+        if test_file.original_content:
+            return test_file.original_content
 
         # Reconstruct basic Java structure from TestFile data
         java_code = f"""
@@ -489,15 +480,20 @@ class TestExample:
     def _parse_validation_response(self, response: str) -> dict[str, Any]:
         """Parse validation response from LLM."""
         try:
-            return cast(dict[str, Any], json.loads(response))
+            data = json.loads(response)
         except json.JSONDecodeError:
-            return {
-                "is_valid": False,
-                "syntax_errors": ["Failed to parse validation response"],
-                "missing_elements": [],
-                "suggestions": [],
-                "confidence": 0.0,
-            }
+            data = None
+
+        # JSON without a verdict is not a validation either
+        if isinstance(data, dict) and "is_valid" in data:
+            return data
+        return {
+            "is_valid": False,
+            "syntax_errors": ["Failed to parse validation response"],
+            "missing_elements": [],
+            "suggestions": [],
+            "confidence": 0.0,
+        }
 
     def _extract_code_from_response(self, response: str) -> str:
         """Extract code blocks from LLM response."""
@@ -525,7 +521,26 @@ class MockLLMClient:
     """Mock LLM client for testing purposes."""
 
     def complete(self, prompt: str) -> str:
-        """Mock completion method."""
+        """Mock completion method, in the JSON shape the prompt asks for."""
+        if '"is_valid"' in prompt:
+            return json.dumps(
+                {
+                    "is_valid": True,
+                    "syntax_errors": [],
+                    "missing_elements": [],
+                    "suggestions": [],
+                    "confidence": 0.9,
+                }
+            )
+        if '"enhanced_code"' in prompt:
+            return json.dumps(
+                {
+                    "enhanced_code": "def test_mock_method(self):\n    assert True",
+                    "confidence": 0.9,
+                    "notes": ["Mock enhancement"],
+                    "improvements": [],
+                }
+            )
         if "JSON format" in prompt:
             return json.dumps(
                 {

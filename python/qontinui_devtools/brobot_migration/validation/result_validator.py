@@ -7,8 +7,9 @@ verify behavioral equivalence, and collect performance comparison metrics.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from ..core.models import TestResult, TestResults
 from .validation_strategies import (
     AssertionValidator,
     ExceptionValidator,
@@ -19,34 +20,6 @@ from .validation_strategies import (
 from .validation_strategies.assertion_validator import BehavioralEquivalenceConfig
 from .validation_strategies.performance_validator import PerformanceMetrics
 from .validation_strategies.validation_reporter import ComparisonType, ValidationResult
-
-if TYPE_CHECKING:
-    from ..core.models import TestResult, TestResults
-else:
-    try:
-        from ..core.models import TestResult, TestResults
-    except ImportError:
-        # For standalone testing, define minimal models
-        pass
-
-        @dataclass
-        class TestResult:
-            test_name: str
-            test_file: str
-            passed: bool
-            execution_time: float
-            error_message: str | None = None
-            stack_trace: str | None = None
-            output: str = ""
-
-        @dataclass
-        class TestResults:
-            total_tests: int
-            passed_tests: int
-            failed_tests: int
-            skipped_tests: int
-            execution_time: float
-            individual_results: list[TestResult] = field(default_factory=list)
 
 
 @dataclass

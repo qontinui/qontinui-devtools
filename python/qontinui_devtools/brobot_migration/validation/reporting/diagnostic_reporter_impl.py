@@ -3,19 +3,9 @@ Diagnostic reporter facade that coordinates all reporting components.
 """
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from ...core.interfaces import DiagnosticReporter
-    from ...core.models import FailureAnalysis, TestFile, TestResults
-else:
-    try:
-        from ...core.interfaces import DiagnosticReporter
-        from ...core.models import FailureAnalysis, TestFile, TestResults
-    except ImportError:
-        from core.interfaces import DiagnosticReporter
-        from core.models import FailureAnalysis, TestFile, TestResults
-
+from ...core.interfaces import DiagnosticReporter
+from ...core.models import FailureAnalysis, TestFile, TestResults
 from .comprehensive_analyzer import ComprehensiveAnalyzer
 from .error_analyzer import ErrorAnalyzer
 from .report_data_collector import ReportDataCollector

@@ -6,19 +6,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..core.interfaces import TestRunner
-    from ..core.models import TestResult, TestResults
-else:
-    try:
-        from ..core.interfaces import TestRunner
-        from ..core.models import TestResult, TestResults
-    except ImportError:
-        # For standalone testing
-        from core.interfaces import TestRunner
-        from core.models import TestResult, TestResults
+from ..core.interfaces import TestRunner
+from ..core.models import TestResult, TestResults
+
+# A loaded machine can need over 10 s to start pytest
+_VERSION_CHECK_TIMEOUT_S = 30
 
 
 class PytestRunner(TestRunner):
@@ -107,9 +101,7 @@ class PytestRunner(TestRunner):
             self.python_executable,
             "-m",
             "pytest",
-            str(test_file),
-            "--json-report",
-            "--json-report-file=/tmp/pytest_report.json",
+            str(test_file.resolve()),  # pytest runs in the file's directory
         ] + self.default_pytest_args
 
         try:
@@ -195,9 +187,7 @@ class PytestRunner(TestRunner):
             self.python_executable,
             "-m",
             "pytest",
-            str(test_directory),
-            "--json-report",
-            "--json-report-file=/tmp/pytest_suite_report.json",
+            str(test_directory.resolve()),  # pytest runs in that directory
         ] + self.default_pytest_args
 
         try:
@@ -220,50 +210,48 @@ class PytestRunner(TestRunner):
             )
 
         except subprocess.TimeoutExpired:
-            execution_time = time.time() - start_time
-            return TestResults(
-                total_tests=len(test_files),
-                passed_tests=0,
-                failed_tests=len(test_files),
-                skipped_tests=0,
-                execution_time=execution_time,
-                individual_results=[
-                    TestResult(
-                        test_name=f.name,
-                        test_file=str(f),
-                        passed=False,
-                        execution_time=0.0,
-                        error_message="Test suite execution timed out",
-                        stack_trace="",
-                        output="",
-                    )
-                    for f in test_files
-                ],
+            return self._create_failed_suite(
+                test_files,
+                time.time() - start_time,
+                "Test suite execution timed out",
             )
         except (OSError, RuntimeError, ValueError) as e:
             # OSError: File system errors, process execution failures
             # RuntimeError: Pytest execution errors
             # ValueError: Invalid command arguments or configuration
-            execution_time = time.time() - start_time
-            return TestResults(
-                total_tests=len(test_files),
-                passed_tests=0,
-                failed_tests=len(test_files),
-                skipped_tests=0,
-                execution_time=execution_time,
-                individual_results=[
-                    TestResult(
-                        test_name=f.name,
-                        test_file=str(f),
-                        passed=False,
-                        execution_time=0.0,
-                        error_message=f"Test suite execution failed: {str(e)}",
-                        stack_trace="",
-                        output="",
-                    )
-                    for f in test_files
-                ],
+            return self._create_failed_suite(
+                test_files,
+                time.time() - start_time,
+                f"Test suite execution failed: {str(e)}",
             )
+
+    def _create_failed_suite(
+        self,
+        test_files: list[Path],
+        execution_time: float,
+        error_message: str,
+        output: str = "",
+    ) -> TestResults:
+        """Create the results of a suite in which no test could run."""
+        return TestResults(
+            total_tests=len(test_files),
+            passed_tests=0,
+            failed_tests=len(test_files),
+            skipped_tests=0,
+            execution_time=execution_time,
+            individual_results=[
+                TestResult(
+                    test_name=f.name,
+                    test_file=str(f),
+                    passed=False,
+                    execution_time=0.0,
+                    error_message=error_message,
+                    stack_trace="",
+                    output=output,
+                )
+                for f in test_files
+            ],
+        )
 
     def run_specific_tests(
         self, test_patterns: list[str], base_directory: Path
@@ -284,7 +272,6 @@ class PytestRunner(TestRunner):
         cmd = (
             [self.python_executable, "-m", "pytest"]
             + test_patterns
-            + ["--json-report", "--json-report-file=/tmp/pytest_specific_report.json"]
             + self.default_pytest_args
         )
 
@@ -302,7 +289,8 @@ class PytestRunner(TestRunner):
             # Parse results
             return self._parse_suite_results(base_directory, result, execution_time, [])
 
-        except (OSError, RuntimeError, ValueError):
+        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+            # SubprocessError: Timeout
             # OSError: File system errors, process execution failures
             # RuntimeError: Pytest execution errors
             # ValueError: Invalid command arguments or configuration
@@ -378,6 +366,15 @@ class PytestRunner(TestRunner):
             self._parse_test_counts(output)
         )
 
+        # pytest exits with an error before any test on a usage or internal error
+        if total_tests == 0 and subprocess_result.returncode != 0:
+            return self._create_failed_suite(
+                test_files,
+                execution_time,
+                f"pytest ran no test (exit code {subprocess_result.returncode})",
+                output,
+            )
+
         # Create individual results from output
         individual_results = self._parse_individual_results(output, test_files)
 
@@ -399,10 +396,11 @@ class PytestRunner(TestRunner):
 
         passed = 0
         failed = 0
+        errors = 0
         skipped = 0
 
         for line in output.split("\n"):
-            if "passed" in line or "failed" in line or "skipped" in line:
+            if re.search(summary_pattern, line):
                 matches = re.findall(summary_pattern, line)
                 for match in matches:
                     if "passed" in line and match[0]:
@@ -412,8 +410,9 @@ class PytestRunner(TestRunner):
                     elif "skipped" in line and match[2]:
                         skipped = int(match[2])
                     elif "error" in line and match[3]:
-                        failed += int(match[3])  # Count errors as failures
+                        errors = int(match[3])
 
+        failed += errors  # Count errors as failures
         total = passed + failed + skipped
         return total, passed, failed, skipped
 
@@ -535,14 +534,15 @@ class PytestRunner(TestRunner):
                 [self.python_executable, "--version"],
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=_VERSION_CHECK_TIMEOUT_S,
             )
             if result.returncode != 0:
                 errors.append(
                     f"Python executable not working: {self.python_executable}"
                 )
-        except (OSError, RuntimeError) as e:
+        except (OSError, subprocess.SubprocessError, RuntimeError) as e:
             # OSError: Process execution failures
+            # SubprocessError: Timeout
             # RuntimeError: Unexpected execution errors
             errors.append(f"Cannot execute Python: {str(e)}")
 
@@ -552,12 +552,13 @@ class PytestRunner(TestRunner):
                 [self.python_executable, "-m", "pytest", "--version"],
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=_VERSION_CHECK_TIMEOUT_S,
             )
             if result.returncode != 0:
                 errors.append("pytest is not available")
-        except (OSError, RuntimeError) as e:
+        except (OSError, subprocess.SubprocessError, RuntimeError) as e:
             # OSError: Process execution failures
+            # SubprocessError: Timeout
             # RuntimeError: Unexpected execution errors
             errors.append(f"Cannot execute pytest: {str(e)}")
 

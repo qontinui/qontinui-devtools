@@ -16,6 +16,29 @@ from qontinui_devtools.brobot_migration.execution.hybrid_test_translator import 
     HybridTestTranslator,
     TranslationResult,
 )
+from qontinui_devtools.brobot_migration.execution.llm_test_translator import (
+    LLMTestTranslator,
+)
+
+
+class TestLLMTranslationValidation:
+    """Test how the translator checks the names in an LLM translation."""
+
+    def test_snake_case_name_counts_as_translated(self) -> None:
+        test_file = TestFile(
+            path=Path("UserTest.java"),
+            test_type=TestType.UNIT,
+            class_name="UserTest",
+            test_methods=[TestMethod(name="testFindUser"), TestMethod(name="testSave")],
+        )
+        code = (
+            "import pytest\n\n\nclass TestUser:\n"
+            "    def test_find_user(self):\n        pass\n"
+        )
+
+        errors = LLMTestTranslator(Mock()).validate_translation(code, test_file)
+
+        assert errors == ["Missing translated method for testSave"]
 
 
 class TestTranslationResult:
@@ -122,6 +145,16 @@ class TestHybridTestTranslator:
     def test_try_llm_translation_success(self, mock_time: Any) -> None:
         """Test successful LLM translation."""
         mock_time.side_effect = [0.0, 0.2]
+        self.mock_llm_client.complete.return_value = Mock(
+            text="""```python
+import pytest
+
+
+class TestExample:
+    def test_example(self):
+        assert True
+```"""
+        )
 
         test_file = TestFile(
             path=Path("ExampleTest.java"),
@@ -135,7 +168,7 @@ class TestHybridTestTranslator:
         assert result.success
         assert result.confidence > 0
         assert result.execution_time == 0.2
-        assert result.content is not None
+        assert "def test_example(self):" in result.content
 
     def test_calculate_utility_confidence_simple(self) -> None:
         """Test confidence calculation for simple test."""

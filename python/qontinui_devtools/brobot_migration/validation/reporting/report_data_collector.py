@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Report data collection and aggregation for diagnostic reporting.
 """
 
@@ -43,11 +41,16 @@ class ReportDataCollector:
         content = python_test_path.read_text(encoding="utf-8")
 
         # Extract import statements
-        import_pattern = r"^(?:from\s+(\S+)\s+import|import\s+(\S+))"
+        import_pattern = r"^(?:from\s+(\S+)\s+import|import\s+([^#;]+))"
         for line in content.split("\n"):
             match = re.match(import_pattern, line.strip())
-            if match:
-                imports.add(match.group(1) or match.group(2))
+            if match and match.group(1):
+                imports.add(match.group(1))
+            elif match:
+                # "import os, sys as system" names two modules
+                imports.update(
+                    name.split()[0] for name in match.group(2).split(",") if name.strip()
+                )
 
         return imports
 

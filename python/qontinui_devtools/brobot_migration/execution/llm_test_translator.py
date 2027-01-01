@@ -4,19 +4,10 @@ LLM-based test translator for handling complex Java to Python test conversions.
 
 import json
 import re
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..core.interfaces import TestTranslator
-    from ..core.models import TestFile, TestType
-else:
-    try:
-        from ..core.interfaces import TestTranslator
-        from ..core.models import TestFile, TestType
-    except ImportError:
-        # For standalone testing
-        from core.interfaces import TestTranslator
-        from core.models import TestFile, TestType
+from ..core.interfaces import TestTranslator
+from ..core.models import TestFile, TestType
 
 
 class LLMTestTranslator(TestTranslator):
@@ -244,8 +235,8 @@ Return only the Python code, no explanations:
 
     def _get_java_content(self, test_file: TestFile) -> str:
         """Get the original Java content for the test file."""
-        if hasattr(test_file, "original_content") and test_file.original_content:
-            return cast(str, test_file.original_content)
+        if test_file.original_content:
+            return test_file.original_content
 
         # Reconstruct from test file model
         java_content = f"""
@@ -521,9 +512,12 @@ class {python_class_name}:
             errors.append("No test methods found")
 
         # Check that all original test methods are translated
+        translated = {
+            self._comparable_name(name)
+            for name in re.findall(r"def\s+(test\w*)", python_code)
+        }
         for test_method in test_file.test_methods:
-            expected_method = f"test_{test_method.name.replace('test', '').replace('Test', '').lower()}"
-            if expected_method not in python_code.lower():
+            if self._comparable_name(test_method.name) not in translated:
                 errors.append(f"Missing translated method for {test_method.name}")
 
         # Check for mock usage if original had mocks
@@ -533,6 +527,11 @@ class {python_class_name}:
             )
 
         return errors
+
+    def _comparable_name(self, method_name: str) -> str:
+        """Reduce a test name to what testFindUser and test_find_user share."""
+        name = method_name.replace("_", "").lower()
+        return name.removeprefix("test").removesuffix("test")
 
     def get_translation_confidence(self, test_file: TestFile) -> float:
         """

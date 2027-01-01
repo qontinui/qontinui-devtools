@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+
 from qontinui_devtools.brobot_migration.core.models import TestFile, TestMethod, TestType
 from qontinui_devtools.brobot_migration.translation.spring_test_adapter import (
     DependencyContainer,
@@ -147,6 +148,18 @@ class TestSpringTestAdapter:
 
         assert "import os" in config["imports"]
         assert any("ACTIVE_PROFILES" in line for line in config["environment_setup"])
+
+    def test_handle_several_active_profiles(self) -> None:
+        """Test that an array of profiles becomes a comma-separated list."""
+        config: dict[str, Any] = {"imports": set(), "environment_setup": []}
+
+        self.adapter._handle_active_profiles(
+            '@ActiveProfiles({"test", "local"})', config, "class"
+        )
+
+        assert config["environment_setup"] == [
+            "os.environ['ACTIVE_PROFILES'] = 'test,local'"
+        ]
 
     def test_handle_transactional_annotation(self) -> None:
         """Test handling of @Transactional annotation."""
@@ -355,10 +368,10 @@ class TestDependencyContainer:
 
     def test_register_non_callable_non_singleton(self) -> None:
         """Test registering non-callable instance as non-singleton."""
-        mock_service = Mock()
+        service = object()
 
-        self.container.register_component("UserService", mock_service, singleton=False)
+        self.container.register_component("UserService", service, singleton=False)
 
         retrieved_service = self.container.get_component("UserService")
 
-        assert retrieved_service is mock_service
+        assert retrieved_service is service

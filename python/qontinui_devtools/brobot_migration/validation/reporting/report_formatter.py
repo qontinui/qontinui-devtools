@@ -3,17 +3,11 @@ Report formatting with Strategy pattern for multiple output formats.
 """
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from qontinui_schemas.common import utc_now
 
-if TYPE_CHECKING:
-    from ...core.models import FailureAnalysis, TestResults
-else:
-    try:
-        from ...core.models import FailureAnalysis, TestResults
-    except ImportError:
-        from core.models import FailureAnalysis, TestResults
+from ...core.models import FailureAnalysis, TestResults
 
 
 class ReportFormatter(ABC):

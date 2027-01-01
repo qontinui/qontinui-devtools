@@ -8,6 +8,8 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 from unittest.mock import patch
 
+from qontinui_schemas.common import utc_now
+
 from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     FailureAnalysis,
@@ -17,14 +19,13 @@ from qontinui_devtools.brobot_migration.core.models import (
     TestResults,
     TestType,
 )
-from qontinui_devtools.brobot_migration.validation.diagnostic_reporter import (
+from qontinui_devtools.brobot_migration.validation.reporting import (
     AssertionDifference,
     DependencyDifference,
     DiagnosticReport,
     DiagnosticReporterImpl,
     SetupDifference,
 )
-from qontinui_schemas.common import utc_now
 
 
 class TestDiagnosticReporter:
@@ -36,14 +37,14 @@ class TestDiagnosticReporter:
 
     def test_initialization(self) -> None:
         """Test that reporter initializes with proper mappings."""
-        assert len(self.reporter._java_to_python_mappings) > 0
-        assert len(self.reporter._annotation_mappings) > 0
-        assert len(self.reporter._assertion_patterns) > 0
+        assert len(self.reporter._data_collector._java_to_python_mappings) > 0
+        assert len(self.reporter._data_collector._annotation_mappings) > 0
+        assert len(self.reporter._error_analyzer._assertion_patterns) > 0
 
         # Check some key mappings exist
-        assert "org.junit.jupiter.api.Test" in self.reporter._java_to_python_mappings
-        assert "org.mockito.Mockito" in self.reporter._java_to_python_mappings
-        assert "Test" in self.reporter._annotation_mappings
+        assert "org.junit.jupiter.api.Test" in self.reporter._data_collector._java_to_python_mappings
+        assert "org.mockito.Mockito" in self.reporter._data_collector._java_to_python_mappings
+        assert "Test" in self.reporter._data_collector._annotation_mappings
 
     def test_generate_failure_report_basic(self) -> None:
         """Test basic failure report generation."""
@@ -343,7 +344,7 @@ import os, sys
             python_path = Path(f.name)
 
         try:
-            imports = self.reporter._extract_python_imports(python_path)
+            imports = self.reporter._data_collector.extract_python_imports(python_path)
 
             assert "pytest" in imports
             assert "unittest.mock" in imports
@@ -374,7 +375,7 @@ def setup_class(cls) -> None:
     pass
 """
 
-        setup_methods = self.reporter._extract_python_setup_methods(python_content)
+        setup_methods = self.reporter._data_collector.extract_python_setup_methods(python_content)
 
         assert "setup_data" in setup_methods
         assert "setup_method" in setup_methods
@@ -392,7 +393,7 @@ def test_example() -> None:
         raise ValueError("test")
 """
 
-        assertions = self.reporter._extract_python_assertions(python_content)
+        assertions = self.reporter._error_analyzer._extract_python_assertions(python_content)
 
         assert len(assertions) >= 3
         assert any("assert x == y" in assertion for assertion in assertions)
@@ -401,22 +402,22 @@ def test_example() -> None:
 
     def test_classify_assertion(self) -> None:
         """Test assertion classification."""
-        assert self.reporter._classify_assertion("assertEquals(a, b)") == "junit_equals"
+        assert self.reporter._error_analyzer._classify_assertion("assertEquals(a, b)") == "junit_equals"
         assert (
-            self.reporter._classify_assertion("assertTrue(condition)")
+            self.reporter._error_analyzer._classify_assertion("assertTrue(condition)")
             == "junit_boolean"
         )
         assert (
-            self.reporter._classify_assertion("assertFalse(condition)")
+            self.reporter._error_analyzer._classify_assertion("assertFalse(condition)")
             == "junit_boolean"
         )
-        assert self.reporter._classify_assertion("assertNull(value)") == "junit_null"
-        assert self.reporter._classify_assertion("assertNotNull(value)") == "junit_null"
+        assert self.reporter._error_analyzer._classify_assertion("assertNull(value)") == "junit_null"
+        assert self.reporter._error_analyzer._classify_assertion("assertNotNull(value)") == "junit_null"
         assert (
-            self.reporter._classify_assertion("assertThrows(Exception.class, () -> {})")
+            self.reporter._error_analyzer._classify_assertion("assertThrows(Exception.class, () -> {})")
             == "junit_exception"
         )
-        assert self.reporter._classify_assertion("customAssert(a, b)") == "custom"
+        assert self.reporter._error_analyzer._classify_assertion("customAssert(a, b)") == "custom"
 
     def test_calculate_content_similarity(self) -> None:
         """Test content similarity calculation."""
@@ -424,8 +425,8 @@ def test_example() -> None:
         content2 = "actual == expected"
         content3 = "completely different"
 
-        similarity1 = self.reporter._calculate_content_similarity(content1, content2)
-        similarity2 = self.reporter._calculate_content_similarity(content1, content3)
+        similarity1 = self.reporter._error_analyzer._calculate_content_similarity(content1, content2)
+        similarity2 = self.reporter._error_analyzer._calculate_content_similarity(content1, content3)
 
         assert similarity1 > similarity2
         assert 0 <= similarity1 <= 1
@@ -439,10 +440,10 @@ def test_example() -> None:
 
         # Note: This is a simplified test - the actual implementation
         # may need more sophisticated logic
-        equivalent = self.reporter._check_semantic_equivalence(
+        equivalent = self.reporter._error_analyzer._check_semantic_equivalence(
             java_assertion, python_assertion
         )
-        not_equivalent = self.reporter._check_semantic_equivalence(
+        not_equivalent = self.reporter._error_analyzer._check_semantic_equivalence(
             java_assertion, different_assertion
         )
 
@@ -452,14 +453,14 @@ def test_example() -> None:
 
     def test_suggest_python_equivalent(self) -> None:
         """Test Python equivalent suggestions."""
-        assert "pytest" in self.reporter._suggest_python_equivalent("org.junit.Test")
-        assert "unittest.mock" in self.reporter._suggest_python_equivalent(
+        assert "pytest" in self.reporter._data_collector.suggest_python_equivalent("org.junit.Test")
+        assert "unittest.mock" in self.reporter._data_collector.suggest_python_equivalent(
             "org.mockito.Mock"
         )
-        assert "pytest.fixture" in self.reporter._suggest_python_equivalent(
+        assert "pytest.fixture" in self.reporter._data_collector.suggest_python_equivalent(
             "org.springframework.test"
         )
-        assert "Manual mapping required" in self.reporter._suggest_python_equivalent(
+        assert "Manual mapping required" in self.reporter._data_collector.suggest_python_equivalent(
             "com.unknown.Library"
         )
 
@@ -487,14 +488,14 @@ def test_example() -> None:
             )
         ]
 
-        completeness = self.reporter._calculate_migration_completeness(
+        completeness = self.reporter._comprehensive_analyzer._calculate_migration_completeness(
             dep_diffs, setup_diffs, assert_diffs
         )
 
         assert 0 <= completeness <= 1
 
         # No issues - should be 100% complete
-        completeness_perfect = self.reporter._calculate_migration_completeness(
+        completeness_perfect = self.reporter._comprehensive_analyzer._calculate_migration_completeness(
             [], [], []
         )
         assert completeness_perfect == 1.0
@@ -522,7 +523,7 @@ def test_example() -> None:
             is_migration_issue=True, is_code_issue=False, confidence=0.8
         )
 
-        confidence = self.reporter._calculate_overall_confidence(
+        confidence = self.reporter._comprehensive_analyzer._calculate_overall_confidence(
             dep_diffs, setup_diffs, assert_diffs, failure_analysis
         )
 
@@ -555,7 +556,7 @@ def test_example() -> None:
             suggested_fixes=["Fix specific issue"],
         )
 
-        recommendations = self.reporter._generate_recommendations(
+        recommendations = self.reporter._comprehensive_analyzer._generate_recommendations(
             dep_diffs, setup_diffs, assert_diffs, failure_analysis
         )
 
@@ -662,11 +663,12 @@ def test_example() -> None:
         assert isinstance(setup_diffs, list)
         assert isinstance(assert_diffs, list)
 
-    @patch("qontinui_devtools.brobot_migration.validation.diagnostic_reporter.datetime")
-    def test_report_timestamp_generation(self, mock_datetime: Any) -> None:
+    @patch(
+        "qontinui_devtools.brobot_migration.validation.reporting.report_formatter.utc_now"
+    )
+    def test_report_timestamp_generation(self, mock_utc_now: Any) -> None:
         """Test that reports include proper timestamps."""
-        mock_now = datetime(2023, 1, 1, 12, 0, 0)
-        mock_datetime.now.return_value = mock_now
+        mock_utc_now.return_value = datetime(2023, 1, 1, 12, 0, 0)
 
         analysis = FailureAnalysis(
             is_migration_issue=True, is_code_issue=False, confidence=0.8

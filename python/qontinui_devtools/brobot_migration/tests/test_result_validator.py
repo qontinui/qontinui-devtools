@@ -134,7 +134,7 @@ class TestResultValidator:
         assert metrics.java_execution_time == 0.05
         assert metrics.python_execution_time == 0.08
         assert metrics.time_difference == 0.03
-        assert metrics.time_ratio == 1.6
+        assert metrics.time_ratio == pytest.approx(1.6)
         assert metrics.performance_delta_percent == 60.0
 
     def test_verify_behavioral_equivalence_suite(self) -> None:
@@ -352,8 +352,12 @@ class TestResultValidator:
         assert score == 1.0
 
         # Test completely different strings
-        score = self.validator._calculate_similarity_score("hello", "world")
+        score = self.validator._calculate_similarity_score("abc", "xyz")
         assert score == 0.0
+
+        # Test strings that share one of five positions
+        score = self.validator._calculate_similarity_score("hello", "world")
+        assert score == pytest.approx(0.2)
 
         # Test partially similar strings
         score = self.validator._calculate_similarity_score("hello", "hallo")

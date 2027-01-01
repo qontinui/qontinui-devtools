@@ -5,25 +5,12 @@ Hybrid test translator that combines utility-based and LLM-based translation.
 import logging
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
-if TYPE_CHECKING:
-    from ..core.interfaces import TestTranslator
-    from ..core.models import TestFile, TestType
-    from .llm_test_translator import LLMTestTranslator
-    from .python_test_generator import PythonTestGenerator
-else:
-    try:
-        from ..core.interfaces import TestTranslator
-        from ..core.models import TestFile, TestType
-        from .llm_test_translator import LLMTestTranslator
-        from .python_test_generator import PythonTestGenerator
-    except ImportError:
-        # For standalone testing
-        from core.interfaces import TestTranslator
-        from core.models import TestFile, TestType
-        from llm_test_translator import LLMTestTranslator
-        from python_test_generator import PythonTestGenerator
+from ..core.interfaces import TestTranslator
+from ..core.models import TestFile, TestType
+from ..execution.python_test_generator import PythonTestGenerator
+from .llm_test_translator import LLMTestTranslator
 
 
 class TranslationStrategy(Enum):
@@ -190,7 +177,7 @@ class HybridTestTranslator(TestTranslator):
         """
         # Try utility first for method-level translation
         try:
-            return cast(str, self.utility_translator.translate_test_method(method_code))
+            return self.utility_translator.translate_test_method(method_code)
         except Exception as e:
             if self.llm_translator:
                 return self.llm_translator.translate_test_method(method_code)
@@ -211,9 +198,7 @@ class HybridTestTranslator(TestTranslator):
         """
         # Try utility first for assertions
         try:
-            return cast(
-                str, self.utility_translator.translate_assertions(assertion_code)
-            )
+            return self.utility_translator.translate_assertions(assertion_code)
         except Exception as e:
             if self.llm_translator:
                 return self.llm_translator.translate_assertions(assertion_code)

@@ -3,20 +3,25 @@ Test classification logic for categorizing tests and analyzing mock usage.
 """
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..core.models import GuiModel, MockUsage, TestFile, TestType
-else:
-    try:
-        from ..core.models import GuiModel, MockUsage, TestFile, TestType
-    except ImportError:
-        # Fallback for when running as standalone module
-        import sys
-        from pathlib import Path
+from ..core.models import GuiModel, MockUsage, TestFile, TestType
 
-        sys.path.append(str(Path(__file__).parent.parent))
-        from core.models import GuiModel, MockUsage, TestFile, TestType
+# Too short to match inside another word: "unit", "with" and "editor" all contain "it".
+_WHOLE_WORD_INDICATORS = {"it"}
+
+
+def has_indicator(text: str, indicators: list[str]) -> bool:
+    """Check if a path or class name contains one of the lowercase indicators."""
+    words = {
+        word.lower()
+        for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+", text)
+    }
+    lowered = text.lower()
+    return any(
+        indicator in (words if indicator in _WHOLE_WORD_INDICATORS else lowered)
+        for indicator in indicators
+    )
 
 
 class TestClassifier:
@@ -277,23 +282,15 @@ class TestClassifier:
 
     def _has_integration_path_indicators(self, test_file: TestFile) -> bool:
         """Check if test file path contains integration test indicators."""
-        path_str = str(test_file.path).lower()
-
-        for indicator in self.integration_indicators["path_indicators"]:
-            if indicator in path_str:
-                return True
-
-        return False
+        return has_indicator(
+            str(test_file.path), self.integration_indicators["path_indicators"]
+        )
 
     def _has_integration_class_indicators(self, test_file: TestFile) -> bool:
         """Check if test class name contains integration test indicators."""
-        class_name_lower = test_file.class_name.lower()
-
-        for indicator in self.integration_indicators["class_indicators"]:
-            if indicator in class_name_lower:
-                return True
-
-        return False
+        return has_indicator(
+            test_file.class_name, self.integration_indicators["class_indicators"]
+        )
 
     def _has_spring_integration_indicators(self, test_file: TestFile) -> bool:
         """Check for Spring Boot integration test indicators."""

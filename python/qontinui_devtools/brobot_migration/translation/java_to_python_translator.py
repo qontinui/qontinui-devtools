@@ -219,25 +219,13 @@ class JavaToPythonTranslator(TestTranslator):
         lines: list[Any] = []
 
         # Add pytest decorators
-        if "@Test" in method.annotations:
-            # Check for timeout, expected exceptions, etc.
-            test_annotation = next(
-                (ann for ann in method.annotations if ann.startswith("@Test")), "@Test"
-            )
-            if "timeout" in test_annotation:
-                timeout_match = re.search(r"timeout\s*=\s*(\d+)", test_annotation)
-                if timeout_match:
-                    timeout_ms = int(timeout_match.group(1))
-                    timeout_s = timeout_ms / 1000
-                    lines.append(f"@pytest.mark.timeout({timeout_s})")
-
-            if "expected" in test_annotation:
-                expected_match = re.search(
-                    r"expected\s*=\s*(\w+\.class)", test_annotation
-                )
-                if expected_match:
-                    exception_class = expected_match.group(1).replace(".class", "")
-                    lines.append(f"@pytest.mark.raises({exception_class})")
+        test_annotation = next(
+            (ann for ann in method.annotations if re.match(r"@Test\b", ann)), ""
+        )
+        timeout_match = re.search(r"timeout\s*=\s*(\d+)", test_annotation)
+        if timeout_match:
+            timeout_s = int(timeout_match.group(1)) / 1000
+            lines.append(f"@pytest.mark.timeout({timeout_s})")
 
         # Convert method name to snake_case and ensure it starts with 'test_'
         python_method_name = self._camel_to_snake(method.name)
@@ -250,6 +238,14 @@ class JavaToPythonTranslator(TestTranslator):
         body_lines = self._translate_method_body(method.body)
         if not body_lines:
             body_lines = ["pass"]
+
+        # @Test(expected = X.class) passes only if the body raises X
+        expected_match = re.search(r"expected\s*=\s*(\w+)\.class", test_annotation)
+        if expected_match:
+            body_lines = [
+                f"with pytest.raises({expected_match.group(1)}):",
+                *(f"    {line}" for line in body_lines),
+            ]
 
         lines.extend([f"    {line}" for line in body_lines])
 
@@ -356,10 +352,17 @@ class JavaToPythonTranslator(TestTranslator):
             python_line = self._translate_java_line(line)
             lines.append(python_line)
 
+        # A block that holds only comments is a syntax error
+        if all(line.startswith("#") for line in lines):
+            lines.append("pass")
+
         return lines
 
     def _translate_java_line(self, line: str) -> str:
         """Translate a single Java line to Python."""
+        if line.startswith("//"):
+            return f"#{line[2:]}"
+
         # Remove semicolons
         line = line.rstrip(";")
 
@@ -372,18 +375,30 @@ class JavaToPythonTranslator(TestTranslator):
         # Translate basic assertions (more detailed translation in AssertionConverter)
         line = self._basic_assertion_translation(line)
 
-        return line
+        return self._translate_names(line)
+
+    def _translate_names(self, line: str) -> str:
+        """Translate the names and literals that are not inside a string literal."""
+        literals = {"true": "True", "false": "False", "null": "None"}
+
+        def replace_name(match: re.Match[str]) -> str:
+            name = match.group()
+            # AssertionConverter looks for the JUnit names of the remaining assertions
+            if name.startswith(('"', "assert")):
+                return name
+            return literals.get(name) or self._camel_to_snake(name)
+
+        return re.sub(r'"(?:\\.|[^"\\])*"|\b[a-z]\w*\b', replace_name, line)
 
     def _translate_variable_declarations(self, line: str) -> str:
         """Translate Java variable declarations to Python."""
-        # Pattern: Type variableName = value;
-        var_pattern = r"(\w+)\s+(\w+)\s*=\s*(.+)"
+        # Pattern: Type variableName = value; or variableName = value;
+        var_pattern = r"(?:\w+\s+)?(\w+)\s*=(?!=)\s*(.+)"
         match = re.match(var_pattern, line)
 
         if match:
-            match.group(1)
-            var_name = match.group(2)
-            value = match.group(3)
+            var_name = match.group(1)
+            value = match.group(2)
 
             # Convert variable name to snake_case
             python_var_name = self._camel_to_snake(var_name)

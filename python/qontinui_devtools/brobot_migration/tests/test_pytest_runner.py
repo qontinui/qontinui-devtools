@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import pytest
+
 from qontinui_devtools.brobot_migration.core.models import TestResult, TestResults
 from qontinui_devtools.brobot_migration.execution.pytest_runner import PytestRunner
 
@@ -66,7 +68,7 @@ class TestPytestRunner:
             # Create test files
             (temp_path / "test_example.py").touch()
             (temp_path / "example_test.py").touch()
-            (temp_path / "not_a_test.py").touch()
+            (temp_path / "conftest_helpers.py").touch()
 
             # Create subdirectory with test
             sub_dir = temp_path / "subdir"
@@ -80,7 +82,7 @@ class TestPytestRunner:
             assert "test_example.py" in test_names
             assert "example_test.py" in test_names
             assert "test_sub.py" in test_names
-            assert "not_a_test.py" not in test_names
+            assert "conftest_helpers.py" not in test_names
 
     def test_run_single_test_file_not_found(self) -> None:
         """Test running a single test when file doesn't exist."""
@@ -256,6 +258,11 @@ test_example.py::test_function2 PASSED
         assert failed == 2
         assert skipped == 1
 
+    def test_parse_test_counts_adds_errors_to_failures(self) -> None:
+        """Test that errors count as failures in whatever order they are printed."""
+        for output in ("2 failed, 1 error in 0.5s", "1 error, 2 failed in 0.5s"):
+            assert self.runner._parse_test_counts(output) == (3, 0, 3, 0)
+
     def test_parse_test_counts_no_matches(self) -> None:
         """Test parsing test counts when no matches found."""
         output = "No tests found"
@@ -316,7 +323,7 @@ AssertionError
     @patch("subprocess.run")
     def test_get_test_environment_info_error(self, mock_subprocess: Any) -> None:
         """Test getting test environment info when commands fail."""
-        mock_subprocess.side_effect = Exception("Command failed")
+        mock_subprocess.side_effect = OSError("Command failed")
 
         env_info = self.runner.get_test_environment_info()
 
@@ -365,12 +372,22 @@ AssertionError
     @patch("subprocess.run")
     def test_validate_test_environment_exception(self, mock_subprocess: Any) -> None:
         """Test test environment validation with exception."""
-        mock_subprocess.side_effect = Exception("Command not found")
+        mock_subprocess.side_effect = OSError("Command not found")
 
         errors = self.runner.validate_test_environment()
 
         assert len(errors) > 0
         assert any("Cannot execute Python" in error for error in errors)
+
+    @patch("subprocess.run")
+    def test_validate_test_environment_timeout(self, mock_subprocess: Any) -> None:
+        """Test that a hanging interpreter is reported, not raised."""
+        mock_subprocess.side_effect = subprocess.TimeoutExpired("python", 10)
+
+        errors = self.runner.validate_test_environment()
+
+        assert any("Cannot execute Python" in error for error in errors)
+        assert any("Cannot execute pytest" in error for error in errors)
 
     @patch("subprocess.run")
     def test_run_specific_tests(self, mock_subprocess: Any) -> None:
@@ -394,6 +411,45 @@ AssertionError
             mock_subprocess.assert_called_once()
             call_args = mock_subprocess.call_args[0][0]
             assert "test_specific.py::test_method" in call_args
+
+    def test_run_specific_tests_counts_the_tests_that_ran(
+        self, tmp_path: Path
+    ) -> None:
+        """Test a real run with a pattern."""
+        (tmp_path / "test_sample.py").write_text(
+            "def test_wanted():\n    pass\n\n\ndef test_other():\n    assert False\n"
+        )
+
+        results = self.runner.run_specific_tests(
+            ["test_sample.py::test_wanted"], tmp_path
+        )
+
+        assert (results.total_tests, results.passed_tests) == (1, 1)
+
+    @patch("subprocess.run")
+    def test_run_specific_tests_timeout(
+        self, mock_subprocess: Any, tmp_path: Path
+    ) -> None:
+        """Test that a hanging run gives empty results, not an exception."""
+        mock_subprocess.side_effect = subprocess.TimeoutExpired("pytest", 300)
+
+        results = self.runner.run_specific_tests(["test_sample.py"], tmp_path)
+
+        assert results.total_tests == 0
+
+    def test_run_single_test_with_a_relative_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that the path is not looked up again below its own directory."""
+        (tmp_path / "migrated").mkdir()
+        (tmp_path / "migrated" / "test_sample.py").write_text(
+            "def test_sample():\n    pass\n"
+        )
+        monkeypatch.chdir(tmp_path)
+
+        result = self.runner.run_single_test(Path("migrated/test_sample.py"))
+
+        assert result.passed, result.output
 
     def test_parse_individual_results(self) -> None:
         """Test parsing individual test results from output."""

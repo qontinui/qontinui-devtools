@@ -4,21 +4,12 @@ Migration reporting dashboard for generating comprehensive reports.
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from qontinui_schemas.common import utc_now
 
-if TYPE_CHECKING:
-    from ..validation.coverage_tracker import CoverageTracker
-else:
-    try:
-        from ..validation.coverage_tracker import CoverageTracker
-    except ImportError:
-        # Handle direct execution case
-        import sys
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from validation.coverage_tracker import CoverageTracker
+from ..validation.coverage_tracker import CoverageTracker
+from ..validation.reporting import DiagnosticReporterImpl
 
 
 class MigrationReportingDashboard:
@@ -43,8 +34,6 @@ class MigrationReportingDashboard:
             python_target_dir = Path("./python_tests")
 
         self.coverage_tracker = CoverageTracker(java_source_dir, python_target_dir)
-        from validation.reporting import DiagnosticReporterImpl
-
         self.diagnostic_reporter = DiagnosticReporterImpl()
 
     def generate_comprehensive_report(

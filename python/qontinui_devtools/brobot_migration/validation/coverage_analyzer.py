@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Coverage analysis module.
 
 Performs issue detection, generates recommendations, and creates

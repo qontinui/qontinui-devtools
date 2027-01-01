@@ -422,14 +422,8 @@ class AssertionConverter:
         if exception_class.endswith(".class"):
             exception_class = exception_class[:-6]
 
-        # Convert lambda or method reference to pytest.raises
-        if "lambda" in executable or "->" in executable:
-            # Handle lambda expressions
-            lambda_body = self._extract_lambda_body(executable)
-            return f"with pytest.raises({exception_class}):\n    {lambda_body}"
-        else:
-            # Handle method references
-            return f"with pytest.raises({exception_class}):\n    {executable}"
+        body = self._extract_lambda_body(executable)
+        return f"with pytest.raises({exception_class}):\n    {body}"
 
     def _convert_assert_does_not_throw(self, assertion_line: str) -> str:
         """Convert assertDoesNotThrow to simple execution."""
@@ -440,14 +434,8 @@ class AssertionConverter:
         if not params:
             return assertion_line
 
-        executable = params[0]
-
         # Simply execute the code without expecting an exception
-        if "lambda" in executable or "->" in executable:
-            lambda_body = self._extract_lambda_body(executable)
-            return lambda_body
-        else:
-            return executable
+        return self._extract_lambda_body(params[0])
 
     def _convert_assert_array_equals(self, assertion_line: str) -> str:
         """Convert assertArrayEquals to pytest assertion."""
@@ -514,11 +502,8 @@ class AssertionConverter:
         executable = params[1]
 
         # Convert to pytest timeout (requires pytest-timeout plugin)
-        if "lambda" in executable or "->" in executable:
-            lambda_body = self._extract_lambda_body(executable)
-            return f"# @pytest.mark.timeout({timeout})\n{lambda_body}"
-        else:
-            return f"# @pytest.mark.timeout({timeout})\n{executable}"
+        body = self._extract_lambda_body(executable)
+        return f"# @pytest.mark.timeout({timeout})\n{body}"
 
     def _convert_assert_timeout_preemptively(self, assertion_line: str) -> str:
         """Convert assertTimeoutPreemptively to pytest timeout."""
@@ -537,19 +522,17 @@ class AssertionConverter:
         else:
             return "pytest.fail()"
 
-    def _extract_lambda_body(self, lambda_expr: str) -> str:
-        """Extract the body from a lambda expression."""
-        # Handle Java lambda: () -> expression
-        if "->" in lambda_expr:
-            parts = lambda_expr.split("->", 1)
-            if len(parts) == 2:
-                return parts[1].strip()
+    def _extract_lambda_body(self, executable: str) -> str:
+        """Convert the lambda or method reference JUnit runs to the code it runs."""
+        # Java lambda: () -> expression
+        if "->" in executable:
+            return executable.split("->", 1)[1].strip()
 
-        # Handle method reference: Class::method
-        if "::" in lambda_expr:
-            return lambda_expr.replace("::", ".")
+        # Method reference: JUnit calls it, so the reference alone would run nothing
+        if "::" in executable:
+            return executable.replace("::", ".") + "()"
 
-        return lambda_expr
+        return executable
 
     def extract_custom_assertion_methods(self, test_code: str) -> list[str]:
         """

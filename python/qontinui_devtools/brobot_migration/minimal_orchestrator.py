@@ -6,10 +6,10 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
-from config import TestMigrationConfig
-from core.models import MigrationConfig, TestFile, TestResult, TestResults
-from discovery.scanner import BrobotTestScanner
-from execution.pytest_runner import PytestRunner
+from .config import TestMigrationConfig
+from .core.models import MigrationConfig, TestFile, TestResult, TestResults
+from .discovery.scanner import BrobotTestScanner
+from .execution.pytest_runner import PytestRunner
 
 
 class MinimalMigrationOrchestrator:

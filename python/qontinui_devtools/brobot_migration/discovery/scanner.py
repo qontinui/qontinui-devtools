@@ -4,19 +4,11 @@ Java test file scanner for discovering Brobot test files.
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..core.interfaces import TestScanner
-    from ..core.models import Dependency, TestFile, TestType
-else:
-    try:
-        from ..core.interfaces import TestScanner
-        from ..core.models import Dependency, TestFile, TestType
-    except ImportError:
-        # Handle direct import case
-        from core.interfaces import TestScanner
-        from core.models import Dependency, TestFile, TestType
+from ..core.interfaces import TestScanner
+from ..core.models import Dependency, TestFile, TestType
+from .classifier import has_indicator
 
 
 class BrobotTestScanner(TestScanner):
@@ -79,10 +71,7 @@ class BrobotTestScanner(TestScanner):
         Returns:
             TestType enum value
         """
-        # Check file path for integration test indicators
-        path_str = str(test_file.path).lower()
-
-        # Integration test indicators in path
+        # Integration test indicators in path and class name
         integration_indicators = [
             "integration",
             "integrationtest",
@@ -93,9 +82,8 @@ class BrobotTestScanner(TestScanner):
             "acceptance",
         ]
 
-        for indicator in integration_indicators:
-            if indicator in path_str:
-                return TestType.INTEGRATION
+        if has_indicator(str(test_file.path), integration_indicators):
+            return TestType.INTEGRATION
 
         # Check for Spring Boot test annotations in dependencies
         spring_test_deps = [
@@ -111,8 +99,7 @@ class BrobotTestScanner(TestScanner):
                 return TestType.INTEGRATION
 
         # Check class name for integration patterns
-        class_name_lower = test_file.class_name.lower()
-        if any(indicator in class_name_lower for indicator in integration_indicators):
+        if has_indicator(test_file.class_name, integration_indicators):
             return TestType.INTEGRATION
 
         # Default to unit test
@@ -222,6 +209,9 @@ class BrobotTestScanner(TestScanner):
         Returns:
             TestFile object or None if creation fails
         """
+        if not java_file.is_file():
+            return None
+
         try:
             # Extract class name from file name
             class_name = java_file.stem

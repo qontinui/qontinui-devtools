@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Confidence scoring logic for fix suggestions.
 """
 
@@ -72,7 +70,7 @@ class SuggestionScorer:
             ),
             MigrationIssuePattern(
                 pattern_name="java_syntax_error",
-                pattern_regex=r"syntaxerror.*{|}|invalid syntax.*{|}",
+                pattern_regex=r"(?:syntaxerror|invalid syntax)[\s\S]*[{}]",
                 failure_types=[FailureType.SYNTAX_ERROR],
                 fix_generator="_generate_java_syntax_fix",
                 confidence_threshold=0.8,

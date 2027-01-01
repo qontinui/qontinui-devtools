@@ -155,9 +155,9 @@ public class BrobotMockTest {
         assert progress["discovered_tests"] > 0
         assert progress["migrated_tests"] > 0
 
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
-    @patch("qontinui.src.qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
+    @patch("qontinui_devtools.brobot_migration.orchestrator.PytestRunner")
     def test_migration_workflow_with_mocked_components(
         self,
         mock_runner: Any,
@@ -389,6 +389,19 @@ def test_with_fixture(sample_data) -> None:
         assert patterns["pytest_fixtures"] == 1
         assert patterns["assert_statements"] >= 2
 
+    def test_reporting_dashboard_empty_directory(self, temp_workspace: Any) -> None:
+        """Test a report without tests, coverage and diagnostics."""
+        _, _, target_dir = temp_workspace
+
+        report_data = MigrationReportingDashboard().generate_comprehensive_report(
+            target_dir, include_coverage=False, include_diagnostics=False
+        )
+
+        assert report_data["summary"]["total_test_files"] == 0
+        assert report_data["migration_statistics"]["total_migrated_files"] == 0
+        assert "coverage" not in report_data
+        assert "diagnostics" not in report_data
+
     def test_reporting_dashboard_multiple_formats(self, temp_workspace: Any) -> None:
         """Test reporting dashboard with multiple output formats."""
         workspace, _, target_dir = temp_workspace
@@ -504,23 +517,16 @@ def test_string_operations() -> None:
     assert text.upper() == "HELLO WORLD"
 """)
 
-        # Try to run pytest on the migrated test
-        try:
-            result = subprocess.run(
-                [sys.executable, "-m", "pytest", str(migrated_test), "-v"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", str(migrated_test), "-v"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
 
-            # If pytest is available and runs successfully
-            if result.returncode == 0:
-                assert "test_simple_assertion PASSED" in result.stdout
-                assert "test_string_operations PASSED" in result.stdout
-
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            # Skip if pytest is not available or times out
-            pytest.skip("pytest not available or execution timed out")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "test_simple_assertion PASSED" in result.stdout
+        assert "test_string_operations PASSED" in result.stdout
 
 
 class TestWorkflowRecovery:

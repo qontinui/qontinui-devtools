@@ -6,8 +6,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+
 from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
+    GuiModel,
+    MockUsage,
     TestFile,
     TestMethod,
     TestType,
@@ -136,37 +139,44 @@ class TestMockIntegration:
                     m for m in mock_usages if self.analyzer._is_brobot_gui_mock(m)
                 ]
 
+                simulations: dict[str, list[tuple[MockUsage, GuiModel, str]]] = {}
                 for gui_mock in gui_mocks:
-                    # Extract GUI model
                     gui_model = self.analyzer.extract_gui_model(gui_mock)
+                    assert gui_model is not None
+                    simulation_code = self.generator.preserve_state_simulation(
+                        gui_model
+                    )
+                    assert "MockState" in simulation_code
+                    simulations.setdefault(gui_mock.mock_type, []).append(
+                        (gui_mock, gui_model, simulation_code)
+                    )
 
-                    if gui_model:
-                        # Generate state simulation
-                        simulation_code = self.generator.preserve_state_simulation(
-                            gui_model
-                        )
+                # The mocked state holds everything the test sets up on it
+                [(_, state_model, state_simulation)] = simulations["brobot_state_mock"]
+                assert set(state_model.elements) == {
+                    "usernameField",
+                    "passwordField",
+                    "loginButton",
+                }
+                assert set(state_model.actions) == {"click", "type"}
+                for name in (*state_model.elements, *state_model.actions):
+                    assert name in state_simulation
 
-                        # Verify simulation preserves GUI elements
-                        assert (
-                            "usernameField" in simulation_code
-                            or "element" in simulation_code
-                        )
-                        assert (
-                            "MockState" in simulation_code
-                            or "GuiSimulator" in simulation_code
-                        )
-
-                        # Verify action mapping
-                        assert "click" in simulation_code
-                        assert (
-                            "type_text" in simulation_code or "type" in simulation_code
-                        )
+                # Each single call is a model of its own
+                for gui_mock, gui_model, simulation_code in simulations[
+                    "brobot_gui_model"
+                ]:
+                    name = gui_mock.configuration["element_name"]
+                    if gui_mock.configuration["pattern_type"] == "element_definition":
+                        assert set(gui_model.elements) == {name}
+                        assert name in simulation_code
+                    elif gui_mock.configuration["pattern_type"] == "action_definition":
+                        assert gui_model.actions == [name]
+                        assert name in simulation_code
 
     def test_mock_behavior_mapping(self) -> None:
         """Test behavior mapping from Brobot to Qontinui patterns."""
         # Create mock usage with specific behavior patterns
-        from qontinui_devtools.brobot_migration.core.models import MockUsage
-
         mock_usage = MockUsage(
             mock_type="brobot_state_mock",
             mock_class="StateObject",
@@ -271,8 +281,6 @@ class TestMockIntegration:
 
     def test_mock_complexity_analysis_and_generation(self) -> None:
         """Test mock complexity analysis affects generation strategy."""
-        from qontinui_devtools.brobot_migration.core.models import MockUsage
-
         # Simple mock
         simple_mock = MockUsage(
             mock_type="brobot_annotation_mock",
@@ -338,8 +346,6 @@ class TestMockIntegration:
 
     def test_error_handling_integration(self) -> None:
         """Test error handling when analyzer and generator work together."""
-        from qontinui_devtools.brobot_migration.core.models import GuiModel, MockUsage
-
         # Test with malformed mock usage
         mock_usage = MockUsage(
             mock_type="unknown_type",

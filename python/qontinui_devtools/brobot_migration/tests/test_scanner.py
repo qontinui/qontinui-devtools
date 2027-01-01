@@ -5,7 +5,7 @@ Unit tests for BrobotTestScanner.
 import tempfile
 from pathlib import Path
 
-from ..core.models import TestType
+from ..core.models import TestFile, TestType
 from ..discovery.scanner import BrobotTestScanner
 
 
@@ -398,6 +398,16 @@ public class ExampleTest {
             assert test_file.package == "com.example"
             assert test_file.path == test_file_path
             assert len(test_file.dependencies) > 0
+
+    def test_classify_unit_directory(self) -> None:
+        """Test that the "it" in "unit" does not mark an integration test."""
+        test_file = TestFile(
+            path=Path("/project/unit/UserServiceTest.java"),
+            test_type=TestType.UNKNOWN,
+            class_name="UserServiceTest",
+        )
+
+        assert self.scanner.classify_test_type(test_file) == TestType.UNIT
 
     def test_create_test_file_with_invalid_file(self) -> None:
         """Test TestFile creation with invalid file."""

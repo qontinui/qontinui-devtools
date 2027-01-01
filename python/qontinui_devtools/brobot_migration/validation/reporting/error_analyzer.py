@@ -5,16 +5,9 @@ Error analysis and assertion comparison for diagnostic reporting.
 import difflib
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ...core.models import TestFile
-else:
-    try:
-        from ...core.models import TestFile
-    except ImportError:
-        from core.models import TestFile
-
+from ...core.models import TestFile
 from .report_models import AssertionDifference
 
 
@@ -48,8 +41,12 @@ class ErrorAnalyzer:
         """
         differences: list[Any] = []
 
-        # Read Python test content
-        python_content = python_test_path.read_text(encoding="utf-8")
+        # A missing migrated file holds no assertions
+        python_content = (
+            python_test_path.read_text(encoding="utf-8")
+            if python_test_path.exists()
+            else ""
+        )
 
         # Extract Python assertions
         python_assertions = self._extract_python_assertions(python_content)
@@ -70,7 +67,7 @@ class ErrorAnalyzer:
                         java_assertion, python_equivalent
                     )
 
-                    confidence = self._calculate_assertion_confidence(  # type: ignore[attr-defined]
+                    confidence = self.calculate_assertion_confidence(
                         java_assertion, python_equivalent
                     )
 
@@ -81,7 +78,7 @@ class ErrorAnalyzer:
                             assertion_type=assertion_type,
                             semantic_equivalent=semantic_equivalent,
                             confidence=confidence,
-                            suggested_improvement=self._suggest_assertion_improvement(  # type: ignore[attr-defined]
+                            suggested_improvement=self.suggest_assertion_improvement(
                                 java_assertion, python_equivalent
                             ),
                         )

@@ -5,15 +5,9 @@ This module implements validation logic for comparing test outputs,
 calculating similarity scores, and finding specific differences.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ...core.models import TestResult
-else:
-    try:
-        from ...core.models import TestResult
-    except ImportError:
-        pass
+from ...core.models import TestResult
 
 
 class OutputValidator:

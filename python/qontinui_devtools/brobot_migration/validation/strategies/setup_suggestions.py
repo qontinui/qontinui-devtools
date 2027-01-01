@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Setup and annotation fix suggestion strategies for JUnit to pytest migration.
 """
 

@@ -4,10 +4,9 @@ Unit tests for LLMTestTranslator.
 
 import json
 from pathlib import Path
-from typing import Any
-from unittest.mock import patch
 
 import pytest
+
 from qontinui_devtools.brobot_migration.core.models import (
     MockUsage,
     TestFile,
@@ -154,8 +153,16 @@ class TestExample:
         result = self.translator.validate_translation(python_code, test_file)
 
         assert isinstance(result, dict)
-        assert "is_valid" in result
-        assert "confidence" in result
+        assert result["is_valid"] is True
+        assert result["confidence"] == 0.9
+
+    def test_validation_response_without_a_verdict_is_not_valid(self) -> None:
+        """Test that only JSON with a verdict can validate a translation."""
+        for response in ('{"translated_code": "assert True"}', "[]", "not JSON"):
+            result = self.translator._parse_validation_response(response)
+
+            assert result["is_valid"] is False
+            assert result["confidence"] == 0.0
 
     def test_build_translation_prompt(self) -> None:
         """Test building translation prompt."""
@@ -359,12 +366,9 @@ This translation preserves the test intent.
         assert isinstance(result, LLMTranslationResult)
         assert result.translated_code is not None
 
-    @patch("qontinui_devtools.brobot_migration.translation.llm_test_translator.json.loads")
-    def test_parse_invalid_json_response(self, mock_json_loads: Any) -> None:
+    def test_parse_invalid_json_response(self) -> None:
         """Test handling of invalid JSON response."""
-        mock_json_loads.side_effect = json.JSONDecodeError("Invalid JSON", "", 0)
-
-        invalid_response = "This is not valid JSON"
+        invalid_response = '{"translated_code": "import pytest"'
         test_file = TestFile(
             path=Path("Test.java"), test_type=TestType.UNIT, class_name="Test"
         )

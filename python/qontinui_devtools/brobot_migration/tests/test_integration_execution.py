@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+
 from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
     TestFile,
@@ -85,8 +86,8 @@ class TestExecutionIntegration:
 
             # Verify content
             saved_content = target_path.read_text()
-            assert "def test_testSimpleAssertion(self):" in saved_content
-            assert "assert true" in saved_content
+            assert "def test_simple_assertion(self):" in saved_content
+            assert "assert True" in saved_content
 
     @patch("subprocess.run")
     def test_generate_and_run_test_file(self, mock_subprocess: Any) -> None:
@@ -94,7 +95,7 @@ class TestExecutionIntegration:
         # Mock successful pytest execution
         mock_result = Mock()
         mock_result.returncode = 0
-        mock_result.stdout = "test_simple.py::test_testSimpleAssertion PASSED\n1 passed"
+        mock_result.stdout = "test_simple.py::test_simple_assertion PASSED\n1 passed"
         mock_result.stderr = ""
         mock_subprocess.return_value = mock_result
 
@@ -250,8 +251,7 @@ test_service.py::test_processData PASSED
         """Test that the runner can validate its environment."""
         errors = self.runner.validate_test_environment()
 
-        # Should return a list (may have errors if pytest not installed properly)
-        assert isinstance(errors, list)
+        assert errors == []
 
         # Get environment info
         env_info = self.runner.get_test_environment_info()
@@ -306,7 +306,7 @@ test_service.py::test_processData PASSED
 
             # Step 5: Verify file structure
             assert target_path.exists()
-            expected_path = temp_path / "com" / "example" / "math" / "testcalculator.py"
+            expected_path = temp_path / "com" / "example" / "math" / "test_calculator.py"
             assert target_path == expected_path
 
             # Step 6: Verify content can be parsed as Python

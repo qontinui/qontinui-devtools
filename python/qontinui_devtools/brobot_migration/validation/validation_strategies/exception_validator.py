@@ -6,15 +6,8 @@ and error types between Java and Python test executions.
 """
 
 import re
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from ...core.models import TestResult
-else:
-    try:
-        from ...core.models import TestResult
-    except ImportError:
-        pass
+from ...core.models import TestResult
 
 
 class ExceptionValidator:

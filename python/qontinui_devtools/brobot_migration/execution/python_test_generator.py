@@ -4,19 +4,11 @@ Python test file generator for creating pytest-compatible test files from migrat
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..core.interfaces import TestTranslator
-    from ..core.models import Dependency, TestFile, TestMethod, TestType
-else:
-    try:
-        from ..core.interfaces import TestTranslator
-        from ..core.models import Dependency, TestFile, TestMethod, TestType
-    except ImportError:
-        # For standalone testing
-        from core.interfaces import TestTranslator
-        from core.models import Dependency, TestFile, TestMethod, TestType
+from ..core.interfaces import TestTranslator
+from ..core.java_literals import convert_java_literals
+from ..core.models import Dependency, TestFile, TestMethod, TestType
 
 
 class PythonTestGenerator(TestTranslator):
@@ -333,10 +325,17 @@ class PythonTestGenerator(TestTranslator):
 
     def _convert_method_name(self, java_method_name: str) -> str:
         """Convert Java method name to Python test method convention."""
-        # Ensure method starts with 'test_'
-        if not java_method_name.startswith("test"):
-            return f"test_{java_method_name}"
-        return java_method_name.replace("Test", "_test")
+        # JUnit 3 style "testCreateUser"; pytest only collects "test_*"
+        prefix = re.match(r"test(?![a-z])_*", java_method_name)
+        if prefix:
+            return f"test_{self._camel_to_snake(java_method_name[prefix.end():])}"
+
+        return f"test_{re.sub(r'(?<=.)Test$', '_test', java_method_name)}"
+
+    def _camel_to_snake(self, name: str) -> str:
+        """Convert camelCase to snake_case."""
+        name = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
+        return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
 
     def _convert_method_body(self, java_body: str) -> list[str]:
         """Convert Java method body to Python."""
@@ -369,6 +368,8 @@ class PythonTestGenerator(TestTranslator):
             line = re.sub(
                 r"float\s+(\w+)\s*=", r"\1 =", line
             )  # float variable declaration
+
+            line = convert_java_literals(line)
 
             if line:
                 python_lines.append(line)

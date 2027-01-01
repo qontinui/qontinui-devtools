@@ -127,8 +127,18 @@ class TestAssertionConverter:
         result = self.converter.convert_assertion(
             "assertThrows(RuntimeException.class, service::throwException)"
         )
-        expected = "with pytest.raises(RuntimeException):\n    service.throwException"
+        expected = "with pytest.raises(RuntimeException):\n    service.throwException()"
         assert result == expected
+
+    def test_assert_timeout_runs_a_method_reference(self) -> None:
+        """Test that the converted code calls what JUnit would call."""
+        result = self.converter.convert_assertion(
+            "assertTimeout(Duration.ofSeconds(1), service::load);"
+        )
+
+        assert result == (
+            "# @pytest.mark.timeout(Duration.ofSeconds(1))\nservice.load()"
+        )
 
     def test_assert_does_not_throw_conversion(self) -> None:
         """Test assertDoesNotThrow conversion."""
@@ -140,7 +150,7 @@ class TestAssertionConverter:
         result = self.converter.convert_assertion(
             "assertDoesNotThrow(service::safeMethod)"
         )
-        assert result == "service.safeMethod"
+        assert result == "service.safeMethod()"
 
     def test_fail_conversion(self) -> None:
         """Test fail() conversion."""
@@ -282,7 +292,7 @@ class TestAssertionConverter:
 
         # Method reference
         result = self.converter._extract_lambda_body("service::processData")
-        assert result == "service.processData"
+        assert result == "service.processData()"
 
     def test_multiple_assertions_conversion(self) -> None:
         """Test converting multiple assertion lines."""

@@ -5,70 +5,27 @@ Migration orchestrator for coordinating the complete test migration process.
 import logging
 import traceback
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from .config import TestMigrationConfig
-    from .core.interfaces import MigrationOrchestrator
-    from .core.models import (
-        FailureType,
-        MigrationConfig,
-        SuspectedCause,
-        TestFailure,
-        TestFile,
-        TestResult,
-        TestResults,
-    )
-    from .discovery.classifier import TestClassifier
-    from .discovery.scanner import BrobotTestScanner
-    from .execution.hybrid_test_translator import HybridTestTranslator
-    from .execution.pytest_runner import PytestRunner
-    from .validation.coverage_tracker import CoverageTracker
-    from .validation.reporting import DiagnosticReporterImpl
-    from .validation.result_validator import ResultValidator
-    from .validation.test_failure_analyzer import TestFailureAnalyzer
-else:
-    try:
-        from .config import TestMigrationConfig
-        from .core.interfaces import MigrationOrchestrator
-        from .core.models import (
-            FailureType,
-            MigrationConfig,
-            SuspectedCause,
-            TestFailure,
-            TestFile,
-            TestResult,
-            TestResults,
-        )
-        from .discovery.classifier import TestClassifier
-        from .discovery.scanner import BrobotTestScanner
-        from .execution.hybrid_test_translator import HybridTestTranslator
-        from .execution.pytest_runner import PytestRunner
-        from .validation.coverage_tracker import CoverageTracker
-        from .validation.reporting import DiagnosticReporterImpl
-        from .validation.result_validator import ResultValidator
-        from .validation.test_failure_analyzer import TestFailureAnalyzer
-    except ImportError:
-        # Handle direct execution case
-        from config import TestMigrationConfig
-        from core.interfaces import MigrationOrchestrator
-        from core.models import (
-            FailureType,
-            MigrationConfig,
-            SuspectedCause,
-            TestFailure,
-            TestFile,
-            TestResult,
-            TestResults,
-        )
-        from discovery.classifier import TestClassifier
-        from discovery.scanner import BrobotTestScanner
-        from execution.hybrid_test_translator import HybridTestTranslator
-        from execution.pytest_runner import PytestRunner
-        from validation.coverage_tracker import CoverageTracker
-        from validation.reporting import DiagnosticReporterImpl
-        from validation.result_validator import ResultValidator
-        from validation.test_failure_analyzer import TestFailureAnalyzer
+from .config import TestMigrationConfig
+from .core.interfaces import MigrationOrchestrator
+from .core.models import (
+    FailureType,
+    MigrationConfig,
+    SuspectedCause,
+    TestFailure,
+    TestFile,
+    TestResult,
+    TestResults,
+)
+from .discovery.classifier import TestClassifier
+from .discovery.scanner import BrobotTestScanner
+from .execution.hybrid_test_translator import HybridTestTranslator
+from .execution.pytest_runner import PytestRunner
+from .validation.coverage_tracker import CoverageTracker
+from .validation.reporting import DiagnosticReporterImpl
+from .validation.result_validator import ResultValidator
+from .validation.test_failure_analyzer import TestFailureAnalyzer
 
 
 class TestMigrationOrchestrator(MigrationOrchestrator):
@@ -429,20 +386,25 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
 
     def _generate_target_path(self, test_file: TestFile, target_path: Path) -> Path:
         """Generate the target path for a migrated test file."""
-        # Convert Java file name to Python test file name
-        python_name = test_file.path.stem.replace("Test", "_test") + ".py"
+        # pytest collects "*_test.py"
+        python_name = f"{test_file.path.stem.removesuffix('Test')}_test.py"
 
         if self.config.preserve_structure:
-            # Preserve directory structure
-            relative_path = test_file.path.relative_to(
-                test_file.path.parents[2]
-            )  # Remove src/test/java
-            target_dir = target_path / relative_path.parent
-        else:
-            # Flat structure
-            target_dir = target_path
+            return target_path / self._get_relative_directory(test_file) / python_name
 
-        return target_dir / python_name
+        # Flat structure
+        return target_path / python_name
+
+    def _get_relative_directory(self, test_file: TestFile) -> Path:
+        """Get the directory of a test below its source directory."""
+        for source_directory in self.config.source_directories:
+            if test_file.path.is_relative_to(source_directory):
+                relative_path = test_file.path.relative_to(source_directory).parent
+                # The Maven layout directories have no Python counterpart
+                return Path(f"/{relative_path}/".replace("/src/test/java/", "/")[1:])
+
+        # Outside the configured directories only the package names the structure
+        return Path(*test_file.package.split("."))
 
     def _generate_migration_summary(
         self, migration_results: list[dict[str, Any]], execution_results: TestResults

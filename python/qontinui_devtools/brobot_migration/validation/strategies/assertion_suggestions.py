@@ -1,14 +1,14 @@
 """
-from typing import Any, Any
-
 Assertion fix suggestion strategies for JUnit to pytest migration.
 """
 
 import re
+import textwrap
 from pathlib import Path
 from typing import Any
 
 from ...core.models import TestFile
+from ...translation.assertion_converter import AssertionConverter
 from ..fix_models import FixComplexity, FixSuggestion, FixType
 
 
@@ -18,6 +18,7 @@ class AssertionSuggestionStrategy:
     def __init__(self) -> None:
         """Initialize the assertion suggestion strategy."""
         self._assertion_mappings = self._initialize_assertion_mappings()
+        self._converter = AssertionConverter()
 
     def _initialize_assertion_mappings(self) -> dict[str, str]:
         """Initialize JUnit to pytest assertion mappings."""
@@ -47,7 +48,7 @@ class AssertionSuggestionStrategy:
             assertion_pattern, error_message + stack_trace, re.IGNORECASE
         )
 
-        for assertion_method in assertion_matches:
+        for assertion_method in dict.fromkeys(assertion_matches):
             assertion_template = self._assertion_mappings.get(assertion_method, "")
 
             if assertion_template:
@@ -68,11 +69,16 @@ class AssertionSuggestionStrategy:
 
     def apply_assertion_fix(self, fix: FixSuggestion, content: str) -> str:
         """Apply assertion-related fixes."""
-        # Use regex to find and replace assertion patterns
+        # Each call keeps its own arguments; the suggestion's are only an example
         assertion_method = fix.additional_context.get("assertion_method", "")
         if assertion_method:
-            pattern = rf"{assertion_method}\s*\((.*?)\)"
-            replacement = fix.suggested_code
-            return re.sub(pattern, replacement, content)
+            return re.sub(
+                rf"^([ \t]*)({assertion_method}\(.*\);?)[ \t]*$",
+                lambda match: textwrap.indent(
+                    self._converter.convert_assertion(match.group(2)), match.group(1)
+                ),
+                content,
+                flags=re.MULTILINE,
+            )
 
         return content.replace(fix.original_code, fix.suggested_code)

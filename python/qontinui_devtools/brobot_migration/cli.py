@@ -8,12 +8,13 @@ All command logic is delegated to specialized command handlers.
 import argparse
 import logging
 import sys
+import traceback
 from pathlib import Path
-from typing import cast
 
-from cli_commands import (
+from .cli_commands import (
     BaseCommand,
     ConfigCommand,
+    DiscoverCommand,
     MigrateCommand,
     ReportCommand,
     ValidateCommand,
@@ -25,6 +26,7 @@ class TestMigrationCLI:
     Command-line interface for the Brobot to Qontinui test migration tool.
 
     Uses Command Pattern to delegate to specialized command handlers:
+    - DiscoverCommand: Test discovery
     - MigrateCommand: Migration workflow
     - ValidateCommand: Validation workflow
     - ReportCommand: Report generation
@@ -33,13 +35,14 @@ class TestMigrationCLI:
 
     def __init__(self) -> None:
         """Initialize the CLI with command handlers."""
-        self.parser = self._create_parser()
         self.commands: dict[str, BaseCommand] = {
+            "discover": DiscoverCommand(),
             "migrate": MigrateCommand(),
             "validate": ValidateCommand(),
             "report": ReportCommand(),
             "config": ConfigCommand(),
         }
+        self.parser = self._create_parser()
 
     def run(self, args: list[str] | None = None) -> int:
         """
@@ -51,9 +54,9 @@ class TestMigrationCLI:
         Returns:
             Exit code (0 for success, non-zero for error)
         """
-        try:
-            parsed_args = self.parser.parse_args(args)
+        parsed_args = self.parser.parse_args(args)
 
+        try:
             # Set up logging level based on verbosity
             self._configure_logging(parsed_args.verbose)
 
@@ -63,9 +66,12 @@ class TestMigrationCLI:
                 result = command.execute(parsed_args)
 
                 if result.message:
-                    print(result.message)
+                    if result.exit_code == 0:
+                        print(result.message)
+                    else:
+                        logging.error(result.message)
 
-                return cast(int, result.exit_code)
+                return result.exit_code
             else:
                 self.parser.print_help()
                 return 1
@@ -75,27 +81,35 @@ class TestMigrationCLI:
             return 130
         except Exception as e:
             logging.error(f"Error: {str(e)}")
+            if parsed_args.verbose > 2:
+                traceback.print_exc()
             return 1
 
     def _create_parser(self) -> argparse.ArgumentParser:
         """Create the argument parser with all subcommands."""
         parser = argparse.ArgumentParser(
-            prog="qontinui-test-migration",
+            prog="python -m qontinui_devtools.brobot_migration.cli",
             description="Migrate Brobot Java tests to Qontinui Python tests",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
 Examples:
+  # Discover tests in a Brobot directory
+  python -m qontinui_devtools.brobot_migration.cli discover /path/to/brobot/tests
+
+  # Preview a migration (dry run)
+  python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests --dry-run
+
   # Migrate tests from Brobot to Qontinui
-  qontinui-test-migration migrate /path/to/brobot/tests /path/to/qontinui/tests
+  python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests
 
   # Validate previously migrated tests
-  qontinui-test-migration validate /path/to/qontinui/tests
+  python -m qontinui_devtools.brobot_migration.cli validate /path/to/qontinui/tests
 
   # Generate migration report
-  qontinui-test-migration report /path/to/qontinui/tests --format html
+  python -m qontinui_devtools.brobot_migration.cli report /path/to/qontinui/tests --format html
 
   # Create configuration file
-  qontinui-test-migration config --create --output migration.json
+  python -m qontinui_devtools.brobot_migration.cli config --create --output migration.json
             """,
         )
 
@@ -113,24 +127,15 @@ Examples:
         # Subcommands
         subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
-        # Add each command's arguments
-        migrate_parser = subparsers.add_parser(
-            "migrate", help="Migrate Java tests to Python"
-        )
-        self.commands["migrate"].add_arguments(migrate_parser)
-
-        validate_parser = subparsers.add_parser(
-            "validate", help="Validate migrated tests"
-        )
-        self.commands["validate"].add_arguments(validate_parser)
-
-        report_parser = subparsers.add_parser(
-            "report", help="Generate migration reports"
-        )
-        self.commands["report"].add_arguments(report_parser)
-
-        config_parser = subparsers.add_parser("config", help="Manage configuration")
-        self.commands["config"].add_arguments(config_parser)
+        help_texts = {
+            "discover": "Discover Java tests",
+            "migrate": "Migrate Java tests to Python",
+            "validate": "Validate migrated tests",
+            "report": "Generate migration reports",
+            "config": "Manage configuration",
+        }
+        for name, command in self.commands.items():
+            command.add_arguments(subparsers.add_parser(name, help=help_texts[name]))
 
         return parser
 

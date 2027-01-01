@@ -93,6 +93,7 @@ class TestFile:
     test_methods: list[TestMethod] = field(default_factory=list)
     setup_methods: list[TestMethod] = field(default_factory=list)
     teardown_methods: list[TestMethod] = field(default_factory=list)
+    original_content: str = ""
 
 
 @dataclass

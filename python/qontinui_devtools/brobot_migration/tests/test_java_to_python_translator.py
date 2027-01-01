@@ -192,6 +192,29 @@ class TestJavaToPythonTranslator:
         assert "@pytest.mark.timeout(5.0)" in python_lines
         assert "def test_with_timeout(self):" in python_lines
 
+    def test_test_method_with_expected_exception(self) -> None:
+        """Test @Test method that passes only if its body raises."""
+        test_method = TestMethod(
+            name="testInvalidUser",
+            annotations=["@Test(expected = ValueError.class)"],
+            body='userService.load("invalidUser", null);',
+        )
+
+        python_lines = self.translator._translate_test_method_full(test_method)
+
+        assert python_lines == [
+            "def test_invalid_user(self):",
+            "    with pytest.raises(ValueError):",
+            '        user_service.load("invalidUser", None)',
+        ]
+
+    def test_comment_only_body_is_valid_python(self) -> None:
+        """Test that a body of comments still makes a block."""
+        assert self.translator._translate_method_body("// test code") == [
+            "# test code",
+            "pass",
+        ]
+
     def test_python_imports_generation(self) -> None:
         """Test Python import generation from Java dependencies."""
         test_file = TestFile(

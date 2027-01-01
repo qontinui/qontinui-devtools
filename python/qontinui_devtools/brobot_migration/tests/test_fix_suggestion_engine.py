@@ -12,13 +12,13 @@ from qontinui_devtools.brobot_migration.core.models import (
     TestMethod,
     TestType,
 )
-from qontinui_devtools.brobot_migration.validation.fix_suggestion_engine import (
+from qontinui_devtools.brobot_migration.validation.fix_models import (
     FixComplexity,
     FixSuggestion,
-    FixSuggestionEngine,
     FixType,
     MigrationIssuePattern,
 )
+from qontinui_devtools.brobot_migration.validation.fix_suggestion_engine import FixSuggestionEngine
 
 
 class TestFixSuggestionEngine:
@@ -280,6 +280,34 @@ def testMethod() -> None:
 
         finally:
             python_path.unlink()
+
+    def test_assertion_fix_keeps_the_arguments_of_each_call(
+        self, tmp_path: Path
+    ) -> None:
+        """Test that JUnit calls left in the file are found and converted."""
+        python_path = tmp_path / "test_migrated.py"
+        python_path.write_text(
+            "def test_sum():\n"
+            "    assertEquals(5, add(2, 3))\n"
+            "    assertTrue(is_valid)\n"
+        )
+        failure_analysis = FailureAnalysis(
+            is_migration_issue=True,
+            is_code_issue=False,
+            confidence=0.9,
+            diagnostic_info={"error_message": "NameError: name 'add' is not defined"},
+        )
+
+        suggestions = self.engine.suggest_fixes(
+            failure_analysis, python_file_path=python_path
+        )
+        self.engine.apply_simple_fixes(suggestions, python_path)
+
+        assert python_path.read_text() == (
+            "def test_sum():\n"
+            "    assert add(2, 3) == 5\n"
+            "    assert is_valid\n"
+        )
 
     def test_apply_simple_fixes_nonexistent_file(self) -> None:
         """Test applying fixes to a nonexistent file."""

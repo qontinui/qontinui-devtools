@@ -4,33 +4,10 @@ Test failure analysis engine for distinguishing migration errors from code error
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..core.interfaces import FailureAnalyzer
-    from ..core.models import FailureAnalysis, FailureType, SuspectedCause, TestFailure
-else:
-    try:
-        from ..core.interfaces import FailureAnalyzer
-        from ..core.models import (
-            FailureAnalysis,
-            FailureType,
-            SuspectedCause,
-            TestFailure,
-        )
-    except ImportError:
-        # For standalone execution
-        import sys
-        from pathlib import Path
-
-        sys.path.append(str(Path(__file__).parent.parent))
-        from core.interfaces import FailureAnalyzer
-        from core.models import (
-            FailureAnalysis,
-            FailureType,
-            SuspectedCause,
-            TestFailure,
-        )
+from ..core.interfaces import FailureAnalyzer
+from ..core.models import FailureAnalysis, FailureType, SuspectedCause, TestFailure
 
 
 @dataclass
@@ -413,7 +390,7 @@ class TestFailureAnalyzer(FailureAnalyzer):
                 "Set up Python application context equivalent for integration tests"
             )
 
-        if "SyntaxError" in error_text:
+        if "SyntaxError" in error_text or "IndentationError" in error_text:
             suggestions.append(
                 "Review Java-to-Python syntax conversion for completeness"
             )

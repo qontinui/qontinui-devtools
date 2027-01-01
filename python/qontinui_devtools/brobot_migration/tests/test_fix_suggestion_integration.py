@@ -6,18 +6,16 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from qontinui_devtools.brobot_migration.core.models import (
+    Dependency,
     FailureAnalysis,
     TestFile,
     TestMethod,
     TestType,
 )
-from qontinui_devtools.brobot_migration.validation.diagnostic_reporter import (
+from qontinui_devtools.brobot_migration.validation.fix_models import FixComplexity, FixType
+from qontinui_devtools.brobot_migration.validation.fix_suggestion_engine import FixSuggestionEngine
+from qontinui_devtools.brobot_migration.validation.reporting import (
     DiagnosticReporterImpl,
-)
-from qontinui_devtools.brobot_migration.validation.fix_suggestion_engine import (
-    FixComplexity,
-    FixSuggestionEngine,
-    FixType,
 )
 
 
@@ -127,6 +125,10 @@ def test_action() -> None:
             path=Path("JUnitTest.java"),
             test_type=TestType.UNIT,
             class_name="JUnitTest",
+            dependencies=[
+                Dependency(java_import="org.junit.jupiter.api.Test"),
+                Dependency(java_import="org.junit.jupiter.api.BeforeEach"),
+            ],
             test_methods=[
                 TestMethod(
                     name="testCalculation",
@@ -451,6 +453,10 @@ def testMethod() -> None:
             path=Path("ComplexTest.java"),
             test_type=TestType.INTEGRATION,
             class_name="ComplexTest",
+            dependencies=[
+                Dependency(java_import="org.junit.jupiter.api.Test"),
+                Dependency(java_import="org.springframework.boot.test.context.SpringBootTest"),
+            ],
             test_methods=[
                 TestMethod(
                     name="testComplexScenario",

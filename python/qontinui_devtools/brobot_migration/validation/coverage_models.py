@@ -9,20 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from ..core.models import TestType
-else:
-    try:
-        from ..core.models import TestType
-    except ImportError:
-        # For standalone testing, define minimal models
-
-        class TestType(Enum):
-            UNIT = "unit"
-            INTEGRATION = "integration"
-            UNKNOWN = "unknown"
+from ..core.models import TestType
 
 
 class MigrationStatus(Enum):

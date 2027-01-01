@@ -1,11 +1,10 @@
 """
-from typing import Any, Any
-
 Fix suggestion engine for providing automated repair recommendations for test migration issues.
 
 This module serves as a facade that delegates to specialized strategy modules.
 """
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +72,13 @@ class FixSuggestionEngine:
                     )
                     suggestions.extend(pattern_suggestions)
 
+        suggested = {s.original_code for s in suggestions}
+        suggestions.extend(
+            s
+            for s in self._suggest_source_fixes(test_file, python_file_path)
+            if s.original_code not in suggested
+        )
+
         # Add general suggestions based on failure analysis
         if failure_analysis.is_migration_issue:
             suggestions.extend(
@@ -113,6 +119,31 @@ class FixSuggestionEngine:
             List of recognized pattern names
         """
         return self._scorer.recognize_common_patterns(error_message, stack_trace)
+
+    def _suggest_source_fixes(
+        self, test_file: TestFile | None, python_file_path: Path | None
+    ) -> list[FixSuggestion]:
+        """Suggest fixes for Java code left in the migrated file.
+
+        A failing import hides every later error, so the error text alone does not
+        show the JUnit assertions the file still holds.
+        """
+        if python_file_path is None or not python_file_path.exists():
+            return []
+
+        source = python_file_path.read_text(encoding="utf-8")
+        imports = "\n".join(re.findall(r"^\s*(?:from|import)\s.*", source, re.MULTILINE))
+        return [
+            *self._import_strategy.generate_brobot_import_fix(
+                "", imports, test_file, python_file_path
+            ),
+            *self._import_strategy.generate_java_import_fix(
+                "", imports, test_file, python_file_path
+            ),
+            *self._assertion_strategy.generate_junit_assertion_fix(
+                "", source, test_file, python_file_path
+            ),
+        ]
 
     def _get_fix_method(self, method_name: str) -> Any:
         """Get the fix method from the appropriate strategy."""

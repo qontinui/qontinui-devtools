@@ -64,7 +64,7 @@ class TestPythonTestGenerator:
 
         # Test method with test prefix
         result = self.generator._convert_method_name("testCreateUser")
-        assert result == "testCreateUser"
+        assert result == "test_create_user"
 
         # Test method with Test in name
         result = self.generator._convert_method_name("createUserTest")
@@ -155,7 +155,7 @@ class TestPythonTestGenerator:
         # Should have proper method signature
         assert "def test_shouldCreateUser(self):" in result
         # Should have docstring
-        assert '"""Migrated from shouldCreateUser."""' in result
+        assert '    """Migrated from shouldCreateUser."""' in result
         # Should convert assertions
         assert any("assert" in line for line in result)
 
@@ -180,7 +180,7 @@ class TestPythonTestGenerator:
 
         # Should convert to pytest fixture
         assert "def setup_method(self):" in result
-        assert '"""Migrated from setUp."""' in result
+        assert '    """Migrated from setUp."""' in result
 
     def test_generate_setup_method_class_level(self) -> None:
         """Test class-level setup method generation."""
@@ -237,7 +237,7 @@ class TestPythonTestGenerator:
         target_dir = Path("/target/tests")
         result = self.generator.generate_test_file_path(test_file, target_dir)
 
-        expected = Path("/target/tests/com/example/service/testuserservice.py")
+        expected = Path("/target/tests/com/example/service/test_userservice.py")
         assert result == expected
 
     def test_generate_test_file_path_no_package(self) -> None:
@@ -252,7 +252,7 @@ class TestPythonTestGenerator:
         target_dir = Path("/target/tests")
         result = self.generator.generate_test_file_path(test_file, target_dir)
 
-        expected = Path("/target/tests/testuserservice.py")
+        expected = Path("/target/tests/test_userservice.py")
         assert result == expected
 
     def test_validate_generated_file_valid(self) -> None:
@@ -329,12 +329,20 @@ assertEquals(expected, actual);"""
 
         result = self.generator._convert_method_body(java_body)
 
-        # Should convert types
-        assert any("str " in line for line in result)
-        assert any("int " in line for line in result)
+        # Should drop the types
+        assert 'name = "test"' in result
+        assert "count = 5" in result
 
         # Should convert assertions
         assert any("assert expected == actual" in line for line in result)
+
+    def test_convert_method_body_literals(self) -> None:
+        """Test that Java literals are converted, but not inside strings."""
+        result = self.generator._convert_method_body(
+            'assertTrue(true);\nservice.load("true or null", null);'
+        )
+
+        assert result == ["assert True", 'service.load("true or null", None)']
 
     def test_convert_method_body_empty(self) -> None:
         """Test empty method body conversion."""

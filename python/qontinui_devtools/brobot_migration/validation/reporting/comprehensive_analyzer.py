@@ -3,18 +3,11 @@ Comprehensive analysis for detecting differences and calculating metrics.
 """
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from qontinui_schemas.common import utc_now
 
-if TYPE_CHECKING:
-    from ...core.models import FailureAnalysis, TestFile
-else:
-    try:
-        from ...core.models import FailureAnalysis, TestFile
-    except ImportError:
-        from core.models import FailureAnalysis, TestFile
-
+from ...core.models import FailureAnalysis, TestFile
 from .error_analyzer import ErrorAnalyzer
 from .report_data_collector import ReportDataCollector
 from .report_models import (
@@ -108,8 +101,12 @@ class ComprehensiveAnalyzer:
         """
         differences: list[Any] = []
 
-        # Read Python test content
-        python_content = python_test_path.read_text(encoding="utf-8")
+        # A missing migrated file holds no setup
+        python_content = (
+            python_test_path.read_text(encoding="utf-8")
+            if python_test_path.exists()
+            else ""
+        )
 
         # Check for annotation differences
         for method in (
@@ -323,8 +320,9 @@ class ComprehensiveAnalyzer:
         # Setup recommendations
         missing_setup = [s for s in setup_diffs if s.migration_status == "missing"]
         if missing_setup:
+            names = ", ".join(dict.fromkeys(s.java_setup for s in missing_setup))
             recommendations.append(
-                f"Implement {len(missing_setup)} missing setup methods"
+                f"Implement {len(missing_setup)} missing setup methods: {names}"
             )
 
         # Assertion recommendations

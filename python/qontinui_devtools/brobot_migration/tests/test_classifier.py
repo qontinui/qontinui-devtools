@@ -4,18 +4,9 @@ Unit tests for TestClassifier.
 
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from ..core.models import Dependency, TestFile, TestType
-    from ..discovery.classifier import TestClassifier
-else:
-    try:
-        from ..core.models import Dependency, TestFile, TestType
-        from ..discovery.classifier import TestClassifier
-    except ImportError:
-        from core.models import Dependency, TestFile, TestType
-        from discovery.classifier import TestClassifier
+from ..core.models import Dependency, TestFile, TestType
+from ..discovery.classifier import TestClassifier
 
 
 class TestTestClassifier:
@@ -417,6 +408,21 @@ public class ServiceTest {
         )
         assert self.classifier._has_integration_path_indicators(e2e_file) is True
         assert self.classifier._has_integration_path_indicators(unit_file) is False
+
+    def test_it_is_an_indicator_only_as_a_word(self) -> None:
+        """Test that "it" inside another word does not mark an integration test."""
+
+        def is_integration(path: str) -> bool:
+            test_file = TestFile(
+                path=Path(path),
+                test_type=TestType.UNKNOWN,
+                class_name=Path(path).stem,
+            )
+            return self.classifier.categorize_test(test_file) is TestType.INTEGRATION
+
+        assert is_integration("/project/it/UserServiceTest.java")
+        assert is_integration("/project/UserServiceIT.java")
+        assert not is_integration("/project/unit/TextEditorTest.java")
 
     def test_has_integration_class_indicators(self) -> None:
         """Test detection of integration indicators in class name."""

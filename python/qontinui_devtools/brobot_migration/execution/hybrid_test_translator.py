@@ -3,27 +3,14 @@ Hybrid test translator that combines utility-based and LLM-based translation.
 """
 
 import logging
+import textwrap
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..core.interfaces import TestTranslator
-    from ..core.models import TestFile, TestType
-    from .llm_test_translator import LLMTestTranslator
-    from .python_test_generator import PythonTestGenerator
-else:
-    try:
-        from ..core.interfaces import TestTranslator
-        from ..core.models import TestFile, TestType
-        from .llm_test_translator import LLMTestTranslator
-        from .python_test_generator import PythonTestGenerator
-    except ImportError:
-        # For standalone testing
-        from core.interfaces import TestTranslator
-        from core.models import TestFile, TestType
-
-        from .llm_test_translator import LLMTestTranslator
-        from .python_test_generator import PythonTestGenerator
+from ..core.interfaces import TestTranslator
+from ..core.models import TestFile, TestType
+from .llm_test_translator import LLMTestTranslator
+from .python_test_generator import PythonTestGenerator
 
 
 class TranslationResult:
@@ -437,13 +424,19 @@ class {class_name}:
 
         # Add placeholder test methods
         for test_method in test_file.test_methods:
-            method_name = f"test_{test_method.name.replace('test', '').replace('Test', '').lower()}"
+            method_name = self.utility_translator._convert_method_name(test_method.name)
+            java_body = test_method.body or "No body available"
+            if len(java_body) > 200:
+                java_body = java_body[:200] + "..."
+            commented_body = textwrap.indent(
+                textwrap.dedent(java_body).strip(), "        # ", lambda _: True
+            )
             content += f'''
     def {method_name}(self):
         """TODO: Implement test for {test_method.name}."""
         # Original Java method: {test_method.name}
         # TODO: Translate the following Java code:
-        # {test_method.body[:200] + "..." if test_method.body and len(test_method.body) > 200 else test_method.body or "No body available"}
+{commented_body}
         pytest.skip("Translation incomplete - manual review required")
 
 '''

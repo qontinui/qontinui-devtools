@@ -6,15 +6,9 @@ and behavioral equivalence between Java and Python test executions.
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ...core.models import TestResult
-else:
-    try:
-        from ...core.models import TestResult
-    except ImportError:
-        pass
+from ...core.models import TestResult
 
 
 @dataclass

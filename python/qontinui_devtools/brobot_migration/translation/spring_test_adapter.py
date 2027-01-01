@@ -371,6 +371,10 @@ class SpringTestAdapter:
         ) or self._extract_annotation_parameter(annotation, "value")
 
         if profiles:
+            # {"dev", "test"} names two profiles
+            profiles = ",".join(
+                profile.strip().strip("\"'") for profile in profiles.strip("{}").split(",")
+            )
             config["environment_setup"].append(
                 f"os.environ['ACTIVE_PROFILES'] = '{profiles}'"
             )
@@ -531,18 +535,21 @@ class SpringTestAdapter:
         self, annotation: str, parameter_name: str
     ) -> str | None:
         """Extract a parameter value from an annotation."""
-        # Pattern to match parameter=value in annotation
-        pattern = rf"{parameter_name}\s*=\s*([^,)]+)"
-        match = re.search(pattern, annotation)
+        _, _, arguments = annotation.partition("(")
+        arguments = arguments.rpartition(")")[0]
 
-        if match:
-            value = match.group(1).strip()
-            # Remove quotes if present
-            if value.startswith('"') and value.endswith('"'):
-                value = value[1:-1]
-            elif value.startswith("'") and value.endswith("'"):
-                value = value[1:-1]
-            return value
+        # Commas inside strings, arrays and nested annotations do not separate arguments
+        for argument in re.findall(
+            r'(?:"(?:\\.|[^"\\])*"|\{[^}]*\}|\([^)]*\)|[^,])+', arguments
+        ):
+            named = re.match(r"\s*(\w+)\s*=\s*(.*)", argument, re.DOTALL)
+            # An argument without a name is the annotation's "value"
+            name, value = named.groups() if named else ("value", argument)
+            if name == parameter_name:
+                value = value.strip()
+                if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                return value
 
         return None
 
