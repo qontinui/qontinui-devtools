@@ -63,6 +63,9 @@ def test_leak_detection_overhead(benchmark: Any) -> Any:
     assert isinstance(leaks, list)
 
 
+# Each of the 100 snapshots walks every object in the process. Together they took
+# up to 137 s of CPU time on a busy machine.
+@pytest.mark.timeout(400)
 def test_profiler_memory_overhead() -> None:
     """Test memory overhead of the profiler itself."""
     import gc
