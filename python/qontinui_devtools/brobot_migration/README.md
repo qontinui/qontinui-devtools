@@ -115,11 +115,11 @@ brobot_migration/
 ## Dependencies
 
 - qontinui (core library)
-- transformers (for LLM-based translation)
 - pytest (for running migrated tests)
 
 ## Known Limitations
 
+- The command line has no option for an LLM client. Without one, a test class is migrated to a placeholder: pass a client to `HybridTestTranslator` for a real translation
 - Complex Java generics may require manual review
 - Some Brobot-specific patterns may not have direct Qontinui equivalents
 - Integration tests with external dependencies need manual configuration
