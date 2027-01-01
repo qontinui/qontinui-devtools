@@ -141,7 +141,7 @@ class TestPythonTestGenerator:
 
         # Should include integration test imports
         assert any("ConfigurationManager" in imp for imp in imports)
-        assert any("QontinuiStartup" in imp for imp in imports)
+        assert not any("qontinui.startup" in imp for imp in imports)
 
     def test_generate_test_method_basic(self) -> None:
         """Test basic test method generation."""

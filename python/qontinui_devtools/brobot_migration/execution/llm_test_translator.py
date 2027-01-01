@@ -435,12 +435,7 @@ class {python_class_name}:
 
         # Add integration test imports if needed
         if test_file.test_type == TestType.INTEGRATION:
-            required_imports.extend(
-                [
-                    "from qontinui.config import ConfigurationManager",
-                    "from qontinui.startup import QontinuiStartup",
-                ]
-            )
+            required_imports.append("from qontinui.config import ConfigurationManager")
 
         # Check which imports are missing
         missing_imports: list[Any] = []

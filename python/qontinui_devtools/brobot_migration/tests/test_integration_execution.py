@@ -240,7 +240,7 @@ test_service.py::test_processData PASSED
 
         # Verify integration test imports
         assert "ConfigurationManager" in python_content
-        assert "QontinuiStartup" in python_content
+        assert "qontinui.startup" not in python_content
 
         # Validate the file
         errors = self.generator.validate_generated_file(python_content)

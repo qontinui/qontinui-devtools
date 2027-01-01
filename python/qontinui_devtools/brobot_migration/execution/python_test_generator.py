@@ -215,7 +215,6 @@ class PythonTestGenerator(TestTranslator):
         # Add integration test imports for integration tests
         if test_file.test_type == TestType.INTEGRATION:
             imports.append("from qontinui.config import ConfigurationManager")
-            imports.append("from qontinui.startup import QontinuiStartup")
 
         return imports
 
