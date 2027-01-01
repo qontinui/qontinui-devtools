@@ -359,6 +359,10 @@ This translation preserves the test intent.
         assert isinstance(result, LLMTranslationResult)
         assert result.translated_code is not None
 
+        code = self.translator._ensure_required_imports("", test_file)
+        assert "from qontinui.config import ConfigurationManager" in code
+        assert "qontinui.startup" not in code
+
     @patch("qontinui.test_migration.translation.llm_test_translator.json.loads")
     def test_parse_invalid_json_response(self, mock_json_loads: Any) -> None:
         """Test handling of invalid JSON response."""
