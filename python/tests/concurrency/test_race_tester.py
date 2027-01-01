@@ -317,6 +317,49 @@ def test_race_detection_heuristics() -> None:
     assert not result.race_detected
 
 
+def test_uneven_timing_is_not_a_race() -> None:
+    """Test that iterations of very different length are no sign of a race."""
+    calls = iter(range(10))
+
+    def uneven() -> None:
+        time.sleep(0.2 if next(calls) == 0 else 0.001)
+
+    result = RaceConditionTester(threads=2, iterations=5).test_function(uneven)
+
+    assert result.max_execution_time > 10 * result.min_execution_time
+    assert result.successful == 10
+    assert not result.race_detected
+
+
+def test_timeout_is_recorded() -> None:
+    """Test that a function that never returns ends the test at its timeout."""
+    release = threading.Event()
+    calls = iter(range(6))
+
+    def deadlock_once() -> None:
+        if next(calls) == 0:
+            release.wait()
+
+    tester = RaceConditionTester(threads=2, iterations=3, timeout=0.5)
+    start = time.monotonic()
+    result = tester.test_function(deadlock_once)
+    elapsed = time.monotonic() - start
+    release.set()
+
+    assert "Test timeout exceeded" in result.failure_details
+    assert 0.5 <= elapsed < 10
+    assert result.successful == 3
+    assert result.success_rate == 50.0
+    # Slowness alone does not prove a race
+    assert not result.race_detected
+
+
+def test_no_timeout_is_recorded_when_all_finish() -> None:
+    """Test that the timeout message appears only after a timeout."""
+    result = RaceConditionTester(threads=2, iterations=2).test_function(lambda: None)
+    assert result.failure_details == []
+
+
 def test_compare_results() -> None:
     """Test comparing multiple test results."""
     from qontinui_devtools.concurrency import compare_results

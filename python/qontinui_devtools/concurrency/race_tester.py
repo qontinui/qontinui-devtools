@@ -4,7 +4,6 @@ This module provides tools to run functions concurrently with multiple threads
 and detect race conditions through stress testing and instrumentation.
 """
 
-import concurrent.futures
 import statistics
 import threading
 import time
@@ -112,10 +111,11 @@ class RaceConditionTester:
 
     This class runs functions concurrently with multiple threads to expose
     race conditions that might be intermittent. It detects races through:
-    - Exception counting
-    - Result inconsistency
-    - Timing variance
+    - Failed iterations (an exception, such as a failed assertion)
     - Instrumentation conflicts
+
+    Execution times are reported but never decide that there is a race: a slow or
+    uneven iteration says only that the machine was busy.
 
     Example:
         tester = RaceConditionTester(threads=10, iterations=100)
@@ -141,7 +141,9 @@ class RaceConditionTester:
         Args:
             threads: Number of concurrent threads
             iterations: Number of iterations per thread
-            timeout: Maximum time to wait for all threads (seconds)
+            timeout: Maximum time to wait for all threads (seconds). When it is
+                exceeded, the result has the iterations that finished in time and
+                "Test timeout exceeded" in its failure details.
             track_state: Whether to use instrumentation to track state access
         """
         self.threads = threads
@@ -178,10 +180,10 @@ class RaceConditionTester:
         failure_details: list[str] = []
         execution_times: list[float] = []
         exception_types: set[str] = set()
-        results: list[Any] = []
 
         # Lock for thread-safe updates
         lock = threading.Lock()
+        timed_out = False
 
         def worker() -> None:
             """Worker function for each thread."""
@@ -190,114 +192,66 @@ class RaceConditionTester:
             for _ in range(self.iterations):
                 start_time = time.time()
                 try:
-                    result = func(*args, **kwargs)
+                    func(*args, **kwargs)
                     end_time = time.time()
 
                     with lock:
+                        if timed_out:
+                            return
                         successful += 1
                         execution_times.append(end_time - start_time)
-                        results.append(result)
 
                 except Exception as e:
                     end_time = time.time()
                     exception_type = type(e).__name__
 
                     with lock:
+                        if timed_out:
+                            return
                         failed += 1
                         exception_types.add(exception_type)
                         failure_details.append(f"{exception_type}: {str(e)}")
                         execution_times.append(end_time - start_time)
 
         # Run concurrent test
-        start_time = time.time()
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=self.threads
-        ) as executor:
-            futures = [executor.submit(worker) for _ in range(self.threads)]
+        # Daemon threads, so that a deadlocked function cannot block the exit
+        workers = [
+            threading.Thread(target=worker, daemon=True) for _ in range(self.threads)
+        ]
+        for thread in workers:
+            thread.start()
 
-            try:
-                concurrent.futures.wait(futures, timeout=self.timeout)
-            except concurrent.futures.TimeoutError:
+        deadline = time.monotonic() + self.timeout
+        for thread in workers:
+            thread.join(max(0.0, deadline - time.monotonic()))
+
+        with lock:
+            if any(thread.is_alive() for thread in workers):
+                timed_out = True
                 failure_details.append("Test timeout exceeded")
-
-        end_time = time.time()
-        end_time - start_time
 
         # Calculate timing variance
         timing_variance = 0.0
         if len(execution_times) > 1:
             timing_variance = statistics.variance(execution_times)
 
-        # Detect race conditions
-        race_detected = self._detect_race(
-            failed=failed,
-            timing_variance=timing_variance,
-            execution_times=execution_times,
-            results=results,
-        )
-
         # Get conflicts from instrumentation
         conflicts: list[Any] = []
         if self._tracker:
             conflicts = self._tracker.detect_conflicts()
-            if conflicts:
-                race_detected = True
 
         return RaceTestResult(
             test_name=test_name,
             total_iterations=total_iterations,
             successful=successful,
             failed=failed,
-            race_detected=race_detected,
+            race_detected=failed > 0 or bool(conflicts),
             failure_details=failure_details,
             timing_variance=timing_variance,
             execution_times=execution_times,
             exceptions=list(exception_types),
             conflicts=conflicts,
         )
-
-    def _detect_race(
-        self,
-        failed: int,
-        timing_variance: float,
-        execution_times: list[float],
-        results: list[Any],
-    ) -> bool:
-        """Detect if race condition occurred based on heuristics.
-
-        Args:
-            failed: Number of failed iterations
-            timing_variance: Variance in execution times
-            execution_times: List of execution times
-            results: List of results from successful iterations
-
-        Returns:
-            True if race condition likely detected
-        """
-        # Any failures indicate potential race
-        if failed > 0:
-            return True
-
-        # High timing variance indicates contention
-        if execution_times:
-            avg_time = statistics.mean(execution_times)
-            if avg_time > 0 and timing_variance / avg_time > 0.5:
-                return True
-
-            # Large spread between min and max
-            min_time = min(execution_times)
-            max_time = max(execution_times)
-            if min_time > 0 and (max_time / min_time) > 10:
-                return True
-
-        # Check for result inconsistency
-        # (only works if results are comparable)
-        if results and len(set(map(str, results))) > 1:
-            # Different results from same function might indicate race
-            # But this could also be expected, so don't use alone
-            pass
-
-        return False
 
     def stress_test(
         self, target: Callable, scenarios: list[dict[str, Any]]
