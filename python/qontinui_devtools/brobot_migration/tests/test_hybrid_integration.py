@@ -27,6 +27,18 @@ class TestHybridTranslationIntegration:
         self.llm_translator = LLMTestTranslator()
         self.utility_translator = PythonTestGenerator()
 
+    def test_llm_translator_adds_the_integration_imports(self) -> None:
+        test_file = TestFile(
+            path=Path("UserServiceIntegrationTest.java"),
+            test_type=TestType.INTEGRATION,
+            class_name="UserServiceIntegrationTest",
+        )
+
+        code = self.llm_translator._ensure_required_imports("", test_file)
+
+        assert "from qontinui.config import ConfigurationManager" in code
+        assert "qontinui.startup" not in code
+
     def test_simple_test_translation_end_to_end(self) -> None:
         """Test complete translation of a simple test file."""
         test_file = TestFile(
