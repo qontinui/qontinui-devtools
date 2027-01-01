@@ -397,7 +397,9 @@ def test_race(threads: int, iterations: int, target: str, timeout: int) -> None:
         func = getattr(module, func_name)
 
         # Run test
-        tester = RaceConditionTester(threads=threads, iterations=iterations)
+        tester = RaceConditionTester(
+            threads=threads, iterations=iterations, timeout=timeout
+        )
 
         with console.status("[bold green]Running tests..."):
             result = tester.test_function(func)
@@ -421,10 +423,19 @@ def test_race(threads: int, iterations: int, target: str, timeout: int) -> None:
             console.print(
                 Panel(
                     "[red][FAIL] Race condition detected![/red]\n\n"
-                    + "\n".join(f"• {detail}" for detail in result.failure_details),
+                    + "\n".join(
+                        f"• {escape(detail)}" for detail in result.failure_details
+                    ),
                     border_style="red",
                     title="Race Condition",
                 )
+            )
+            sys.exit(1)
+        elif result.timed_out:
+            console.print(
+                f"[red][FAIL] Timed out after {timeout}s with "
+                f"{result.successful} of {result.total_iterations} iterations done. "
+                "The function may be deadlocked.[/red]"
             )
             sys.exit(1)
         else:

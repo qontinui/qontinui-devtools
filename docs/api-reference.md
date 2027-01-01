@@ -739,6 +739,7 @@ class TestResult:
     failed: int
     race_detected: bool
     failure_details: list[str]
+    timed_out: bool
     duration: float
     operations_per_second: float
 ```

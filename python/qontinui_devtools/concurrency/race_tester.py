@@ -29,6 +29,8 @@ class RaceTestResult:
         execution_times: List of execution times for each iteration
         exceptions: List of unique exception types encountered
         conflicts: List of detected race conflicts from instrumentation
+        timed_out: Whether the timeout ended the test. The result then covers only
+            part of the iterations, and the function may be deadlocked.
     """
 
     test_name: str
@@ -41,6 +43,7 @@ class RaceTestResult:
     execution_times: list[float] = field(default_factory=list)
     exceptions: list[str] = field(default_factory=list)
     conflicts: list[Any] = field(default_factory=list)
+    timed_out: bool = False
 
     @property
     def success_rate(self) -> float:
@@ -79,6 +82,8 @@ class RaceTestResult:
             f"  Failed: {self.failed}",
             f"  Race Detected: {self.race_detected}",
         ]
+        if self.timed_out:
+            lines.append("  Timed Out: True")
 
         if self.execution_times:
             lines.extend(
@@ -143,7 +148,8 @@ class RaceConditionTester:
             iterations: Number of iterations per thread
             timeout: Maximum time to wait for all threads (seconds). When it is
                 exceeded, the result has the iterations that finished in time and
-                "Test timeout exceeded" in its failure details.
+                "Test timeout exceeded" in its failure details, and is marked as
+                timed out.
             track_state: Whether to use instrumentation to track state access
         """
         self.threads = threads
@@ -201,7 +207,8 @@ class RaceConditionTester:
                         successful += 1
                         execution_times.append(end_time - start_time)
 
-                except Exception as e:
+                # Also SystemExit and pytest.fail(), which would end the thread unseen
+                except BaseException as e:
                     end_time = time.time()
                     exception_type = type(e).__name__
 
@@ -251,6 +258,7 @@ class RaceConditionTester:
             execution_times=execution_times,
             exceptions=list(exception_types),
             conflicts=conflicts,
+            timed_out=timed_out,
         )
 
     def stress_test(

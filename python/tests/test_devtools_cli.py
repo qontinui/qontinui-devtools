@@ -1,5 +1,6 @@
 """Tests of the analysis commands through the command line entry point."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,56 @@ def test_security_scan_reports_a_password_hashed_with_md5(
     output = run(command, ACCOUNTS, tmp_path, monkeypatch, capsys)
 
     assert "Weak Crypto" in output
+
+
+TARGETS = """
+import threading
+
+calls = iter(range(100))
+never = threading.Event()
+
+
+def fine():
+    pass
+
+
+def deadlock_once():
+    if next(calls) == 0:
+        never.wait(10)  # Less than the default timeout
+
+
+def leave():
+    raise SystemExit("[bold] left")
+"""
+
+
+@pytest.mark.parametrize(
+    ("function", "exit_code", "message"),
+    [
+        ("fine", 0, "[OK]"),
+        ("deadlock_once", 1, "[FAIL] Timed out after 1s with 3 of 6 iterations"),
+        ("leave", 1, "SystemExit: [bold] left"),
+    ],
+)
+def test_race_test_passes_only_if_every_iteration_did(
+    function: str,
+    exit_code: int,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "race_targets.py").write_text(TARGETS)
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, "race_targets", raising=False)
+    command = ["test", "race", "--threads", "2", "--iterations", "3", "--timeout", "1"]
+    code = 0
+    try:
+        main([*command, "--target", f"race_targets:{function}"], standalone_mode=False)
+    except SystemExit as error:
+        code = error.code
+    output = " ".join(capsys.readouterr().out.split())
+
+    assert code == exit_code
+    assert message in output
+    assert ("[OK]" in output) is (exit_code == 0)

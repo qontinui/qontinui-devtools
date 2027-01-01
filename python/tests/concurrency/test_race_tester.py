@@ -4,6 +4,7 @@ import threading
 import time
 from typing import Any
 
+import pytest
 from qontinui_devtools.concurrency import (
     RaceConditionTester,
     RaceTestResult,
@@ -352,12 +353,29 @@ def test_timeout_is_recorded() -> None:
     assert result.success_rate == 50.0
     # Slowness alone does not prove a race
     assert not result.race_detected
+    assert result.timed_out
+    assert "Timed Out: True" in str(result)
 
 
 def test_no_timeout_is_recorded_when_all_finish() -> None:
     """Test that the timeout message appears only after a timeout."""
     result = RaceConditionTester(threads=2, iterations=2).test_function(lambda: None)
     assert result.failure_details == []
+    assert not result.timed_out
+    assert "Timed Out" not in str(result)
+
+
+@pytest.mark.parametrize("error", [SystemExit(3), KeyboardInterrupt("stop")])
+def test_base_exception_is_a_failure(error: BaseException) -> None:
+    """Test that an exception that would end the thread is counted."""
+
+    def leave() -> None:
+        raise error
+
+    result = RaceConditionTester(threads=2, iterations=3).test_function(leave)
+    assert (result.successful, result.failed) == (0, 6)
+    assert result.race_detected
+    assert result.failure_details == [f"{type(error).__name__}: {error}"] * 6
 
 
 def test_compare_results() -> None:
