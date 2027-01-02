@@ -513,21 +513,6 @@ result = feature.do_something(param1="custom")
 \`\`\`
 ```
 
-### Building Documentation
-
-```bash
-# Install documentation dependencies
-poetry install --with docs
-poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
-
-# Build docs
-cd docs
-make html
-
-# View docs
-open _build/html/index.html
-```
-
 ---
 
 ## Pull Request Process
