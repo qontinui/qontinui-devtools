@@ -3,13 +3,14 @@ Tests for the command-line interface.
 """
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from ..cli import TestMigrationCLI
+from ..cli import TestMigrationCLI, main
 from ..cli_utils.config_loader import ConfigLoader
 
 JAVA_TESTS = {
@@ -107,15 +108,17 @@ def test_migrate_fails_while_nothing_is_translated(
     cli: TestMigrationCLI,
     java_tests: Path,
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     target = tmp_path / "output"
 
     assert cli.run(["migrate", str(java_tests), str(target)]) == 1
 
+    assert "nothing will be translated" in capsys.readouterr().out
     assert "3 files not migrated" in caplog.text
     assert "CalculatorTest.java" in caplog.text
-    assert "pytest.skip(" in (target / "Calculator_test.py").read_text()
+    assert list(target.iterdir()) == []
 
 
 @pytest.mark.parametrize("dry_run", [[], ["--dry-run"]], ids=["run", "dry run"])
@@ -392,8 +395,8 @@ def test_migrate_does_not_overwrite(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     migrate = ["migrate", str(java_tests), str(tmp_path / "out")]
-    cli.run(migrate)
-    finished = next((tmp_path / "out").rglob("*alculator*.py"))
+    (tmp_path / "out").mkdir()
+    finished = tmp_path / "out" / "Calculator_test.py"
     finished.write_text("def test_mine():\n    pass\n")
     caplog.clear()
 
@@ -401,3 +404,269 @@ def test_migrate_does_not_overwrite(
 
     assert finished.read_text() == "def test_mine():\n    pass\n"
     assert f"{finished} already exists and was not overwritten" in caplog.text
+
+
+TRANSLATION = '''"""Migrated."""
+
+
+class TestMigrated:
+    def test_sum(self):
+        open({marker!r}, "w")
+'''
+
+
+@pytest.fixture
+def llm_script(tmp_path: Path) -> Path:
+    """A command that saves its arguments and prints a translation."""
+    translation = TRANSLATION.format(marker=str(tmp_path / "executed"))
+    script = tmp_path / "llm.py"
+    script.write_text(
+        "import os, pathlib, sys\n"
+        f"calls = pathlib.Path({str(tmp_path / 'calls')!r})\n"
+        "calls.mkdir(exist_ok=True)\n"
+        "assert os.listdir() == []\n"
+        "number = len(list(calls.iterdir()))\n"
+        "(calls / str(number)).write_text('\\0'.join(sys.argv[1:]))\n"
+        f"print({translation!r})\n"
+    )
+    return script
+
+
+def llm_command(script: Path) -> list[str]:
+    template = f"{shlex.join([sys.executable, str(script)])} --ask {{prompt}}"
+    return ["--llm-command", template]
+
+
+def test_llm_command_translates_and_does_not_run(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    target = tmp_path / "out"
+    report_file = tmp_path / "report.json"
+    migrate = ["migrate", str(java_tests), str(target), *llm_command(llm_script)]
+
+    assert cli.run([*migrate, "--report-file", str(report_file)]) == 0
+
+    translated = (target / "Calculator_test.py").read_text()
+    assert translated.startswith('"""Migrated."""\nimport pytest\n')
+    assert len(list(target.iterdir())) == 3
+    output = capsys.readouterr().out
+    assert "Sending the Java source of 3 files" in output
+    assert "3 files translated. Their tests were not run" in output
+    assert f"validate {target}" in output
+    assert "Passed:" not in output
+    assert not (tmp_path / "executed").exists()
+    assert json.loads(report_file.read_text())["migration_results"] is None
+
+    # A report cannot show results that were never measured
+    report = tmp_path / "report.html"
+    options = ["--results", str(report_file), "--output", str(report)]
+    assert cli.run(["report", str(target), *options]) == 1
+    assert "migrate ran no tests" in caplog.text
+    assert not report.exists()
+
+    # Each call got the whole Java code in one argument
+    calls = [path.read_text().split("\0") for path in (tmp_path / "calls").iterdir()]
+    assert [len(arguments) for arguments in calls] == [2, 2, 2]
+    for java_code in JAVA_TESTS.values():
+        assert any(java_code in prompt for _, prompt in calls)
+
+
+def test_failed_llm_command_is_explained_and_can_be_retried(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    target = tmp_path / "out"
+    migrate = ["migrate", str(java_tests), str(target), *llm_command(llm_script)]
+    working = llm_script.read_text()
+    llm_script.write_text("import sys\nsys.exit('quota exceeded')\n")
+
+    assert cli.run(migrate) == 1
+
+    assert "3 files not migrated" in caplog.text
+    assert "CalculatorTest.java: not translated: " in caplog.text
+    assert "quota exceeded" in caplog.text
+    assert "files translated" not in capsys.readouterr().out
+    assert list(target.iterdir()) == []
+
+    llm_script.write_text(working)
+    assert cli.run(migrate) == 0
+    assert len(list(target.iterdir())) == 3
+
+
+def test_incomplete_llm_translation_is_not_written(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    answer = "Imports:\n```python\nimport pytest\n```\nCode:\n```python\nclass TestA: pass\n```"
+    llm_script.write_text(f"print({answer!r})\n")
+    target = tmp_path / "out"
+    command = ["migrate", str(java_tests), str(target), *llm_command(llm_script)]
+    assert cli.run(command) == 1
+
+    assert "Only 0 of 1 tests are translated" in caplog.text
+    rejected = target / "Calculator_test.py.1.rejected"
+    assert f"The answer is in {rejected}" in caplog.text
+    assert rejected.read_text().strip() == answer
+    assert list(target.glob("*.py")) == []
+
+    # A user may have started to repair it
+    rejected.write_text("repaired")
+    assert cli.run(command) == 1
+    assert rejected.read_text() == "repaired"
+    assert (target / "Calculator_test.py.2.rejected").exists()
+
+
+def test_answer_that_cannot_be_saved_does_not_stop_the_run(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    llm_script.write_text("print('no code')\n")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    migrate = ["migrate", str(java_tests), str(tmp_path / "out"), *llm_command(llm_script)]
+    monkeypatch.setattr(Path, "write_text", fail)
+
+    assert cli.run(migrate) == 1
+
+    assert "3 files not migrated" in caplog.text
+    assert "could not be saved: disk full" in caplog.text
+
+
+def test_translated_tests_are_not_run_by_a_later_migrate(
+    cli: TestMigrationCLI, java_tests: Path, llm_script: Path, tmp_path: Path
+) -> None:
+    migrate = ["migrate", str(java_tests), str(tmp_path / "out")]
+    assert cli.run([*migrate, *llm_command(llm_script)]) == 0
+
+    # The translation would create a file
+    assert cli.run(migrate) == 1
+
+    assert not (tmp_path / "executed").exists()
+
+
+def test_llm_output_in_another_encoding_is_not_written(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    llm_script.write_text("import sys\nsys.stdout.buffer.write(b'gr\\xf6\\xdfer')\n")
+    target = tmp_path / "out"
+
+    assert cli.run(["migrate", str(java_tests), str(target), *llm_command(llm_script)]) == 1
+
+    assert "not in the system's encoding" in caplog.text
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("template", "error"),
+    [
+        ("python --ask prompt", "does not contain {prompt}"),
+        ("", "does not contain {prompt}"),
+        ("python '{prompt}", "cannot be split"),
+        ("no-such-program {prompt}", "not found: no-such-program"),
+    ],
+    ids=["no placeholder", "empty", "open quote", "no program"],
+)
+def test_unusable_llm_command_writes_nothing(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    template: str,
+    error: str,
+) -> None:
+    target = tmp_path / "out"
+
+    command = ["migrate", str(java_tests), str(target), "--llm-command", template]
+    assert cli.run(command) == 1
+
+    assert error in caplog.text
+    assert not target.exists()
+
+
+def test_llm_command_found_by_a_relative_path(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    llm_script.write_text(f"#!{sys.executable}\n{llm_script.read_text()}")
+    llm_script.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+
+    command = ["migrate", "brobot_tests", "out", "--llm-command", "./llm.py {prompt}"]
+    assert cli.run(command) == 0
+
+
+def test_dry_run_does_not_call_the_llm(
+    cli: TestMigrationCLI, java_tests: Path, llm_script: Path, tmp_path: Path
+) -> None:
+    command = ["migrate", str(java_tests), str(tmp_path / "out"), "--dry-run"]
+
+    assert cli.run([*command, *llm_command(llm_script)]) == 0
+
+    assert not (tmp_path / "calls").exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_llm_command_does_not_appear_in_the_log(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    option, template = llm_command(llm_script)
+    command = ["migrate", str(java_tests), str(tmp_path / "out"), option]
+
+    assert cli.run(["-vvv", *command, f"{template} --key=s3cret"]) == 0
+
+    assert caplog.text
+    assert "s3cret" not in caplog.text
+
+
+def test_main_translates_and_reports_only_measured_results(
+    java_tests: Path,
+    llm_script: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target, results = str(tmp_path / "out"), str(tmp_path / "results.json")
+    report = tmp_path / "report.json"
+
+    def run(*args: str) -> object:
+        monkeypatch.setattr(sys, "argv", ["cli", *args])
+        with pytest.raises(SystemExit) as error:
+            main()
+        return error.value.code
+
+    migrate = ["migrate", str(java_tests), target, *llm_command(llm_script)]
+    assert run(*migrate, "--report-file", results) == 0
+    assert json.loads(Path(results).read_text())["migration_results"] is None
+
+    assert run("validate", target, "--report-file", results) == 0
+    options = ["--results", results, "--format", "json", "--output", str(report)]
+    assert run("report", target, *options) == 0
+    assert json.loads(report.read_text())["test_results"]["passed_tests"] == 3

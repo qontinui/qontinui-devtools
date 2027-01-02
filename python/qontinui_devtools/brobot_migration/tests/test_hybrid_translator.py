@@ -16,12 +16,12 @@ from qontinui_devtools.brobot_migration.core.models import (
 )
 from qontinui_devtools.brobot_migration.execution.hybrid_test_translator import (
     HybridTestTranslator,
+    TranslationError,
     TranslationResult,
 )
 from qontinui_devtools.brobot_migration.execution.llm_test_translator import (
     LLMTestTranslator,
 )
-from qontinui_devtools.brobot_migration.execution.pytest_runner import PytestRunner
 
 
 class TestLLMTranslationValidation:
@@ -448,35 +448,12 @@ class TestSimple:
             test_methods=[TestMethod(name="testMethod")],
         )
 
-        result = self.translator._create_hybrid_translation(
-            utility_result, llm_result, test_file
-        )
-
-        assert result.method == "hybrid_fallback"
-        assert result.confidence == 0.3
-        assert "Fallback translation" in result.content
-        assert "TestExample" in result.content
-
-    def test_create_fallback_translation(self) -> None:
-        """Test fallback translation creation."""
-        test_file = TestFile(
-            path=Path("ExampleTest.java"),
-            test_type=TestType.UNIT,
-            class_name="ExampleTest",
-            test_methods=[
-                TestMethod(name="testMethod1", body="some test logic"),
-                TestMethod(name="testMethod2", body="more test logic"),
-            ],
-        )
-
-        result = self.translator._create_fallback_translation(test_file)
-
-        assert isinstance(result, str)
-        assert "import pytest" in result
-        assert "class TestExample:" in result
-        assert "def test_method1(self):" in result
-        assert "def test_method2(self):" in result
-        assert "pytest.skip" in result
+        self.translator.llm_translator.answer = "rejected"
+        with pytest.raises(TranslationError, match="not translated: llm error") as error:
+            self.translator._create_hybrid_translation(
+                utility_result, llm_result, test_file
+            )
+        assert error.value.answer == "rejected"
 
     def test_get_translation_stats_initial(self) -> None:
         """Test getting initial translation statistics."""
@@ -527,7 +504,8 @@ class TestSimple:
         test_file = TestFile(
             path=Path("test.java"), test_type=TestType.UNIT, class_name="Test"
         )
-        self.translator.translate_test_file(test_file)
+        with pytest.raises(TranslationError):
+            self.translator.translate_test_file(test_file)
 
         # Verify stats exist
         stats_before = self.translator.get_translation_stats()
@@ -545,7 +523,7 @@ class TestSimple:
         assert stats_after["total_time"] == 0.0
 
     def test_translation_with_exception_handling(self) -> None:
-        """Test that exceptions are handled gracefully."""
+        """Test that the error of the LLM is the reason."""
         test_file = TestFile(
             path=Path("ProblematicTest.java"),
             test_type=TestType.UNIT,
@@ -562,26 +540,24 @@ class TestSimple:
                 mock_utility.side_effect = Exception("Utility failed")
                 mock_llm.side_effect = Exception("LLM failed")
 
-                # Should not raise exception, should return fallback
-                result = self.translator.translate_test_file(test_file)
+                with pytest.raises(TranslationError, match="LLM failed"):
+                    self.translator.translate_test_file(test_file)
 
-                assert isinstance(result, str)
-                assert len(result) > 0
-                # Should contain fallback content
-                assert "Fallback translation" in result or "import pytest" in result
+@pytest.mark.parametrize("language", ["python", "Python", "py", 'python title="a.py"', ""])
+def test_code_block_is_taken_from_the_answer(language: str) -> None:
+    answer = f"From:\n```c++\nint a;\n```\nto:\n```{language}\na = 1\n```\nDone."
 
-    def test_nothing_translated_is_skipped_and_recorded(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """Test a file of which neither translator knows a test."""
-        test_file = TestFile(
-            path=Path("UserTest.java"), test_type=TestType.UNIT, class_name="UserTest"
-        )
+    assert LLMTestTranslator()._extract_python_code(answer) == "a = 1"
 
-        code = self.translator.translate_test_file(test_file)
 
-        assert self.translator.untranslated_files == {test_file.path}
-        assert "Nothing was translated for UserTest" in caplog.text
-        (tmp_path / "test_user.py").write_text(code)
-        results = PytestRunner().run_test_suite(tmp_path)
-        assert (results.skipped_tests, results.total_tests) == (1, 1)
+def test_python_block_is_preferred_to_an_unmarked_one() -> None:
+    answer = "```\npip install x\n```\n```python\na = 1\n```"
+
+    assert LLMTestTranslator()._extract_python_code(answer) == "a = 1"
+
+
+def test_valid_code_keeps_its_strings() -> None:
+    code = 'import pytest\n\nTEXT = """\n\n\n\tString x = 1\n"""'
+    test_file = TestFile(path=Path("ATest.java"), test_type=TestType.UNIT, class_name="ATest")
+
+    assert LLMTestTranslator()._post_process_translation(code, test_file) == code

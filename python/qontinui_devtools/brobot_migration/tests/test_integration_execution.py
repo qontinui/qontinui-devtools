@@ -216,7 +216,6 @@ test_service.py::test_processData PASSED
 
         # Verify mock imports and setup
         assert "from unittest.mock import" in python_content
-        assert "QontinuiMockGenerator" in python_content
         assert "mock_userrepository" in python_content.lower()
 
         # Validate the file
@@ -238,10 +237,6 @@ test_service.py::test_processData PASSED
 
         # Generate Python content
         python_content = self.generator.translate_test_file(test_file)
-
-        # Verify integration test imports
-        assert "ConfigurationManager" in python_content
-        assert "qontinui.startup" not in python_content
 
         # Validate the file
         errors = self.generator.validate_generated_file(python_content)

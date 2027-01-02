@@ -2,6 +2,7 @@
 Unit tests for BrobotMockAnalyzer.
 """
 
+import importlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -233,13 +234,9 @@ class TestBrobotMockAnalyzer:
         """Test retrieval of mock dependency mappings."""
         mappings = self.analyzer.get_mock_dependency_mapping()
 
-        assert "io.github.jspinak.brobot.mock" in mappings
-        assert (
-            mappings["io.github.jspinak.brobot.mock"]
-            == "qontinui_devtools.brobot_migration.mocks.brobot_mocks"
-        )
-        assert "io.github.jspinak.brobot.actions" in mappings
         assert mappings["io.github.jspinak.brobot.actions"] == "qontinui.actions"
+        for module in mappings.values():
+            importlib.import_module(module)
 
     def test_analyze_mock_complexity(self) -> None:
         """Test mock complexity analysis."""

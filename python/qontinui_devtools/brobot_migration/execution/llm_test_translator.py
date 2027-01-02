@@ -23,16 +23,15 @@ class LLMTestTranslator(TestTranslator):
     - Framework-specific patterns not covered by utility translator
     """
 
-    def __init__(self, llm_client: Any = None, model_name: str = "gpt-4") -> None:
+    def __init__(self, llm_client: Any = None) -> None:
         """
         Initialize the LLM test translator.
 
         Args:
-            llm_client: LLM client instance (OpenAI, Anthropic, etc.)
-            model_name: Name of the model to use
+            llm_client: Object whose complete(prompt=...) returns the answer
         """
         self.llm_client = llm_client
-        self.model_name = model_name
+        self.answer = ""  # Of the last test file, empty if the LLM gave none
         self.brobot_context = self._load_brobot_context()
         self.qontinui_context = self._load_qontinui_context()
 
@@ -94,10 +93,11 @@ class LLMTestTranslator(TestTranslator):
         prompt = self._build_translation_prompt(test_file)
 
         # Get LLM response
-        response = self._call_llm(prompt)
+        self.answer = ""
+        self.answer = self._call_llm(prompt)
 
         # Extract and clean Python code
-        python_code = self._extract_python_code(response)
+        python_code = self._extract_python_code(self.answer)
 
         # Post-process and validate
         python_code = self._post_process_translation(python_code, test_file)
@@ -269,28 +269,21 @@ public class {test_file.class_name} {{
         if not self.llm_client:
             raise ValueError("LLM client not configured. Cannot perform translation.")
 
-        try:
-            # This would be the actual LLM call
-            # Implementation depends on the LLM client (OpenAI, Anthropic, etc.)
-            response = self.llm_client.complete(
-                prompt=prompt,
-                model=self.model_name,
-                max_tokens=2000,
-                temperature=0.1,  # Low temperature for consistent code generation
-            )
-            return response.text if hasattr(response, "text") else str(response)
-
-        except Exception as e:
-            raise RuntimeError(f"LLM translation failed: {str(e)}") from e
+        response = self.llm_client.complete(prompt=prompt)
+        return response.text if hasattr(response, "text") else str(response)
 
     def _extract_python_code(self, response: str) -> str:
         """Extract Python code from LLM response."""
         # Look for code blocks
-        code_block_pattern = r"```python\s*\n(.*?)\n```"
-        match = re.search(code_block_pattern, response, re.DOTALL)
-
-        if match:
-            return match.group(1).strip()
+        code_blocks = re.findall(
+            r"^```[ \t]*([^\s`]*)[^\n]*\n(.*?)\n```",
+            response,
+            re.DOTALL | re.MULTILINE,
+        )
+        for languages in (("python", "py", "python3"), ("",)):
+            for language, code in code_blocks:
+                if language.lower() in languages:
+                    return str(code).strip()
 
         # If no code block, try to extract everything after a common prefix
         lines = response.split("\n")
@@ -314,16 +307,13 @@ public class {test_file.class_name} {{
 
     def _post_process_translation(self, python_code: str, test_file: TestFile) -> str:
         """Post-process the translated Python code."""
-        # Fix common issues
-        python_code = self._fix_common_issues(python_code)
+        try:
+            ast.parse(python_code)
+        except SyntaxError:
+            # In valid code this could only change the contents of strings
+            python_code = self._fix_common_issues(python_code)
 
-        # Add missing imports if needed
-        python_code = self._ensure_required_imports(python_code, test_file)
-
-        # Format and clean up
-        python_code = self._format_code(python_code)
-
-        return python_code
+        return self._ensure_required_imports(python_code, test_file)
 
     def _fix_common_issues(self, code: str) -> str:
         """Fix common translation issues."""
@@ -363,63 +353,34 @@ public class {test_file.class_name} {{
         if test_file.mock_usage:
             required_imports.append("from unittest.mock import Mock, patch, MagicMock")
 
-        # Add integration test imports if needed
-        if test_file.test_type == TestType.INTEGRATION:
-            required_imports.append("from qontinui.config import ConfigurationManager")
+        try:
+            statements = ast.parse(code).body
+        except SyntaxError:
+            return code  # validate_translation reports it
 
-        # Check which imports are missing
-        missing_imports: list[Any] = []
-        for import_stmt in required_imports:
-            if import_stmt not in code:
-                missing_imports.append(import_stmt)
+        present = {ast.unparse(statement) for statement in statements}
+        missing_imports = [name for name in required_imports if name not in present]
 
-        # Add missing imports at the top
-        if missing_imports:
-            lines = code.split("\n")
+        # Only the docstring and __future__ imports have to stay in front
+        insert_index = 0
+        for index, statement in enumerate(statements):
+            is_docstring = (
+                index == 0
+                and isinstance(statement, ast.Expr)
+                and isinstance(statement.value, ast.Constant)
+                and isinstance(statement.value.value, str)
+            )
+            is_future_import = (
+                isinstance(statement, ast.ImportFrom)
+                and statement.module == "__future__"
+            )
+            if not (is_docstring or is_future_import):
+                break
+            insert_index = statement.end_lineno or 0
 
-            # Find where to insert imports (after docstring)
-            insert_index = 0
-            in_docstring = False
-
-            for i, line in enumerate(lines):
-                if line.strip().startswith('"""'):
-                    if not in_docstring:
-                        in_docstring = True
-                    else:
-                        insert_index = i + 1
-                        break
-                elif not in_docstring and (
-                    line.strip().startswith("import ")
-                    or line.strip().startswith("from ")
-                ):
-                    insert_index = i
-                    break
-
-            # Insert missing imports
-            for import_stmt in reversed(missing_imports):
-                lines.insert(insert_index, import_stmt)
-
-            code = "\n".join(lines)
-
-        return code
-
-    def _format_code(self, code: str) -> str:
-        """Basic code formatting."""
-        # Remove excessive blank lines
         lines = code.split("\n")
-        formatted_lines: list[Any] = []
-        prev_blank = False
-
-        for line in lines:
-            is_blank = not line.strip()
-
-            if is_blank and prev_blank:
-                continue  # Skip multiple consecutive blank lines
-
-            formatted_lines.append(line)
-            prev_blank = is_blank
-
-        return "\n".join(formatted_lines)
+        lines[insert_index:insert_index] = missing_imports
+        return "\n".join(lines)
 
     def validate_translation(self, python_code: str, test_file: TestFile) -> list[str]:
         """

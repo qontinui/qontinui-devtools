@@ -4,7 +4,7 @@
 
 This module provides a comprehensive suite of tools for migrating Java unit and integration tests from the Brobot library to equivalent Python tests in the Qontinui project.
 
-**`migrate` does not produce a runnable translation yet.** From the command line it translates nothing: it writes a skipped test for each Java class, lists the class as not migrated and exits with 1. See [Known Limitations](#known-limitations).
+**`migrate` needs an LLM to translate anything.** Without [`--llm-command`](#translation-with-an-llm) it writes nothing, lists each Java file as not migrated and exits with 1.
 
 ## Migration from qontinui Core Library
 
@@ -32,14 +32,14 @@ python -m qontinui_devtools.brobot_migration.cli discover /path/to/brobot/tests
 # Preview the target files without writing them
 python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests --dry-run
 
-# Migrate tests, then run them
-python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests
+# Translate the tests with an LLM
+python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests --llm-command 'my-llm --ask {prompt}'
 
-# Run previously migrated tests
-python -m qontinui_devtools.brobot_migration.cli validate /path/to/qontinui/tests
+# Run previously migrated tests and save the results
+python -m qontinui_devtools.brobot_migration.cli validate /path/to/qontinui/tests --report-file results.json
 
-# Generate report
-python -m qontinui_devtools.brobot_migration.cli report /path/to/qontinui/tests --output migration-report.html
+# Generate report with these results
+python -m qontinui_devtools.brobot_migration.cli report /path/to/qontinui/tests --results results.json --output migration-report.html
 
 # Create and check a configuration file
 python -m qontinui_devtools.brobot_migration.cli config --create --output migration_config.json
@@ -52,7 +52,23 @@ The command line overrides the configuration file: the source directory of `disc
 
 `discover` and `migrate` read the files that match `java_test_patterns` and not `exclude_patterns` in the configuration. A file that is not UTF-8 gives a warning and exit code 1.
 
-`migrate` never overwrites a file: if the target exists, it reports the Java file as not migrated. It exits with 1 if it finds no Java test, if a file is not translated or if a migrated test fails. `validate` exits with 1 if a test fails or none passes.
+`migrate` never overwrites a file: if the target exists, it reports the Java file as not migrated. It exits with 1 if it finds no Java test or if a file is not translated. `validate` exits with 1 if a test fails or none passes.
+
+`report` describes the test files: their number, size and pytest patterns. It does not run them. `--results` adds the counts and each failed test from a file that `validate` saved with `--report-file`. If it cannot read that file, it exits with 1 and writes no report. `--template` takes an HTML file in which `{{REPORT_DATA}}` and `{{GENERATED_AT}}` are replaced; the data is escaped for HTML.
+
+### Translation with an LLM
+
+`migrate --llm-command TEMPLATE` runs your own command once for each Java file and writes the Python code that it prints. Replace `my-llm --ask` in the example with the command line of any LLM:
+
+- **The Java source is sent to this command.** `{prompt}` becomes one argument, which holds the instructions and the whole Java file. `--dry-run` lists the files and sends nothing. A file whose target exists is not sent.
+- **The API key belongs in the environment of the command**, not in the template. The tool neither reads nor stores a key.
+- **Size limit:** the system limits how long an argument can be, and a file above the limit is not translated. On Linux the prompt can have 128 KiB, of which the instructions take about 3. On Windows the whole command can have 32,767 characters.
+- The command runs without a shell in an empty temporary directory, so write the paths in its arguments as absolute paths. It has 10 minutes for each file, must not read its standard input, and must print text in the encoding of the system. On Windows, name a program, not a batch file.
+- The template is read only from the command line, not from the configuration file.
+
+`migrate` does not run the translated tests, because unreviewed code could use the real mouse and keyboard, so its `--report-file` has no test counts. Review the files, then run `validate`.
+
+If a file is not translated, `migrate` shows the reason, writes no test for it and exits with 1. A rejected answer of the LLM is kept whole in a new file that ends in `.rejected`, which pytest ignores. Run `migrate` again to retry: it then lists the files that were already translated as not migrated, because they exist.
 
 ### Programmatic API
 
@@ -67,9 +83,11 @@ target = Path("/path/to/qontinui/tests")
 orchestrator = TestMigrationOrchestrator(
     MigrationConfig(source_directories=[source], target_directory=target)
 )
-results = orchestrator.migrate_test_suite(source, target)
-print(results.passed_tests, results.failed_tests)
+orchestrator.migrate_test_suite(source, target)
+print(orchestrator.get_migration_progress())
 ```
+
+`TestMigrationOrchestrator(config, llm_client)` translates with any object that has a method `complete(prompt)`, such as `CommandLLMClient(template)` from `execution/command_llm_client.py`. Without a client, `migrate_test_suite` only translates what the rule-based translator can, and then runs all tests in the target directory.
 
 ## Tests
 
@@ -90,6 +108,11 @@ brobot_migration/
 ├── discovery/                # Test discovery and classification
 │   ├── scanner.py
 │   └── classifier.py
+├── execution/                # Translation for `migrate`, and the test run
+│   ├── hybrid_test_translator.py
+│   ├── llm_test_translator.py
+│   ├── command_llm_client.py
+│   └── pytest_runner.py
 ├── translation/              # Code translation engines
 │   ├── llm_test_translator.py
 │   ├── hybrid_test_translator.py
@@ -127,9 +150,7 @@ brobot_migration/
 
 ## Known Limitations
 
-- The command line has no option for an LLM client, and the rule-based translator gets no test methods from the scanner. Without a client, every test class becomes a placeholder that calls `pytest.skip`
-- In Python, a client can be set with `orchestrator.translator = HybridTestTranslator(llm_client)`. It gets the Java code of each class
-- The mock mappings name modules and classes that do not exist, for example in `mocks/brobot_mock_analyzer.py`
+- The rule-based translator gets no test methods from the scanner. Without an LLM, no file is translated
 - A Java assertion or mock setup whose meaning is not certain stays as it is in the Python code, where it fails
 - Complex Java generics may require manual review
 - Some Brobot-specific patterns may not have direct Qontinui equivalents

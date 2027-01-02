@@ -2,6 +2,7 @@
 Migration orchestrator for coordinating the complete test migration process.
 """
 
+import itertools
 import logging
 import traceback
 from pathlib import Path
@@ -21,7 +22,7 @@ from .core.models import (
 from .core.unique_names import unique_names
 from .discovery.classifier import TestClassifier
 from .discovery.scanner import BrobotTestScanner
-from .execution.hybrid_test_translator import HybridTestTranslator
+from .execution.hybrid_test_translator import HybridTestTranslator, TranslationError
 from .execution.pytest_runner import PytestRunner
 from .validation.coverage_tracker import CoverageTracker
 from .validation.reporting import DiagnosticReporterImpl
@@ -42,12 +43,15 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
     - Progress tracking and reporting
     """
 
-    def __init__(self, config: MigrationConfig | None = None) -> None:
+    def __init__(
+        self, config: MigrationConfig | None = None, llm_client: Any = None
+    ) -> None:
         """
         Initialize the migration orchestrator.
 
         Args:
             config: Migration configuration (uses default if None)
+            llm_client: Translates the Java code. Its translations are not run
         """
         self.config = config or MigrationConfig(
             source_directories=[], target_directory=Path("tests/migrated")
@@ -57,7 +61,8 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
         # Initialize components
         self.scanner = BrobotTestScanner(self.config)
         self.classifier = TestClassifier()
-        self.translator = HybridTestTranslator()
+        self.llm_client = llm_client
+        self.translator = HybridTestTranslator(llm_client)
         self.runner = PytestRunner()
         self.failure_analyzer = TestFailureAnalyzer()
         self.result_validator = ResultValidator()
@@ -133,6 +138,11 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
             )
             if failed_migrations:
                 self.logger.warning(f"Failed to migrate {len(failed_migrations)} tests")
+
+            # Code from an LLM could do anything, so somebody has to read it first.
+            # The target can also hold such code from an earlier run
+            if self.llm_client or not successful_migrations:
+                return self._create_empty_results("Translated tests are not run")
 
             # Phase 3: Execution and Validation
             self.logger.info("Phase 3: Executing and validating migrated tests")
@@ -270,6 +280,9 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
         target_path.mkdir(parents=True, exist_ok=True)
 
         target_files = self._generate_target_paths(test_files, target_path)
+        if self.llm_client:
+            count = sum(not target_file.exists() for target_file in target_files)
+            print(f"Sending the Java source of {count} files to the LLM")
         for test_file, target_file in zip(test_files, target_files, strict=True):
             try:
                 self.logger.debug(f"Migrating test file: {test_file.path}")
@@ -287,11 +300,6 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
                 target_file.parent.mkdir(parents=True, exist_ok=True)
                 target_file.write_text(python_code, encoding="utf-8")
 
-                if test_file.path in self.translator.untranslated_files:
-                    raise RuntimeError(
-                        f"not translated, {target_file} only holds skipped tests"
-                    )
-
                 migration_results.append(
                     {
                         "success": True,
@@ -308,6 +316,8 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
 
             except Exception as e:
                 error_msg = f"Failed to migrate {test_file.path}: {str(e)}"
+                if isinstance(e, TranslationError) and e.answer:
+                    error_msg += f". {self._save_rejected(target_file, e.answer)}"
                 self.logger.error(error_msg)
 
                 migration_results.append(
@@ -317,6 +327,19 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
                 )
 
         return migration_results
+
+    def _save_rejected(self, target_file: Path, answer: str) -> str:
+        """Keep a rejected answer under a new name that pytest does not collect."""
+        names = (f"{target_file.name}.{n}.rejected" for n in itertools.count(1))
+        rejected = next(
+            path for name in names if not (path := target_file.with_name(name)).exists()
+        )
+        try:
+            rejected.parent.mkdir(parents=True, exist_ok=True)
+            rejected.write_text(answer, encoding="utf-8")
+        except OSError as e:
+            return f"The answer could not be saved: {e}"
+        return f"The answer is in {rejected}"
 
     def _failed_migration(
         self, source_file: Path, error: str, test_type: str = TestType.UNKNOWN.value

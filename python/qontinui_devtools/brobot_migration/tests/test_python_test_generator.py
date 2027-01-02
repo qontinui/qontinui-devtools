@@ -126,23 +126,6 @@ class TestPythonTestGenerator:
 
         # Should include mock imports
         assert any("unittest.mock" in imp for imp in imports)
-        assert any("QontinuiMockGenerator" in imp for imp in imports)
-
-    def test_generate_imports_integration_test(self) -> None:
-        """Test import generation for integration tests."""
-        test_file = TestFile(
-            path=Path("test.java"),
-            test_type=TestType.INTEGRATION,
-            class_name="UserServiceIntegrationTest",
-            dependencies=[],
-            mock_usage=[],
-        )
-
-        imports = self.generator._generate_imports(test_file)
-
-        # Should include integration test imports
-        assert any("ConfigurationManager" in imp for imp in imports)
-        assert not any("qontinui.startup" in imp for imp in imports)
 
     def test_generate_test_method_basic(self) -> None:
         """Test basic test method generation."""

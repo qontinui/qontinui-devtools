@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `(seconds, stack)` and report seconds, not numbers of samples.
 - `profile action --flame-graph` draws a flame graph of the actions, as SVG or for
   speedscope.
+- `brobot_migration` `migrate --llm-command TEMPLATE` translates the Java tests with a
+  command that you name. It sends the Java source to that command and does not run the
+  translated tests.
+- `brobot_migration` `report --results FILE` shows the results that `validate` saved with
+  `--report-file`.
 
 ### Changed
 
@@ -29,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `profile cpu` needs py-spy 0.4.2 or newer.
 - `profile cpu` needs `--output`. The other commands write a file only if you name one.
 - The commands end with the exit code of the script if that fails.
+- `brobot_migration` `migrate` writes no file for a test that it does not translate. Before,
+  it wrote a skipped test, which the next run did not overwrite.
 
 ### Removed
 
@@ -40,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `brobot_migration.config` module and the `enable_mock_migration`,
   `parallel_execution` and `comparison_mode` settings, which nothing read. A configuration
   file that holds them still loads.
+- `brobot_migration` `report`: `--include-coverage` and `--include-diagnostics`, which only
+  added a fixed text
 
 ### Fixed
 
@@ -54,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flame graphs draw each call above its caller, show names such as `<module>` instead of
   writing a broken SVG, and give speedscope the outermost frame first
 - Names of events are shown as text in the HTML timeline. They could run as script.
+- `brobot_migration` `report` names the real largest and smallest file, counts each file
+  once and escapes the data in HTML and PDF
+- `brobot_migration` no longer generates imports of modules that do not exist
 
 ## [1.1.0] - 2025-10-28
 

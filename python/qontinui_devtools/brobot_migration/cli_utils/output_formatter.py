@@ -276,14 +276,16 @@ class OutputFormatter:
         results: Any, report_file: Path, orchestrator: Any
     ) -> None:
         """Save migration report to file."""
+        # Zeros would look like the result of a run
+        counts = {
+            "total_tests": results.total_tests,
+            "passed_tests": results.passed_tests,
+            "failed_tests": results.failed_tests,
+            "skipped_tests": results.skipped_tests,
+            "execution_time": results.execution_time,
+        }
         report_data = {
-            "migration_results": {
-                "total_tests": results.total_tests,
-                "passed_tests": results.passed_tests,
-                "failed_tests": results.failed_tests,
-                "skipped_tests": results.skipped_tests,
-                "execution_time": results.execution_time,
-            },
+            "migration_results": counts if results.total_tests else None,
             "migration_state": str(orchestrator.migration_state),
             "configuration": str(orchestrator.config),
             "individual_results": [

@@ -2,6 +2,8 @@
 Integration tests for the hybrid translation system.
 """
 
+import ast
+import importlib
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,7 @@ from qontinui_devtools.brobot_migration.core.models import (
 from qontinui_devtools.brobot_migration.discovery.scanner import BrobotTestScanner
 from qontinui_devtools.brobot_migration.execution.hybrid_test_translator import (
     HybridTestTranslator,
+    TranslationError,
 )
 from qontinui_devtools.brobot_migration.execution.llm_test_translator import LLMTestTranslator
 from qontinui_devtools.brobot_migration.execution.python_test_generator import PythonTestGenerator
@@ -30,33 +33,72 @@ class TestHybridTranslationIntegration:
         self.llm_translator = LLMTestTranslator()
         self.utility_translator = PythonTestGenerator()
 
-    def test_llm_translator_adds_the_integration_imports(self) -> None:
-        test_file = TestFile(
-            path=Path("UserServiceIntegrationTest.java"),
-            test_type=TestType.INTEGRATION,
-            class_name="UserServiceIntegrationTest",
-        )
-
-        code = self.llm_translator._ensure_required_imports("", test_file)
-
-        assert "from qontinui.config import ConfigurationManager" in code
-        assert "qontinui.startup" not in code
-        assert "qontinui.core" not in code
-
     @pytest.mark.parametrize("translator_name", ["llm", "utility"])
-    def test_generated_integration_imports_resolve(self, translator_name: str) -> None:
+    @pytest.mark.parametrize(
+        ("test_type", "mock_usage", "expected"),
+        [
+            (TestType.UNIT, [], {"pytest"}),
+            (TestType.INTEGRATION, [], {"pytest"}),
+            (
+                TestType.UNIT,
+                [MockUsage(mock_type="spring_mock", mock_class="UserRepository")],
+                {"pytest", "unittest.mock"},
+            ),
+        ],
+        ids=["unit", "integration", "mocked"],
+    )
+    def test_generated_imports_resolve_and_are_used(
+        self,
+        translator_name: str,
+        test_type: TestType,
+        mock_usage: list[MockUsage],
+        expected: set[str],
+    ) -> None:
         test_file = TestFile(
-            path=Path("UserServiceIntegrationTest.java"),
-            test_type=TestType.INTEGRATION,
-            class_name="UserServiceIntegrationTest",
+            path=Path("UserServiceTest.java"),
+            test_type=test_type,
+            class_name="UserServiceTest",
+            test_methods=[TestMethod(name="testUser", body="assertTrue(true);")],
+            mock_usage=mock_usage,
         )
 
         if translator_name == "llm":
             code = self.llm_translator._ensure_required_imports("", test_file)
         else:
-            code = "\n".join(self.utility_translator._generate_imports(test_file))
+            code = self.utility_translator.generate_python_test_file(test_file)
 
-        exec(code, {})
+        modules: set[str] = set()
+        for node in ast.walk(ast.parse(code)):
+            if isinstance(node, ast.Import):
+                modules.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                modules.add(node.module or "")
+        assert modules == expected
+        for module in modules:
+            importlib.import_module(module)
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            ('"""Migrated."""\n', "class TestA: pass"),
+            ('"""Migrated.\n\nFrom Java."""\n', "import os"),
+            ('"""Migrated."""\nfrom __future__ import annotations\n', "import os"),
+            ("from __future__ import annotations\n", "class TestA: pass"),
+            ("", 'class TestA:\n    """One."""\n\n    def test_a(self):\n        """Two."""'),
+        ],
+        ids=["one-line docstring", "docstring", "future", "only future", "none"],
+    )
+    def test_missing_import_is_inserted_at_the_top(
+        self, before: str, after: str
+    ) -> None:
+        test_file = TestFile(
+            path=Path("ATest.java"), test_type=TestType.UNIT, class_name="ATest"
+        )
+
+        code = self.llm_translator._ensure_required_imports(before + after, test_file)
+
+        assert code == f"{before}import pytest\n{after}"
+        compile(code, "a_test.py", "exec")
 
     def test_generated_imports_of_java_dependencies_resolve(self) -> None:
         java_imports = [
@@ -152,22 +194,9 @@ class TestHybridTranslationIntegration:
             ],
         )
 
-        # Test hybrid translation
-        result = self.hybrid_translator.translate_test_file(test_file)
-
-        # Verify basic structure
-        assert "import pytest" in result
-        assert "class TestUserService:" in result
-        assert "def test_find_user(self):" in result
-        # The utility leaves invalid Python, and there is no client to ask
-        assert "pytest.skip(" in result
-        assert test_file.path in self.hybrid_translator.untranslated_files
-
-        # Verify it's valid Python
-        try:
-            compile(result, "<string>", "exec")
-        except SyntaxError as e:
-            pytest.fail(f"Generated invalid Python syntax: {e}")
+        # The rule-based translation is invalid Python, and there is no client to ask
+        with pytest.raises(TranslationError, match="LLM client not configured"):
+            self.hybrid_translator.translate_test_file(test_file)
 
     def test_hybrid_translator_strategy_selection(self) -> None:
         """Test that hybrid translator selects appropriate strategy."""

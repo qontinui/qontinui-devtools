@@ -6,6 +6,7 @@ from pathlib import Path
 from ..cli_commands.base_command import BaseCommand, CommandResult
 from ..cli_utils.config_loader import ConfigLoader
 from ..cli_utils.output_formatter import OutputFormatter
+from ..execution.command_llm_client import CommandLLMClient
 from ..orchestrator import TestMigrationOrchestrator
 
 
@@ -52,11 +53,25 @@ class MigrateCommand(BaseCommand):
             "--output-format",
             choices=["json", "yaml", "text"],
             default="text",
-            help="Output format for results (default: text)",
+            help="Output format for the test results, if tests are run (default: text)",
         )
 
         parser.add_argument(
             "--report-file", type=Path, help="Save migration report to file"
+        )
+
+        parser.add_argument(
+            "--llm-command",
+            metavar="TEMPLATE",
+            help="Command that translates a test, for example 'my-llm --ask {prompt}'. "
+            "It is run once for each Java file, in an empty directory, so its paths "
+            "must be absolute. {prompt} becomes one argument, which "
+            "holds the whole Java source, so the source is sent to this command. "
+            "An API key belongs in the environment of the command, not in TEMPLATE. "
+            "A file is not translated if its prompt is over the size limit of the "
+            "system: 128 KiB on Linux, 32767 characters for the whole command on "
+            "Windows. The translated tests are not run. Without this option nothing "
+            "is translated",
         )
 
     def execute(self, args: Namespace) -> CommandResult:
@@ -68,11 +83,17 @@ class MigrateCommand(BaseCommand):
             return error
 
         try:
+            llm_client = None
+            if args.llm_command is None:
+                print("No --llm-command: nothing will be translated")
+            else:
+                llm_client = CommandLLMClient(args.llm_command)
+
             # Load or create configuration
             config = ConfigLoader.load_or_create(args)
 
             # Create orchestrator
-            orchestrator = TestMigrationOrchestrator(config)
+            orchestrator = TestMigrationOrchestrator(config, llm_client)
 
             if args.dry_run:
                 return self._handle_dry_run(orchestrator, args.source, args.target)
@@ -85,7 +106,14 @@ class MigrateCommand(BaseCommand):
             results = orchestrator.migrate_test_suite(args.source, args.target)
 
             # Display results
-            OutputFormatter.display_migration_results(results, args.output_format)
+            translated = orchestrator.migration_state["migrated_tests"]
+            if results.total_tests:
+                OutputFormatter.display_migration_results(results, args.output_format)
+            elif translated:
+                print(
+                    f"{len(translated)} files translated. Their tests were not run: "
+                    f"review the files, then run 'validate {args.target}'"
+                )
 
             # Save report if requested
             if args.report_file:
@@ -99,7 +127,7 @@ class MigrateCommand(BaseCommand):
                 return CommandResult(
                     exit_code=1, message=f"{len(failed)} files not migrated:\n{errors}"
                 )
-            if results.total_tests == 0:
+            if results.total_tests == 0 and not translated:
                 return CommandResult(exit_code=1, message="No tests found to migrate")
             return CommandResult(exit_code=0 if results.failed_tests == 0 else 1)
 
