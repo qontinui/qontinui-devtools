@@ -186,27 +186,36 @@ def ping_host(host):
     assert "shell=True" in cmd_vulns[0].description
 
 
+@pytest.mark.parametrize(
+    ("argument", "severities"),
+    [
+        ('f"--file={arg}"', [Severity.HIGH]),
+        ('"--file=" + arg', [Severity.HIGH]),
+        # What the analyzer recommends in place of shell=True
+        ("arg", []),
+    ],
+)
 def test_command_injection_subprocess_list_dynamic(
-    analyzer: SecurityAnalyzer, temp_dir: Path
+    analyzer: SecurityAnalyzer,
+    temp_dir: Path,
+    argument: str,
+    severities: list[Severity],
 ) -> None:
     """Test detection of command injection with dynamic list arguments."""
-    code = """
+    code = f"""
 import subprocess
 
 def run_command(arg):
-    subprocess.run(["ls", "-l", arg])
+    subprocess.run(["ls", "-l", {argument}])
 """
     file_path = temp_dir / "cmd_list_dynamic.py"
     file_path.write_text(code)
 
     vulns = analyzer.analyze_file(str(file_path))
 
-    # This should be flagged as HIGH severity (not CRITICAL) since shell=False
+    # HIGH and not CRITICAL, because no shell interprets the arguments
     cmd_vulns = [v for v in vulns if v.type == VulnerabilityType.COMMAND_INJECTION]
-    # May or may not detect depending on implementation details
-    # but if detected, should be HIGH
-    if len(cmd_vulns) > 0:
-        assert cmd_vulns[0].severity == Severity.HIGH
+    assert [v.severity for v in cmd_vulns] == severities
 
 
 def test_command_safe_subprocess(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
@@ -326,8 +335,10 @@ DATABASE_CONFIG = {
 
 def test_hardcoded_api_key(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     """Test detection of hardcoded API keys."""
-    code = """
-API_KEY = "fake_test_key_not_real_1234567890abcdef"
+    # Built here, so that no secret scanner takes this file's text for a key
+    key = "".join(f"{i:02x}" for i in range(16))
+    code = f"""
+API_KEY = "{key}"
 """
     file_path = temp_dir / "secret_api_key.py"
     file_path.write_text(code)
@@ -556,22 +567,175 @@ def hash_data(data):
     assert len(crypto_vulns) == 1
 
 
-def test_weak_crypto_des_string(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
-    """Test detection of DES algorithm in strings."""
-    code = """
-from Crypto.Cipher import DES
-
-cipher = DES.new(key, DES.MODE_ECB)
-"""
-    file_path = temp_dir / "crypto_des.py"
+@pytest.mark.parametrize(
+    ("code", "cipher", "severity"),
+    [
+        ("from Crypto.Cipher import DES\n\nDES.new(key)\n", "DES", Severity.HIGH),
+        ("from Cryptodome.Cipher import DES as D\n\nD.new(key)\n", "DES", Severity.HIGH),
+        ("from Crypto.Cipher import ARC2\n\nARC2.new(key)\n", "RC2", Severity.HIGH),
+        (
+            "import Crypto.Cipher.ARC4\n\nCrypto.Cipher.ARC4.new(key)\n",
+            "RC4",
+            Severity.HIGH,
+        ),
+        ("from Crypto.Cipher import DES3\n\nDES3.new(key)\n", "3DES", Severity.MEDIUM),
+        (
+            "from Crypto.Cipher import Blowfish\n\nBlowfish.new(key)\n",
+            "Blowfish",
+            Severity.MEDIUM,
+        ),
+        ("from Crypto.Cipher import CAST\n\nCAST.new(key)\n", "CAST", Severity.MEDIUM),
+    ],
+)
+def test_weak_cipher(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str, cipher: str, severity: Severity
+) -> None:
+    """Test that each weak cipher of PyCryptodome is reported for what is wrong with it."""
+    file_path = temp_dir / "weak_cipher.py"
     file_path.write_text(code)
 
     vulns = analyzer.analyze_file(str(file_path))
 
     crypto_vulns = [v for v in vulns if v.type == VulnerabilityType.WEAK_CRYPTO]
-    # May detect DES in the code
-    if len(crypto_vulns) > 0:
-        assert "AES" in crypto_vulns[0].remediation
+    assert [(v.description, v.severity, v.cwe_id) for v in crypto_vulns] == [
+        (f"Use of weak cipher: {cipher}", severity, "CWE-327")
+    ]
+    fault = "is broken" if severity == Severity.HIGH else "is deprecated"
+    assert crypto_vulns[0].remediation.startswith(f"{cipher} {fault}: ")
+    assert "AES-256-GCM" in crypto_vulns[0].remediation
+
+
+@pytest.mark.parametrize("module", ["ARC2", "ARC4", "Blowfish", "CAST", "DES", "DES3"])
+def test_weak_cipher_star_import(
+    analyzer: SecurityAnalyzer, temp_dir: Path, module: str
+) -> None:
+    """Test that a weak cipher is reported after a star import."""
+    file_path = temp_dir / "star_cipher.py"
+    file_path.write_text(f"from Crypto.Cipher import *\n\n{module}.new(key)\n")
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v.type for v in vulns] == [VulnerabilityType.WEAK_CRYPTO]
+
+
+@pytest.mark.parametrize("package", ["primitives", "decrepit"])
+@pytest.mark.parametrize(
+    ("name", "cipher"),
+    [
+        ("ARC4", "RC4"),
+        ("Blowfish", "Blowfish"),
+        ("CAST5", "CAST"),
+        ("IDEA", "IDEA"),
+        ("RC2", "RC2"),
+        ("TripleDES", "3DES"),
+    ],
+)
+def test_weak_cipher_of_cryptography(
+    analyzer: SecurityAnalyzer, temp_dir: Path, package: str, name: str, cipher: str
+) -> None:
+    """Test that the weak ciphers of the cryptography package are reported."""
+    file_path = temp_dir / "weak_cipher.py"
+    file_path.write_text(
+        f"from cryptography.hazmat.{package}.ciphers import algorithms\n\n"
+        f"algorithms.{name}(key)\n"
+    )
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v.description for v in vulns] == [f"Use of weak cipher: {cipher}"]
+
+
+@pytest.mark.parametrize(
+    ("name", "cipher"),
+    [
+        ("DES", "DES"),
+        ("arc2", "RC2"),
+        ("ARC4", "RC4"),
+        ("rc4", "RC4"),
+        ("3des", "3DES"),
+        ("des3", "3DES"),
+        ("TripleDES", "3DES"),
+        ("blowfish", "Blowfish"),
+        ("cast5", "CAST"),
+    ],
+)
+def test_weak_cipher_by_name(
+    analyzer: SecurityAnalyzer, temp_dir: Path, name: str, cipher: str
+) -> None:
+    """Test that a weak cipher is reported where a string names it."""
+    file_path = temp_dir / "named_cipher.py"
+    file_path.write_text(f"cipher = openssl.cipher({name!r})\n")
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [(v.description, v.severity, v.cwe_id) for v in vulns] == [
+        (
+            f"Weak cryptographic algorithm specified: {cipher}",
+            Severity.MEDIUM,
+            "CWE-327",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "lines"),
+    [
+        ("def f(DES):\n    DES.new(1)\n", []),
+        ("def f():\n    DES = make()\n    DES.new(1)\n", []),
+        ("def f():\n    class DES: ...\n    DES.new(1)\n", []),
+        ("def f(DES):\n    def g():\n        DES.new(1)\n", []),
+        ("f = lambda DES: DES.new(1)\n", []),
+        ("x = [DES.new(1) for DES in ciphers]\n", []),
+        (
+            "def f():\n    DES = 1\n    def g():\n        nonlocal DES\n"
+            "        DES = make()\n        DES.new(1)\n",
+            [],
+        ),
+        ("def f(DES):\n    pass\n\nDES.new(key)\n", [6]),
+        ("def f():\n    x = [DES for DES in y]\n    DES.new(key)\n", [5]),
+        ("def f(x=lambda DES: 1):\n    DES.new(key)\n", [4]),
+        ("def f(DES=DES.new(key)):\n    pass\n", [3]),
+        ("def f():\n    global DES\n    DES = DES.new(key)\n", [5]),
+        (
+            "def f():\n    try:\n        from Crypto.Cipher import DES\n"
+            "    except ImportError:\n        DES = None\n    DES.new(key)\n",
+            [8],
+        ),
+    ],
+)
+def test_weak_cipher_hidden_by_local_name(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str, lines: list[int]
+) -> None:
+    """Test that a parameter or local variable is not taken for the imported cipher."""
+    file_path = temp_dir / "local_cipher.py"
+    file_path.write_text("from Crypto.Cipher import DES\n\n" + code)
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v.line_number for v in vulns] == lines
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from Crypto.Cipher import AES\n\nAES.new(key, AES.MODE_GCM)\n",
+        "from .ciphers import DES\n\nDES.new(key)\n",
+        "kind = 'cast'\nnote = 'idea'\nversion = 'rc2'\n",
+        "from Crypto.Cipher import DES\n\nsize = len(DES.key_size)\n",
+        "from cryptography.hazmat.primitives.ciphers import algorithms\n\n"
+        "algorithms.AES(key)\n",
+    ],
+)
+def test_other_cipher_calls(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that strong ciphers and other modules are not reported."""
+    file_path = temp_dir / "other_cipher.py"
+    file_path.write_text(code)
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v for v in vulns if v.type == VulnerabilityType.WEAK_CRYPTO] == []
 
 
 def test_safe_crypto_sha256(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:

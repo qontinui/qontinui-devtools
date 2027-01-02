@@ -28,6 +28,14 @@ def store(password):
     return md5(password.encode()).hexdigest()
 """
 
+CARDS = """
+from Crypto.Cipher import DES
+
+
+def seal(key, number):
+    return DES.new(key, 1).encrypt(number)
+"""
+
 
 def run(
     command: list[str],
@@ -64,6 +72,17 @@ def test_security_scan_reports_a_password_hashed_with_md5(
 ) -> None:
     command = ["security", "scan", "--severity", "low"]
     output = run(command, ACCOUNTS, tmp_path, monkeypatch, capsys)
+
+    assert "Weak Crypto" in output
+
+
+def test_security_scan_reports_a_card_number_sealed_with_des(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    command = ["security", "scan", "--severity", "high"]
+    output = run(command, CARDS, tmp_path, monkeypatch, capsys)
 
     assert "Weak Crypto" in output
 

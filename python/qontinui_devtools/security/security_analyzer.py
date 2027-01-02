@@ -15,6 +15,116 @@ from pathlib import Path
 
 from .models import SecurityReport, Severity, Vulnerability, VulnerabilityType
 
+# Weak ciphers: severity, and what is wrong with them. A known attack is worse
+# than small blocks, which leak data only when one key encrypts a lot of it.
+SMALL_BLOCKS = (
+    "is deprecated: its 64-bit blocks repeat, and so reveal data, once one key has "
+    "encrypted many gigabytes"
+)
+WEAK_CIPHERS = {
+    "DES": (Severity.HIGH, "is broken: its 56-bit key can be found by trying all keys"),
+    "RC2": (Severity.HIGH, "is broken: its key can be found by a related-key attack"),
+    "RC4": (Severity.HIGH, "is broken: its output is biased, which reveals data"),
+    "3DES": (Severity.MEDIUM, SMALL_BLOCKS),
+    "Blowfish": (Severity.MEDIUM, SMALL_BLOCKS),
+    "CAST": (Severity.MEDIUM, SMALL_BLOCKS),
+    "IDEA": (Severity.MEDIUM, SMALL_BLOCKS),
+}
+
+# Their names in PyCryptodome, and in cryptography, which is moving them to its
+# "decrepit" package
+PYCRYPTODOME_NAMES = {
+    "DES": "DES",
+    "ARC2": "RC2",
+    "ARC4": "RC4",
+    "DES3": "3DES",
+    "Blowfish": "Blowfish",
+    "CAST": "CAST",
+}
+CRYPTOGRAPHY_NAMES = {
+    "RC2": "RC2",
+    "ARC4": "RC4",
+    "TripleDES": "3DES",
+    "Blowfish": "Blowfish",
+    "CAST5": "CAST",
+    "IDEA": "IDEA",
+}
+WEAK_CIPHER_CALLS = {
+    f"{package}.Cipher.{name}.new": cipher
+    for package in ("Crypto", "Cryptodome")
+    for name, cipher in PYCRYPTODOME_NAMES.items()
+} | {
+    f"cryptography.hazmat.{package}.ciphers.algorithms.{name}": cipher
+    for package in ("primitives", "decrepit")
+    for name, cipher in CRYPTOGRAPHY_NAMES.items()
+}
+# The same names as strings, except two ordinary words and "rc2", which more often
+# names a release candidate
+WEAK_CIPHER_STRINGS = {
+    name.lower(): cipher
+    for names in (
+        {cipher: cipher for cipher in WEAK_CIPHERS},
+        PYCRYPTODOME_NAMES,
+        CRYPTOGRAPHY_NAMES,
+    )
+    for name, cipher in names.items()
+    if name not in ("CAST", "IDEA", "RC2")
+}
+
+COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def find_local_names(tree: ast.AST) -> set[int]:
+    """Find the ids of the name nodes that refer to a parameter or local variable.
+
+    These hide an import of the same name at module level, inside the function, or in
+    the comprehension if they are its variables.
+    """
+    found: set[int] = set()
+    pending: list[tuple[ast.AST, frozenset[str]]] = [(tree, frozenset())]
+    while pending:
+        node, hidden = pending.pop()
+        if isinstance(node, ast.Name) and node.id in hidden:
+            found.add(id(node))
+        body: list[ast.AST] = []
+        inner = hidden
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            body = [node.body] if isinstance(node, ast.Lambda) else [*node.body]
+            bound = {
+                arg.arg
+                for arg in ast.iter_child_nodes(node.args)
+                if isinstance(arg, ast.arg)
+            }
+            imported: set[str] = set()  # Also names declared global
+            own = list(body)
+            while own:
+                part = own.pop()
+                if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store):
+                    bound.add(part.id)
+                elif isinstance(part, ast.Global):
+                    imported.update(part.names)
+                elif isinstance(part, ast.alias):
+                    imported.add((part.asname or part.name).split(".")[0])
+                if isinstance(
+                    part, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+                ):
+                    bound.add(part.name)
+                elif not isinstance(part, (ast.Lambda, *COMPREHENSIONS)):
+                    own.extend(ast.iter_child_nodes(part))
+            inner = (hidden | bound) - imported
+        elif isinstance(node, COMPREHENSIONS):
+            body = [*ast.iter_child_nodes(node)]
+            inner = hidden | {
+                name.id
+                for generator in node.generators
+                for name in ast.walk(generator.target)
+                if isinstance(name, ast.Name)
+            }
+        for child in ast.iter_child_nodes(node):
+            # Decorators and default values belong to the scope around the function
+            pending.append((child, inner if child in body else hidden))
+    return found
+
 
 class SecurityAnalyzer:
     """
@@ -88,13 +198,10 @@ class SecurityAnalyzer:
         "__import__",
     }
 
-    # Weak cryptographic algorithms
-    WEAK_CRYPTO = {
+    # Weak hash algorithms
+    WEAK_HASHES = {
         "md5": ("MD5", "CWE-328"),
         "sha1": ("SHA1", "CWE-328"),
-        "des": ("DES", "CWE-327"),
-        "rc4": ("RC4", "CWE-327"),
-        "blowfish": ("Blowfish", "CWE-327"),
     }
 
     # File operations that could lead to path traversal
@@ -495,6 +602,10 @@ class SecurityAnalyzer:
     def _detect_weak_crypto(self, tree: ast.AST) -> None:
         """Detect weak cryptographic algorithms."""
         aliases = self._collect_import_aliases(tree)
+        local_names = find_local_names(tree)
+        weak_strings = self.WEAK_HASHES | {
+            name: (cipher, "CWE-327") for name, cipher in WEAK_CIPHER_STRINGS.items()
+        }
         declared_algorithms: set[int] = set()  # hashlib.new("md5", usedfor...=False)
 
         for node in ast.walk(tree):
@@ -504,12 +615,31 @@ class SecurityAnalyzer:
                     declared_algorithms.update(id(kw.value) for kw in node.keywords)
                     continue
 
-                func_name = " ".join(
-                    self._resolve_func_names(node.func, aliases)
-                ).lower()
+                func_names = self._resolve_func_names(node.func, aliases)
+                func_name = " ".join(func_names).lower()
+
+                # Check for constructors of weak ciphers
+                ciphers = {
+                    WEAK_CIPHER_CALLS[name]
+                    for name in func_names
+                    if name in WEAK_CIPHER_CALLS
+                }
+                if local_names.isdisjoint(id(part) for part in ast.walk(node.func)):
+                    for cipher in sorted(ciphers):
+                        severity, reason = WEAK_CIPHERS[cipher]
+                        self._add_vulnerability(
+                            VulnerabilityType.WEAK_CRYPTO,
+                            severity,
+                            node.lineno,
+                            f"Use of weak cipher: {cipher}",
+                            f"{cipher} {reason}. Encrypt with an authenticated cipher such "
+                            "as AES-256-GCM, and use this one only to read old data.",
+                            "CWE-327",
+                            "A02:2021 - Cryptographic Failures",
+                        )
 
                 # Check for weak hash algorithms
-                for weak_algo, (algo_name, cwe) in self.WEAK_CRYPTO.items():
+                for weak_algo, (algo_name, cwe) in self.WEAK_HASHES.items():
                     if weak_algo in func_name and "hashlib" in func_name:
                         self._add_vulnerability(
                             VulnerabilityType.WEAK_CRYPTO,
@@ -527,7 +657,7 @@ class SecurityAnalyzer:
             elif isinstance(node, ast.Constant):
                 if isinstance(node.value, str) and id(node) not in declared_algorithms:
                     value_lower = node.value.lower()
-                    for weak_algo, (algo_name, cwe) in self.WEAK_CRYPTO.items():
+                    for weak_algo, (algo_name, cwe) in weak_strings.items():
                         if weak_algo == value_lower:
                             self._add_vulnerability(
                                 VulnerabilityType.WEAK_CRYPTO,
@@ -771,7 +901,11 @@ class SecurityAnalyzer:
         name = self._get_func_name(node)
         root, dot, rest = name.partition(".")
         if root not in aliases:
-            known = self.XML_PARSERS | {f"hashlib.{algo}" for algo in self.WEAK_CRYPTO}
+            known = {
+                *self.XML_PARSERS,
+                *WEAK_CIPHER_CALLS,
+                *(f"hashlib.{algo}" for algo in self.WEAK_HASHES),
+            }
             starred = {f"{module}.{name}" for module in aliases.get("*", ())}
             return [name, *sorted(starred & known)]
         return sorted(origin + dot + rest for origin in aliases[root])
