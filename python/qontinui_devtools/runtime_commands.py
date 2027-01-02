@@ -27,7 +27,7 @@ import click
 import psutil
 from rich.console import Console
 from rich.markup import escape
-from rich.table import Table
+from rich.table import Column, Table
 
 from .runtime import (
     ActionProfile,
@@ -50,7 +50,7 @@ from .runtime import (
     save_traces,
     suggest_fixes,
 )
-from .runtime.flame_graph import generate_flame_graph
+from .runtime.flame_graph import generate_flame_graph, get_hot_paths
 from .runtime.memory_viz import REPORT_PLOTS
 from .runtime.trace_file import trace_from_dict
 
@@ -586,7 +586,8 @@ def profile_actions(
 
     With --flame-graph, the thread of each action is sampled while the action runs,
     about every 5 ms if it computes, and the peak memory is read with every sample. An
-    action shorter than that may get no sample.
+    action shorter than that may get no sample. The call paths that took the most time
+    are printed too.
 
     Examples:
 
@@ -608,6 +609,8 @@ def profile_actions(
         )
 
     _print_action_metrics(profiles)
+    if samples:
+        _print_hot_paths(samples)
     if output:
         text = json.dumps(data, indent=2)
         _save("Profile", output, lambda path: Path(path).write_text(text))
@@ -654,6 +657,24 @@ def _print_action_metrics(profiles: list[ActionProfile]) -> None:
                 format_duration(of_type.total_duration),
             )
         console.print(table)
+
+
+def _print_hot_paths(samples: list[tuple[float, list[str]]]) -> None:
+    """Print the call paths within the actions that took the most time."""
+    # The type of the action and the innermost calls say where the time goes. Cut before
+    # adding up, so that no two rows look the same.
+    short = [
+        (seconds, [stack[0], "...", *stack[-3:]] if len(stack) > 4 else stack)
+        for seconds, stack in samples
+    ]
+    # A long name goes on to the next line: its end says which function it is
+    path = Column("Call Path", overflow="fold")
+    table = Table("Time", "Share", path, title="Hot Paths")
+    for stack, seconds, percentage in get_hot_paths(short, top_n=5):
+        table.add_row(
+            format_duration(seconds), f"{percentage:.1f}%", _text(" > ".join(stack))
+        )
+    console.print(table)
 
 
 def _summary_table(metrics: PerformanceMetrics) -> Table:

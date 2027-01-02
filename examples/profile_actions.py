@@ -2,7 +2,8 @@
 """Example: Profile action execution performance using ActionProfiler.
 
 This example demonstrates how to use the ActionProfiler to measure timing,
-CPU usage, and memory consumption of automation actions.
+CPU usage, and memory consumption of automation actions, and to draw a flame graph
+of where their time goes.
 """
 
 import sys
@@ -57,7 +58,7 @@ def main() -> None:
     profiler = ActionProfiler(
         enable_memory=True,
         enable_cpu=True,
-        enable_stack_sampling=False,  # Disable for this example
+        enable_stack_sampling=True,  # For the flame graph; leave off otherwise
     )
 
     # Start profiling session
@@ -93,6 +94,10 @@ def main() -> None:
             simulate_scroll_action()
 
             profile.phases["scroll"] = 0.015
+
+    # The flame graph needs the samples, which end_session() discards
+    flame_graph_file = "action_flame_graph.svg"
+    profiler.generate_flame_graph(flame_graph_file)
 
     # End session and get results
     session = profiler.end_session()
@@ -135,6 +140,8 @@ def main() -> None:
     output_file = "profile_results.json"
     profiler.export_to_json(output_file)
     console.print(f"[blue]Results exported to:[/blue] {output_file}\n")
+
+    console.print(f"[blue]Flame graph written to:[/blue] {flame_graph_file}\n")
 
     console.print("[bold green]Profiling complete![/bold green]")
 
