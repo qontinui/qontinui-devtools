@@ -36,7 +36,14 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      # Coord's merge train rebases a pull request that is behind main, pushes the
+      # result to one of these, and waits for the checks there. Without them, only a
+      # pull request that is level with main can land.
+      - 'merge-candidate/**'
+      - 'merge-candidate-batch/**'
+      - 'merge-candidate-spec/**'
   # Deliberately unfiltered so stacked PRs onto non-main bases also get a signal.
   pull_request:
 
