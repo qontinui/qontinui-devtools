@@ -9,6 +9,7 @@ from typing import Any
 from ..core.interfaces import TestTranslator
 from ..core.java_literals import convert_java_literals
 from ..core.models import Dependency, TestFile, TestMethod, TestType
+from ..core.python_names import python_class_name, python_test_name
 from ..core.unique_names import unique_names
 from ..translation.assertion_converter import AssertionConverter
 
@@ -208,7 +209,7 @@ class PythonTestGenerator(TestTranslator):
         lines: list[Any] = []
 
         # Class definition
-        class_name = self._convert_class_name(test_file.class_name)
+        class_name = python_class_name(test_file.class_name)
         lines.append(f"class {class_name}:")
         lines.append(f'    """Migrated from {test_file.class_name}."""')
         lines.append("")
@@ -222,7 +223,7 @@ class PythonTestGenerator(TestTranslator):
 
         # Generate test methods
         method_names = unique_names(
-            [self._convert_method_name(method.name) for method in test_file.test_methods]
+            [python_test_name(method.name) for method in test_file.test_methods]
         )
         for test_method, method_name in zip(
             test_file.test_methods, method_names, strict=True
@@ -247,7 +248,7 @@ class PythonTestGenerator(TestTranslator):
         lines: list[Any] = []
 
         # Method signature
-        method_name = method_name or self._convert_method_name(test_method.name)
+        method_name = method_name or python_test_name(test_method.name)
         lines.append(f"def {method_name}(self):")
 
         # Method docstring
@@ -314,28 +315,6 @@ class PythonTestGenerator(TestTranslator):
 
         return lines
 
-    def _convert_class_name(self, java_class_name: str) -> str:
-        """Convert Java class name to Python convention."""
-        # Remove 'Test' suffix if present and ensure it starts with 'Test'
-        name = java_class_name
-        if name.endswith("Test"):
-            name = name[:-4]
-        return f"Test{name}"
-
-    def _convert_method_name(self, java_method_name: str) -> str:
-        """Convert Java method name to Python test method convention."""
-        # JUnit 3 style "testCreateUser"; python_functions = "test_*" would miss it
-        prefix = re.match(r"test(?![a-z])_*", java_method_name)
-        if prefix:
-            return f"test_{self._camel_to_snake(java_method_name[prefix.end():])}"
-
-        return f"test_{re.sub(r'(?<=.)Test$', '_test', java_method_name)}"
-
-    def _camel_to_snake(self, name: str) -> str:
-        """Convert camelCase to snake_case."""
-        name = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
-        return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
-
     def _convert_method_body(self, java_body: str) -> list[str]:
         """Convert Java method body to Python."""
         lines = java_body.split("\n")
@@ -399,14 +378,8 @@ class PythonTestGenerator(TestTranslator):
         # Convert Java package structure to Python module structure
         package_path = test_file.package.replace(".", "/") if test_file.package else ""
 
-        # Convert class name to Python file name (pytest convention)
-        python_class_name = self._convert_class_name(test_file.class_name)
-        # Convert TestCalculator -> test_calculator.py
-        file_name_base = (
-            python_class_name[4:]
-            if python_class_name.startswith("Test")
-            else python_class_name
-        )
+        # Convert CalculatorTest -> test_calculator.py
+        file_name_base = python_class_name(test_file.class_name).removeprefix("Test")
         file_name = f"test_{file_name_base.lower()}.py"
 
         # Combine paths

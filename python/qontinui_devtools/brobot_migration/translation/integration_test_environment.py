@@ -6,11 +6,41 @@ including component wiring, dependency injection, database mocking,
 and external service mocking patterns.
 """
 
-from collections.abc import Callable
+import keyword
+import re
+import textwrap
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..core.models import TestFile, TestMethod
+from ..core.models import TestFile
+from ..core.python_names import camel_to_snake, python_class_name
+from ..core.skipped_tests import skipped_tests
+from ..core.unique_names import unique_names
+
+# Fixtures that the generated code or pytest defines, and the parameter before them
+_RESERVED_FIXTURES = [
+    "database_connection",
+    "database_container",
+    "database_mock",
+    "integration_environment",
+    "multi_component_scenario",
+    "request",
+    "self",
+]
+
+
+def _fixture_name(name: str) -> str:
+    """Convert a Java class name or a service name to a Python identifier."""
+    name = re.sub(r"\W+", "_", camel_to_snake(re.sub(r"^\W+|\W+$", "", name)))
+    if not name or name[0].isdigit():
+        name = f"component_{name}".rstrip("_")
+    return f"{name}_component" if keyword.iskeyword(name) else name
+
+
+def _defined_names(fixtures: list[str]) -> list[str]:
+    """Get the names of the functions in lines of code that are not indented."""
+    return re.findall(r"^def (\w+)\(", "\n".join(fixtures), re.MULTILINE)
 
 
 @dataclass
@@ -69,6 +99,9 @@ class IntegrationTestEnvironment:
     def configure_component_wiring(self, test_file: TestFile) -> dict[str, list[str]]:
         """
         Configure component wiring for Python dependency injection.
+
+        The fixtures are methods of a test class; the component registry is a class
+        beside it.
 
         Args:
             test_file: The test file requiring component wiring
@@ -134,23 +167,19 @@ class IntegrationTestEnvironment:
             wiring_config["fixtures"].append("")
 
         # Generate main integration test fixture
+        names = [component.component_name for component in components]
         wiring_config["fixtures"].extend(
             [
-                "@pytest.fixture(scope='class')",
-                "def integration_environment(self):",
+                "@pytest.fixture",
+                f"def integration_environment({', '.join(['self', *names])}):",
                 '    """Set up the integration test environment."""',
                 "    registry = ComponentRegistry()",
-                "    ",
-                "    # Register all components",
-                "    self._register_components(registry)",
-                "    ",
-                "    # Wire dependencies",
-                "    self._wire_component_dependencies(registry)",
-                "    ",
-                "    yield registry",
-                "    ",
-                "    # Cleanup",
-                "    self._cleanup_environment(registry)",
+                *(
+                    f"    registry.register_component({component.component_name!r}, "
+                    f"{component.component_name}, is_mock={component.mock_type == 'mock'})"
+                    for component in components
+                ),
+                "    return registry",
             ]
         )
 
@@ -166,7 +195,7 @@ class IntegrationTestEnvironment:
             database_config: Database configuration settings
 
         Returns:
-            List of Python code lines for database setup
+            List of Python code lines: a fixture for a test class
         """
         self._database_config = database_config
 
@@ -182,39 +211,41 @@ class IntegrationTestEnvironment:
         return setup_code
 
     def configure_external_service_mocking(
-        self, services: list[ExternalServiceConfiguration]
+        self,
+        services: list[ExternalServiceConfiguration],
+        used_names: Iterable[str] = (),
     ) -> list[str]:
         """
         Configure external service mocking patterns.
 
         Args:
             services: List of external service configurations
+            used_names: Names of the other fixtures of the test class
 
         Returns:
-            List of Python code lines for service mocking setup
+            List of Python code lines: a fixture for a test class for each service
         """
         setup_code: list[Any] = []
-
-        # Add imports for external service mocking
-        setup_code.extend(
+        reserved = {*_RESERVED_FIXTURES, *used_names}
+        fixture_names = unique_names(
             [
-                "import requests_mock",
-                "from unittest.mock import patch, Mock",
-                "import json",
+                *reserved,
+                *(f"{_fixture_name(service.service_name)}_mock" for service in services),
             ]
-        )
+        )[len(reserved) :]
 
-        for service in services:
+        for service, name in zip(services, fixture_names, strict=True):
             self._external_services[service.service_name] = service
 
             if service.service_type == "rest_api":
-                setup_code.extend(self._setup_rest_api_mock(service))
+                setup_code.extend(self._setup_rest_api_mock(service, name))
             elif service.service_type == "message_queue":
-                setup_code.extend(self._setup_message_queue_mock(service))
+                setup_code.extend(self._setup_message_queue_mock(service, name))
             elif service.service_type == "file_system":
-                setup_code.extend(self._setup_file_system_mock(service))
+                setup_code.extend(self._setup_file_system_mock(service, name))
             elif service.service_type == "cache":
-                setup_code.extend(self._setup_cache_mock(service))
+                setup_code.extend(self._setup_cache_mock(service, name))
+            setup_code.append("")
 
         return setup_code
 
@@ -222,18 +253,17 @@ class IntegrationTestEnvironment:
         self, test_file: TestFile
     ) -> dict[str, list[str]]:
         """
-        Create integration tests for multi-component scenarios.
+        Create the fixture and the helper class of multi-component scenarios.
 
         Args:
             test_file: The test file with multi-component tests
 
         Returns:
-            Dictionary with test scenario setup and execution code
+            Dictionary with test scenario setup code
         """
         scenario_config: dict[str, Any] = {
             "imports": [],
             "fixtures": [],
-            "test_methods": [],
             "helper_methods": [],
         }
 
@@ -299,13 +329,6 @@ class IntegrationTestEnvironment:
             ]
         )
 
-        # Generate example multi-component test methods
-        for method in test_file.test_methods:
-            if self._is_multi_component_test(method):
-                test_code = self._generate_multi_component_test_method(method)
-                scenario_config["test_methods"].extend(test_code)
-                scenario_config["test_methods"].append("")
-
         return scenario_config
 
     def _extract_components_from_test_file(
@@ -318,9 +341,7 @@ class IntegrationTestEnvironment:
         for mock_usage in test_file.mock_usage:
             if mock_usage.mock_type in ["spring_mock", "autowired"]:
                 component = ComponentConfiguration(
-                    component_name=mock_usage.mock_class.lower()
-                    .replace("service", "")
-                    .replace("repository", ""),
+                    component_name=_fixture_name(mock_usage.mock_class),
                     component_type=mock_usage.mock_class,
                     mock_type=(
                         "mock" if mock_usage.mock_type == "spring_mock" else "real"
@@ -328,22 +349,11 @@ class IntegrationTestEnvironment:
                 )
                 components.append(component)
 
-        # Add default components if none found
-        if not components:
-            components.extend(
-                [
-                    ComponentConfiguration(
-                        component_name="user_service",
-                        component_type="UserService",
-                        mock_type="mock",
-                    ),
-                    ComponentConfiguration(
-                        component_name="data_repository",
-                        component_type="DataRepository",
-                        mock_type="mock",
-                    ),
-                ]
-            )
+        names = unique_names(
+            [*_RESERVED_FIXTURES, *(c.component_name for c in components)]
+        )[len(_RESERVED_FIXTURES) :]
+        for component, name in zip(components, names, strict=True):
+            component.component_name = name
 
         return components
 
@@ -359,7 +369,7 @@ class IntegrationTestEnvironment:
                     "@pytest.fixture",
                     f"def {component.component_name}(self):",
                     f'    """Mock {component.component_type} for testing."""',
-                    f"    mock = Mock(spec={component.component_type})",
+                    f"    mock = Mock(name={component.component_type!r})",
                     "    # Configure mock behavior",
                     "    return mock",
                 ]
@@ -370,9 +380,7 @@ class IntegrationTestEnvironment:
                     "@pytest.fixture",
                     f"def {component.component_name}(self):",
                     f'    """Real {component.component_type} instance for testing."""',
-                    "    # Create and configure real component",
-                    f"    component = {component.component_type}()",
-                    "    return component",
+                    f"    pytest.skip('Not translated: return a {component.component_type}')",
                 ]
             )
 
@@ -388,13 +396,13 @@ class IntegrationTestEnvironment:
             "    conn = sqlite3.connect(':memory:')",
             "    ",
             "    # Execute schema files",
-            f"    schema_files = {config.schema_files}",
+            f"    schema_files = {[str(path) for path in config.schema_files]}",
             "    for schema_file in schema_files:",
             "        with open(schema_file, 'r') as f:",
             "            conn.executescript(f.read())",
             "    ",
             "    # Load test data",
-            f"    data_files = {config.data_files}",
+            f"    data_files = {[str(path) for path in config.data_files]}",
             "    for data_file in data_files:",
             "        with open(data_file, 'r') as f:",
             "            conn.executescript(f.read())",
@@ -406,11 +414,11 @@ class IntegrationTestEnvironment:
     def _setup_testcontainer_database(self, config: DatabaseConfiguration) -> list[str]:
         """Set up testcontainer database configuration."""
         return [
-            "import testcontainers.postgres",
-            "",
             "@pytest.fixture(scope='class')",
             "def database_container(self):",
             '    """Set up database test container."""',
+            "    import testcontainers.postgres",
+            "",
             "    with testcontainers.postgres.PostgresContainer() as postgres:",
             "        connection_url = postgres.get_connection_url()",
             "        yield connection_url",
@@ -427,12 +435,16 @@ class IntegrationTestEnvironment:
             "    return mock_db",
         ]
 
-    def _setup_rest_api_mock(self, service: ExternalServiceConfiguration) -> list[str]:
+    def _setup_rest_api_mock(
+        self, service: ExternalServiceConfiguration, name: str
+    ) -> list[str]:
         """Set up REST API mocking."""
         setup_code = [
             "@pytest.fixture",
-            f"def {service.service_name}_mock(self):",
+            f"def {name}(self):",
             f'    """Mock {service.service_name} REST API."""',
+            "    import requests_mock",
+            "",
             "    with requests_mock.Mocker() as m:",
         ]
 
@@ -440,19 +452,19 @@ class IntegrationTestEnvironment:
         for endpoint in service.endpoints:
             if endpoint in service.mock_responses:
                 response = service.mock_responses[endpoint]
-                setup_code.append(f"        m.get('{endpoint}', json={response})")
+                setup_code.append(f"        m.get({endpoint!r}, json={response!r})")
 
         setup_code.extend(["        yield m"])
 
         return setup_code
 
     def _setup_message_queue_mock(
-        self, service: ExternalServiceConfiguration
+        self, service: ExternalServiceConfiguration, name: str
     ) -> list[str]:
         """Set up message queue mocking."""
         return [
             "@pytest.fixture",
-            f"def {service.service_name}_mock(self):",
+            f"def {name}(self):",
             f'    """Mock {service.service_name} message queue."""',
             "    mock_queue = Mock()",
             "    # Configure message queue mock behavior",
@@ -460,64 +472,31 @@ class IntegrationTestEnvironment:
         ]
 
     def _setup_file_system_mock(
-        self, service: ExternalServiceConfiguration
+        self, service: ExternalServiceConfiguration, name: str
     ) -> list[str]:
         """Set up file system mocking."""
         return [
             "@pytest.fixture",
-            f"def {service.service_name}_mock(self):",
+            f"def {name}(self):",
             f'    """Mock {service.service_name} file system."""',
             "    with patch('builtins.open') as mock_open:",
             "        # Configure file system mock behavior",
             "        yield mock_open",
         ]
 
-    def _setup_cache_mock(self, service: ExternalServiceConfiguration) -> list[str]:
+    def _setup_cache_mock(
+        self, service: ExternalServiceConfiguration, name: str
+    ) -> list[str]:
         """Set up cache mocking."""
         return [
             "@pytest.fixture",
-            f"def {service.service_name}_mock(self):",
+            f"def {name}(self):",
             f'    """Mock {service.service_name} cache."""',
             "    mock_cache = Mock()",
             "    # Configure cache mock behavior",
             "    mock_cache.get.return_value = None",
             "    mock_cache.set.return_value = True",
             "    return mock_cache",
-        ]
-
-    def _is_multi_component_test(self, method: TestMethod) -> bool:
-        """Check if a test method involves multiple components."""
-        # Simple heuristic: check if method has multiple mock usages or mentions multiple services
-        return len(method.mock_usage) > 1 or any(
-            keyword in method.body.lower()
-            for keyword in ["service", "repository", "controller", "component"]
-        )
-
-    def _generate_multi_component_test_method(self, method: TestMethod) -> list[str]:
-        """Generate a multi-component test method."""
-        method_name = method.name.lower().replace("test", "test_")
-        if not method_name.startswith("test_"):
-            method_name = f"test_{method_name}"
-
-        return [
-            f"def {method_name}(self, multi_component_scenario):",
-            '    """',
-            f"    Multi-component integration test: {method.name}",
-            '    """',
-            "    # Arrange",
-            "    scenario = multi_component_scenario",
-            "    ",
-            "    # Act",
-            "    # Execute the multi-component interaction",
-            "    result = scenario.environment.get_component('main_service').execute_operation()",
-            "    ",
-            "    # Assert",
-            "    assert result is not None",
-            "    # Verify component interactions",
-            "    scenario.verify_interaction_sequence([",
-            "        {'component': 'service1', 'method': 'method1'},",
-            "        {'component': 'service2', 'method': 'method2'}",
-            "    ])",
         ]
 
 
@@ -539,6 +518,9 @@ class IntegrationTestGenerator:
         """
         Generate a complete integration test file with environment setup.
 
+        The Java tests are not translated: each becomes a skipped test that quotes its
+        code. The fixtures are ready for the translation.
+
         Args:
             test_file: The original test file to migrate
             database_config: Database configuration for the test
@@ -547,76 +529,42 @@ class IntegrationTestGenerator:
         Returns:
             Complete Python integration test file content
         """
-        lines: list[Any] = []
+        wiring = self.environment.configure_component_wiring(test_file)
+        scenario = self.environment.create_multi_component_test_scenario(test_file)
 
-        # Add file header
-        lines.extend(
-            ['"""', f"Integration tests migrated from {test_file.path}", '"""', ""]
-        )
-
-        # Add imports
-        imports = {
-            "import pytest",
-            "from unittest.mock import Mock, MagicMock, patch",
-            "from typing import Dict, Any, List, Optional",
-        }
-
+        fixtures = [*wiring["fixtures"], "", *scenario["fixtures"], ""]
         if database_config:
-            if database_config.database_type == "testcontainer":
-                imports.add("import testcontainers.postgres")
-            elif database_config.database_type == "in_memory":
-                imports.add("import sqlite3")
-
+            fixtures += self.environment.configure_database_environment(database_config)
+            fixtures.append("")
         if external_services:
-            for service in external_services:
-                if service.service_type == "rest_api":
-                    imports.add("import requests_mock")
-
-        lines.extend(sorted(imports))
-        lines.append("")
-
-        # Generate component wiring
-        wiring_config = self.environment.configure_component_wiring(test_file)
-        lines.extend(wiring_config["component_registry"])
-        lines.append("")
-
-        # Generate database setup if configured
-        if database_config:
-            db_setup = self.environment.configure_database_environment(database_config)
-            lines.extend(db_setup)
-            lines.append("")
-
-        # Generate external service mocking if configured
-        if external_services:
-            service_setup = self.environment.configure_external_service_mocking(
-                external_services
+            fixtures += self.environment.configure_external_service_mocking(
+                external_services, _defined_names(fixtures)
             )
-            lines.extend(service_setup)
-            lines.append("")
+        fixture_code = "\n".join(fixtures)
 
-        # Generate component fixtures
-        lines.extend(wiring_config["fixtures"])
-        lines.append("")
-
-        # Generate multi-component test scenarios
-        scenario_config = self.environment.create_multi_component_test_scenario(
-            test_file
-        )
-        lines.extend(scenario_config["fixtures"])
-        lines.append("")
-        lines.extend(scenario_config["helper_methods"])
-        lines.append("")
-
-        # Generate test class
-        lines.extend(
-            [
-                f"class {test_file.class_name}:",
-                f'    """Integration tests for {test_file.class_name}."""',
-                "",
-            ]
-        )
-
-        # Generate test methods
-        lines.extend(scenario_config["test_methods"])
+        lines = [
+            '"""',
+            # A backslash of a Windows path would be an escape sequence
+            f"Integration tests migrated from {test_file.path.as_posix()}",
+            '"""',
+            "",
+            "from typing import Any, Dict, List",
+            "from unittest.mock import Mock, patch",
+            "",
+            "import pytest",
+            "",
+            "",
+            *wiring["component_registry"],
+            "",
+            "",
+            *scenario["helper_methods"],
+            "",
+            "",
+            f"class {python_class_name(test_file.class_name)}:",
+            f'    """Integration tests for {test_file.class_name}."""',
+            "",
+            textwrap.indent(fixture_code, "    "),
+            skipped_tests(test_file, _defined_names(fixtures)),
+        ]
 
         return "\n".join(lines)
