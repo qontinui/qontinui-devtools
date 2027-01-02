@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The extras `memory` and `all`. They installed memray, which nothing used.
 - `profile memory`: `--duration` and `--tracemalloc/--no-tracemalloc`
 - `profile action`: `--format`, `--sample-interval` and `--enable-stack-sampling`
 - `trace events`: `--duration`

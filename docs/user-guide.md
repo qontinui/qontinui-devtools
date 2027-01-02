@@ -48,16 +48,6 @@ poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lo
 eval $(poetry env activate)
 ```
 
-### Install with Optional Features
-
-```bash
-# Install with memray. The commands of this package do not need it.
-pip install qontinui-devtools[memory]
-
-# Install all optional features
-pip install qontinui-devtools[all]
-```
-
 ### Verify Installation
 
 ```bash

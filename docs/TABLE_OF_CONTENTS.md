@@ -194,7 +194,7 @@ Technical deep dive into implementation.
 
 4. Performance Profiling Architecture
    - CPU Profiling (py-spy)
-   - Memory Profiling (memray)
+   - Memory Profiling
 
 5. Mock HAL Architecture
    - Design Goals
