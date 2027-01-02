@@ -7,7 +7,11 @@ This module provides:
 - Interactive HTML reports
 """
 
+import base64
+import shutil
+from html import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 try:
@@ -381,6 +385,24 @@ def plot_comparison(
     plt.close(fig)
 
 
+# The plots of a report: title, file name, and the function that draws it
+REPORT_PLOTS = (
+    ("Memory Timeline", "timeline.png", plot_memory_timeline),
+    ("Top Objects", "top_objects.png", plot_top_objects),
+)
+
+
+def _plot_images(snapshots: list[Any], plot_path: Path) -> list[tuple[str, str]]:
+    """Draw the plots of a report. Return the title and the base64 data of each."""
+    images: list[tuple[str, str]] = []
+    for title, name, plot in REPORT_PLOTS:
+        plot(snapshots, str(plot_path / name))
+        if (plot_path / name).exists():  # Without objects there is nothing to plot
+            data = (plot_path / name).read_bytes()
+            images.append((title, base64.b64encode(data).decode("ascii")))
+    return images
+
+
 def generate_html_report(
     snapshots: list[Any],  # list[MemorySnapshot]
     leaks: list[Any],  # list[MemoryLeak]
@@ -393,28 +415,16 @@ def generate_html_report(
         snapshots: List of MemorySnapshot objects
         leaks: List of detected MemoryLeak objects
         output_path: Path to save the HTML report
-        plot_dir: Directory to save plots (temp dir if None)
+        plot_dir: Directory to save the plots in too. The report contains them, so
+            nothing but the report is written if this is None.
     """
     if not snapshots:
         raise ValueError("No snapshots provided")
 
-    # Create plot directory
-    if plot_dir is None:
-        plot_path = Path(output_path).parent / "memory_plots"
-    else:
-        plot_path = Path(plot_dir)
-
-    plot_path.mkdir(exist_ok=True)
-
-    # Generate plots
-    timeline_path = plot_path / "timeline.png"
-    top_objects_path = plot_path / "top_objects.png"
-
-    try:
-        plot_memory_timeline(snapshots, str(timeline_path))
-        plot_top_objects(snapshots, str(top_objects_path))
-    except Exception as e:
-        print(f"Warning: Could not generate plots: {e}")
+    with TemporaryDirectory() as temporary:
+        plots = _plot_images(snapshots, Path(temporary))
+        if plot_dir is not None:
+            shutil.copytree(temporary, plot_dir, dirs_exist_ok=True)
 
     # Generate HTML
     first = snapshots[0]
@@ -425,6 +435,7 @@ def generate_html_report(
     html = f"""<!DOCTYPE html>
 <html>
 <head>
+    <meta charset="utf-8">
     <title>Memory Profile Report</title>
     <style>
         body {{
@@ -551,7 +562,7 @@ def generate_html_report(
             )
             html += f"""
         <div class="leak leak-{severity}">
-            <strong>{i}. {leak.object_type}</strong><br>
+            <strong>{i}. {escape(leak.object_type)}</strong><br>
             Count increase: {leak.count_increase:,} objects<br>
             Size increase: {leak.size_increase_mb:.2f} MB<br>
             Growth rate: {leak.growth_rate:.2f} objects/second<br>
@@ -564,20 +575,11 @@ def generate_html_report(
         <p style="color: #27ae60; font-weight: bold;">✓ No memory leaks detected</p>
 """
 
-    # Add plots
-    if timeline_path.exists():
+    for plot_title, image in plots:
         html += f"""
-        <h2>Memory Timeline</h2>
+        <h2>{plot_title}</h2>
         <div class="plot">
-            <img src="{timeline_path.relative_to(Path(output_path).parent)}" alt="Memory Timeline">
-        </div>
-"""
-
-    if top_objects_path.exists():
-        html += f"""
-        <h2>Top Objects</h2>
-        <div class="plot">
-            <img src="{top_objects_path.relative_to(Path(output_path).parent)}" alt="Top Objects">
+            <img src="data:image/png;base64,{image}" alt="{plot_title}">
         </div>
 """
 
@@ -609,7 +611,7 @@ def generate_html_report(
         change_class = "positive" if change < 0 else "negative"
         html += f"""
             <tr>
-                <td>{obj_type}</td>
+                <td>{escape(obj_type)}</td>
                 <td>{initial:,}</td>
                 <td>{final:,}</td>
                 <td class="{change_class}">{change:+,}</td>
@@ -624,4 +626,4 @@ def generate_html_report(
 """
 
     # Write HTML file
-    Path(output_path).write_text(html)
+    Path(output_path).write_text(html, encoding="utf-8")

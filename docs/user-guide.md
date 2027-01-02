@@ -351,52 +351,111 @@ qontinui-devtools test stress ./tests \
 
 ## Performance Profiling
 
-Profile CPU and memory usage to identify bottlenecks.
+The `profile` and `trace` commands run a Python script to its end, in a process of its
+own, and record what it does. They work on the script you name, and not on simulated
+data.
+
+- Put the script's own options after `--`:
+  `qontinui-devtools profile action script.py -- --fast`.
+- Press Ctrl+C once to stop the script and keep what was recorded, twice to discard it.
+- A command writes only the files you name. Without `--output` it only prints, except
+  `profile cpu`, which needs `--output`.
+- What happens in other processes that the script starts is not recorded.
+
+**Exit codes**
+
+| Code | Meaning |
+|---|---|
+| 0 | The script succeeded and something was recorded |
+| The script's own code | The script failed. What it recorded before is still shown and saved. 130 after Ctrl+C, and 128 + N after signal N |
+| 1 | The tool failed. Examples: the script recorded nothing, a file cannot be read or written, py-spy failed |
+| 2 | The command line is wrong, or the script does not exist (1 in `profile cpu`) |
 
 ### CPU Profiling
 
-Profile CPU usage and generate flame graphs:
+Draw an interactive SVG flame graph with [py-spy](https://github.com/benfred/py-spy):
 
 ```bash
-# Profile a Python script
-qontinui-devtools profile cpu script.py --duration 30
+# Profile a Python script, for at most 30 seconds
+qontinui-devtools profile cpu script.py --duration 30 --output profile.svg
 
-# Profile a running process
-qontinui-devtools profile cpu --target pid:1234
-
-# Custom output format
-qontinui-devtools profile cpu script.py \
-  --duration 60 \
-  --output profile.svg
+# Profile a running process for 10 seconds
+qontinui-devtools profile cpu pid:1234 --output profile.svg
 ```
 
-**Output Formats:**
-- SVG flame graphs (interactive in browsers)
-- Text call trees
-- JSON profiling data
+A script needs py-spy 0.4 or newer, because older versions cannot read Python 3.12.
+
+Profiling a running process needs the permission to trace it. On Linux, run the command
+as root, or set `kernel.yama.ptrace_scope` to 0 for your own processes. A script needs no
+permission, because py-spy starts it.
 
 ### Memory Profiling
 
-Profile memory usage and detect leaks:
+Find the types whose number of objects keeps growing while a script runs:
 
 ```bash
-# Profile memory usage
-qontinui-devtools profile memory script.py
-
-# Generate detailed HTML report
-qontinui-devtools profile memory script.py \
-  --output memory_report.html
-
-# Profile with memory tracking
-qontinui-devtools profile memory script.py \
-  --track-allocations
+qontinui-devtools profile memory script.py --interval 1 --output memory.html
 ```
 
-**Memory Profiling Features:**
-- Heap snapshots over time
-- Allocation timeline
-- Leak detection
-- Memory usage by module
+The command takes a snapshot before the script, one at every interval, and one after it.
+A snapshot stops the script while it counts every object, for up to a few seconds if
+there are millions. The pause after a snapshot is at least as long as the snapshot took,
+so a short interval cannot stop the script for more than about half of the time.
+
+A detected leak does not change the exit code. The code is 1 if a snapshot failed, or if
+the script ended before there were enough snapshots for leak detection
+(`--min-samples`, 3 by default).
+
+In your own code, `MemoryProfiler(snapshot_interval=1.0)` does the same between `start()`
+and `stop()`.
+
+### Action Profiling
+
+Measure the time, CPU and memory of each action. The script marks its actions with the
+profiler that the command reads:
+
+```python
+from qontinui_devtools.runtime import get_profiler
+
+with get_profiler().profile_action("click", "submit") as action:
+    submit.click()
+    action.phases["find"] = 0.01  # optional, in seconds
+```
+
+```bash
+qontinui-devtools profile action script.py --output profile.json
+```
+
+### Event Tracing
+
+Follow events through the stages that handle them. The script reports its events to the
+tracer that the command reads:
+
+```python
+from qontinui_devtools.runtime import get_tracer
+
+tracer = get_tracer()
+tracer.start_trace("evt_1", "click")
+tracer.checkpoint("evt_1", "executor_start")
+tracer.checkpoint("evt_1", "hal_call")
+tracer.complete_trace("evt_1")
+```
+
+```bash
+# Run the script and save its events
+qontinui-devtools trace events script.py --output events.json
+
+# Totals, slowest stages, and events slower than 3 times the average
+qontinui-devtools trace analyze events.json --threshold 3
+
+# Latency percentiles of every stage
+qontinui-devtools trace report events.json --output report.txt
+```
+
+`trace events` also writes a Chrome trace (`--timeline`) and an HTML page (`--html`).
+`trace analyze` and `trace report` read only the file of `--output`.
+
+A script that uses `get_profiler()` or `get_tracer()` also works without these commands.
 
 ---
 
@@ -736,7 +795,7 @@ qontinui-devtools test race \
   --iterations 1000
 
 # Step 5: Profile if needed
-qontinui-devtools profile cpu problematic/script.py --duration 60
+qontinui-devtools profile cpu problematic/script.py --output profile.svg
 ```
 
 ---

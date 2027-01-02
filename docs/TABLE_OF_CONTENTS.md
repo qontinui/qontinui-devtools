@@ -37,6 +37,8 @@ Complete user documentation with practical examples.
 6. Performance Profiling
    - CPU Profiling
    - Memory Profiling
+   - Action Profiling
+   - Event Tracing
 
 7. Mock HAL
    - Initialize Mock HAL
