@@ -76,6 +76,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `architecture graph` writes images to the directory in `--output`, not to the current one,
   and highlights cycles in HTML as well. Images of modules are drawn: before, Graphviz
   rejected them. They show full names.
+- A signal handler or a finalizer that interrupts `MemoryProfiler` or `MetricsCollector` at
+  any point can stop either of them. Before, a `stop()` during `start()` was lost or left a
+  thread running for good, and `stop()`, `clear()` and `get_metrics_from_queue()` could wait
+  for ever.
 
 ## [1.1.0] - 2025-10-28
 

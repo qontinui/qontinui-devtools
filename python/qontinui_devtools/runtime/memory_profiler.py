@@ -11,6 +11,7 @@ This module provides tools for:
 import gc
 import logging
 import os
+import sys
 import threading
 import time
 import weakref
@@ -19,6 +20,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import chain, filterfalse, islice
 from typing import Any
+
+from .reentrant import ReentrantEvent, interrupts_a_tool, is_held_here
 
 try:
     import psutil
@@ -31,11 +34,6 @@ except ImportError:
     tracemalloc = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
-
-
-def _is_held_here(lock: Any) -> bool:
-    """Whether this thread holds a reentrant lock. Conditions ask it in the same way."""
-    return bool(lock._is_owned())
 
 
 # The name of a class, whatever its metaclass makes of the attribute
@@ -84,6 +82,17 @@ class MemoryLeak:
         )
 
 
+class _Run:
+    """One run of a profiler, from ``start()`` until all that it took is released."""
+
+    def __init__(self) -> None:
+        # The thread that is in start(), until that is complete
+        self.starter: int | None = threading.get_ident()
+        self.sampler: threading.Thread | None = None
+        self.stop_requested = ReentrantEvent()
+        self.ended = ReentrantEvent()
+
+
 class MemoryProfiler:
     """Profile memory usage and detect leaks.
 
@@ -91,6 +100,9 @@ class MemoryProfiler:
     interval from ``start()`` to ``stop()``. Without one, the only snapshots are the
     baseline and those the caller takes. The caller can take snapshots in both cases.
     """
+
+    # Kept here because the interpreter clears the modules before the last finalizers run
+    _is_finalizing = staticmethod(sys.is_finalizing)
 
     # Shared by all profilers. Two walks at once would each find the lists of the other,
     # with every object in them, and grow until the memory is used up.
@@ -126,16 +138,13 @@ class MemoryProfiler:
         self._enable_tracemalloc = enable_tracemalloc and tracemalloc is not None
         self._interval = snapshot_interval
         self._track_top_n = track_top_n
-        self._running = False
         self._process = psutil.Process()
         # Reentrant, because a snapshot collects garbage, which runs finalizers
         self._snapshot_lock = threading.RLock()
-        # Held by start() and stop(). The sampler never takes it: stop() joins it.
+        # Guards the change from one run to the next. Nothing is waited for under it.
         self._state_lock = threading.RLock()
-        self._sampler: threading.Thread | None = None
-        self._stop_sampling = threading.Event()
+        self._run: _Run | None = None
         self._sampling_errors: list[str] = []
-        self._stopped_by_sampler = False
         if hasattr(os, "register_at_fork"):
             profiler = weakref.WeakMethod(self._after_fork)
             os.register_at_fork(
@@ -150,78 +159,88 @@ class MemoryProfiler:
         MemoryProfiler._walk_lock = threading.RLock()
         self._snapshot_lock = threading.RLock()
         self._state_lock = threading.RLock()
-        self._stop_sampling = threading.Event()
-        self._sampler = None
         self._process = psutil.Process()
+        run = self._run
+        if run is not None:
+            run.sampler = None
+            run.stop_requested, run.ended = ReentrantEvent(), ReentrantEvent()
+            if run.starter != threading.get_ident():
+                run.starter = None  # Else this process is in start() too
 
     def start(self) -> None:
-        """Take the baseline and start the background snapshots, if any."""
-        with self._state_lock:
-            if self._running:
-                raise RuntimeError("Memory profiler is already running")
+        """Take the baseline and start the background snapshots, if any.
+
+        A stop() from a signal handler or a finalizer that interrupts this ends the run
+        soon after this is complete. Before ``is_running`` is true, it has no effect.
+        """
+        run = _Run()
+        try:
+            with self._state_lock:
+                if self._run is not None:
+                    raise RuntimeError("Memory profiler is already running")
+                self._run = run
 
             if self._enable_tracemalloc:
                 tracemalloc.start()
 
-            self._baseline = self.take_snapshot()
             self._sampling_errors = []
-            # Before the sampler starts, because a snapshot may stop the profiler
-            self._running = True
-            if self._interval is not None:
-                self._stop_sampling.clear()
-                self._stopped_by_sampler = False
-                self._sampler = threading.Thread(
+            self._baseline = self.take_snapshot()
+            if self._interval is not None and not run.stop_requested.is_set():
+                run.sampler = threading.Thread(
                     target=self._sample,
-                    args=(self._interval,),
+                    args=(run, self._interval),
                     name="memory-sampler",
                     daemon=True,
                 )
-                try:
-                    self._sampler.start()
-                except RuntimeError:  # The system allows no more threads
-                    self._sampler = None
-                    self._finish()
-                    raise
+                run.sampler.start()
+        except BaseException:  # For example, the system allows no more threads
+            run.stop_requested.set()
+            if run.sampler is not None and run.sampler.ident is None:
+                run.sampler = None  # A stop() in another thread cannot join it
+            self._finish(run)
+            raise
+        run.starter = None
+        # stop() sets the request before it reads the starter, so one of both sees it
+        if run.stop_requested.is_set() and run.sampler is None:
+            self._finish(run)
 
     def stop(self) -> None:
         """Stop memory profiling. Waits for a background snapshot in progress.
 
-        A finalizer that such a snapshot runs may call this too, and so may a finalizer or
-        a signal handler that interrupts another snapshot, which the background thread
-        waits for. Nothing can be waited for then, and the profiler stops when the
-        background snapshot is complete.
+        Any thread may call this, and so may a finalizer or a signal handler. If that
+        interrupts a call to a MemoryProfiler or a MetricsCollector, this does not wait.
+        The profiler then stops soon after: when its start() or its background snapshot
+        is complete.
         """
-        if self._sampler is not None and (
-            threading.current_thread() is self._sampler
-            or _is_held_here(self._snapshot_lock)
-            or _is_held_here(MemoryProfiler._walk_lock)
-        ):
-            self._stopped_by_sampler = True
-            self._stop_sampling.set()
+        if self._is_finalizing():  # The other threads are frozen, perhaps with a lock
             return
+        run = self._run
+        if run is None:
+            return
+        run.stop_requested.set()
+        if run.starter is None and run.sampler is None:
+            self._finish(run)
+        if not interrupts_a_tool():
+            run.ended.wait()
+            if run.sampler is not None:
+                # Limited: if a handler calls this, the code that it interrupts may hold a
+                # lock of threading, which the thread needs to end
+                run.sampler.join(1)
 
+    def _finish(self, run: _Run) -> None:
+        """Release what start() took. Several threads may call this for the same run."""
         with self._state_lock:
-            if not self._running:
-                return
+            if self._run is run:
+                if self._enable_tracemalloc:
+                    tracemalloc.stop()
+                # Last: a start() in another thread may begin a new run from here on
+                self._run = None
+        run.ended.set()
 
-            if self._sampler is not None:
-                self._stop_sampling.set()
-                self._sampler.join()
-                self._sampler = None
-            self._finish()
-
-    def _finish(self) -> None:
-        """Release what start() took, after the last background snapshot."""
-        if self._running:  # Both stop() and the sampler may call this
-            if self._enable_tracemalloc:
-                tracemalloc.stop()
-            # Last: a start() in another thread may begin a new run from here on
-            self._running = False
-
-    def _sample(self, interval: float) -> None:
-        """Take snapshots until stop() is called. Runs in the background thread."""
+    def _sample(self, run: _Run, interval: float) -> None:
+        """Take snapshots until a stop is requested. Runs in the background thread."""
         pause = interval
-        while not self._stop_sampling.wait(pause):
+        while not run.stop_requested.wait(pause):
             began = time.monotonic()
             try:
                 self.take_snapshot()
@@ -231,8 +250,7 @@ class MemoryProfiler:
                 logger.warning("A background memory snapshot failed: %r", e)
             took = time.monotonic() - began
             pause = max(interval - took, took)
-        if self._stopped_by_sampler:
-            self._finish()
+        self._finish(run)
 
     def take_snapshot(self) -> MemorySnapshot:
         """Take a memory snapshot. Waits for one that another thread is taking.
@@ -245,7 +263,7 @@ class MemoryProfiler:
                 of another profiler calls this, and this profiler takes one already,
                 which cannot end before the interrupted one
         """
-        can_wait = not _is_held_here(MemoryProfiler._walk_lock)
+        can_wait = not is_held_here(MemoryProfiler._walk_lock)
         if not self._snapshot_lock.acquire(blocking=can_wait):
             raise RuntimeError("The profiler takes a snapshot, which waits for this thread")
         try:
@@ -673,13 +691,14 @@ class MemoryProfiler:
     @property
     def is_running(self) -> bool:
         """Get whether the profiler is currently running."""
-        return self._running
+        return self._run is not None
 
     def clear(self) -> None:
-        """Clear all collected snapshots."""
-        with self._snapshot_lock:
-            self._snapshots.clear()
-            self._baseline = None
+        """Clear all collected snapshots. One that is being taken is added after that."""
+        # Without the lock: a signal handler may call this while the thread that it
+        # interrupts holds what the snapshot in progress waits for
+        self._snapshots.clear()
+        self._baseline = None
 
     def get_memory_usage(self) -> dict[str, float]:
         """Get current memory usage (for compatibility with tests).

@@ -106,7 +106,7 @@ class TestMemoryProfiler:
         )
 
         assert profiler._interval == 1.0
-        assert not profiler._running
+        assert not profiler.is_running
         assert len(profiler._snapshots) == 0
 
     def test_start_stop(self) -> None:
@@ -114,11 +114,11 @@ class TestMemoryProfiler:
         profiler = MemoryProfiler(enable_tracemalloc=False)
 
         profiler.start()
-        assert profiler._running
+        assert profiler.is_running
         assert profiler._baseline is not None
 
         profiler.stop()
-        assert not profiler._running
+        assert not profiler.is_running
 
     def test_cannot_start_twice(self) -> None:
         """Test that starting twice raises error."""

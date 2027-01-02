@@ -6,6 +6,7 @@ in real-time with minimal overhead (<1%).
 
 import logging
 import queue
+import sys
 import threading
 import time
 from collections import deque
@@ -17,10 +18,15 @@ from typing import Any
 
 import psutil
 
+from .reentrant import ReentrantEvent, interrupts_a_tool
+
 logger = logging.getLogger(__name__)
 
 # Seconds that stop() waits for the thread
 _STOP_LIMIT = 5.0
+
+# Samples that are kept for get_metrics_from_queue(). The oldest are dropped.
+_MAX_SAMPLES = 1000
 
 # psutil finds the children of a process by reading every process of the system, which
 # takes 0.5 s of CPU if there are 10,000. Linux can list them.
@@ -112,6 +118,9 @@ class MetricsCollector:
         history_size: Number of historical samples to keep (default: 300)
     """
 
+    # Kept here because the interpreter clears the modules before the last finalizers run
+    _is_finalizing = staticmethod(sys.is_finalizing)
+
     def __init__(self, sample_interval: float = 1.0, history_size: int = 300) -> None:
         """Initialize the metrics collector.
 
@@ -121,13 +130,15 @@ class MetricsCollector:
         """
         self._interval = sample_interval
         self._history_size = history_size
-        self._running = False
         self._thread: threading.Thread | None = None
-        self._stop_requested = threading.Event()  # Of the last run; each has its own
+        # That of the last run. Each has its own, and runs until it is set.
+        self._stop_requested = ReentrantEvent()
+        self._stop_requested.set()
         # The locks are reentrant because a signal handler may stop the collector or
         # record something while the thread that it interrupts holds one.
         self._state_lock = threading.RLock()  # Not held while waiting
-        self._metrics_queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1000)
+        # Unlike Queue, it can be read by a handler that interrupts a read
+        self._samples: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
 
         # Process handle for system metrics
         self._process = psutil.Process()
@@ -151,36 +162,50 @@ class MetricsCollector:
         # System metrics cache
         self._last_cpu_percent = 0.0
 
+    @property
+    def _running(self) -> bool:
+        return not self._stop_requested.is_set()
+
     def start(self) -> None:
-        """Start collecting metrics in a background thread."""
+        """Start collecting metrics in a background thread.
+
+        A stop() from a signal handler that interrupts this ends the run that begins,
+        unless it comes before the run has been set up.
+        """
         with self._state_lock:
             if self._running:
                 return
 
-            stop_requested = threading.Event()
-            thread = threading.Thread(
+            stop_requested = ReentrantEvent()
+            self._thread = threading.Thread(
                 target=self._collection_loop, args=(stop_requested,), daemon=True
             )
-            thread.start()
-            self._thread, self._stop_requested = thread, stop_requested
-            self._running = True
+            # From here on, stop() ends this run, also before its thread has started
+            self._stop_requested = stop_requested
+            try:
+                self._thread.start()
+            except BaseException:  # For example, the system allows no more threads
+                stop_requested.set()
+                self._thread = None
+                raise
 
     def stop(self) -> None:
         """Stop collecting metrics and wait for its thread, which drops a sample in progress.
 
-        Gives up after 5 s with a warning, because a signal handler may have interrupted
-        a thread that holds a lock which the sample needs. The collector's thread then
-        ends after that sample. Another stop() waits again, and a start() begins a new
-        run beside it.
+        Gives up after 5 s with a warning if the sample takes longer. The collector's
+        thread then ends after that sample. Another stop() waits again, and a start()
+        begins a new run beside it.
 
-        Any number of threads may call this. In the thread of the collector, which cannot
-        wait for itself, it returns at once, and the thread ends soon after.
+        Any number of threads may call this. In a signal handler or a finalizer that
+        interrupts a call to a MetricsCollector or a MemoryProfiler, and in the thread of
+        the collector, it returns at once. The thread ends soon after.
         """
+        if self._is_finalizing():  # The other threads are frozen, perhaps with a lock
+            return
         with self._state_lock:
-            self._running = False
             self._stop_requested.set()
             thread = self._thread
-        if thread is not None and thread is not threading.current_thread():
+        if thread is not None and not interrupts_a_tool():
             thread.join(_STOP_LIMIT)
             if thread.is_alive():
                 logger.warning(
@@ -189,7 +214,7 @@ class MetricsCollector:
                     _STOP_LIMIT,
                 )
 
-    def _collection_loop(self, stop_requested: threading.Event) -> None:
+    def _collection_loop(self, stop_requested: ReentrantEvent) -> None:
         """Main collection loop running in background thread."""
         while not stop_requested.is_set():
             try:
@@ -197,16 +222,10 @@ class MetricsCollector:
                 if stop_requested.is_set():  # The sample may be incomplete
                     break
 
-                # Add to queue for consumers
-                try:
-                    self._metrics_queue.put_nowait(metrics)
-                except queue.Full:
-                    # Drop oldest metric if queue is full
-                    try:
-                        self._metrics_queue.get_nowait()
-                        self._metrics_queue.put_nowait(metrics)
-                    except queue.Empty:
-                        pass
+                if self._samples.qsize() >= _MAX_SAMPLES:
+                    with suppress(queue.Empty):  # A consumer was faster
+                        self._samples.get_nowait()
+                self._samples.put(metrics)
             except Exception:
                 # Continue even if collection fails
                 pass
@@ -447,6 +466,6 @@ class MetricsCollector:
             Metrics dictionary or None if queue is empty
         """
         try:
-            return self._metrics_queue.get(timeout=timeout)
+            return self._samples.get(timeout=timeout)
         except queue.Empty:
             return None

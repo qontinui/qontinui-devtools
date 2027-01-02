@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -35,6 +35,11 @@ def in_thread(work: Callable[[], object]) -> threading.Thread:
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
     return thread
+
+
+def sampler_of(profiler: MemoryProfiler) -> threading.Thread:
+    assert profiler._run is not None and profiler._run.sampler is not None
+    return profiler._run.sampler
 
 
 def wait_until_ended(threads: set[threading.Thread]) -> None:
@@ -463,6 +468,28 @@ def test_stop_async_ends_a_start_in_progress(ticks: int) -> None:
     asyncio.run(asyncio.wait_for(run(), LIMIT))
 
 
+def test_stop_async_ends_a_run_whose_loop_has_ended_during_a_stop() -> None:
+    server = SlowStop("127.0.0.1", 0, StartHook())
+
+    async def resource() -> AsyncIterator[None]:
+        try:
+            yield
+        finally:  # The loop closes this last, and cancels no task after that
+            server.stop()
+
+    async def run() -> AsyncIterator[None]:
+        await server.start_async()
+        used = resource()
+        await anext(used)
+        return used
+
+    _used = asyncio.run(run())
+    assert server._state == "stopping"
+    asyncio.run(asyncio.wait_for(server.stop_async(), LIMIT))
+    assert server._state == "stopped"
+    assert not server.collector._running
+
+
 def test_ctrl_c_waits_for_a_stop_in_progress() -> None:
     server = SlowStop("127.0.0.1", 0, StartHook())
 
@@ -615,7 +642,7 @@ def test_finalizer_of_a_walked_object_can_use_another_profiler(
     monkeypatch.setattr(gc, "get_referents", drop_owner)
     thread = threading.Thread(target=walker.take_snapshot, daemon=True)
     other.start()
-    lock.watched = other._sampler
+    lock.watched = sampler_of(other)
     thread.start()
     thread.join(LIMIT)
     assert not thread.is_alive(), "the finalizer and the other profiler wait for each other"
@@ -630,17 +657,18 @@ def test_signal_handler_in_a_snapshot_does_not_wait_for_the_sampler(
 ) -> None:
     lock = WatchedLock()
     profiler = MemoryProfiler(snapshot_interval=0.01)
+    count_types = MemoryProfiler._count_types
     if held == "own":  # The handler interrupts a snapshot of the same profiler
         monkeypatch.setattr(profiler, "_snapshot_lock", lock)
     else:
         monkeypatch.setattr(MemoryProfiler, "_walk_lock", lock)
     profiler.start()
-    sampler = lock.watched = profiler._sampler
-    assert sampler is not None
+    sampler = lock.watched = sampler_of(profiler)
     refused: list[str] = []
+    handled: list[bool] = []
 
-    def interrupted() -> None:
-        with lock:
+    def count() -> Any:
+        if threading.current_thread() is thread:  # The handler
             assert lock.waiting.wait(LIMIT)
             if held == "other":
                 try:
@@ -648,12 +676,17 @@ def test_signal_handler_in_a_snapshot_does_not_wait_for_the_sampler(
                 except RuntimeError as e:
                     refused.append(str(e))
             profiler.stop()
-            assert profiler.is_running  # The background snapshot is not complete
+            handled.append(profiler.is_running)
+        return count_types()
 
-    thread = in_thread(interrupted)
+    monkeypatch.setattr(MemoryProfiler, "_count_types", staticmethod(count))
+    interrupted = profiler if held == "own" else MemoryProfiler()
+    thread = threading.Thread(target=interrupted.take_snapshot, daemon=True)
+    thread.start()
     thread.join(20)
     assert not thread.is_alive(), "the handler and the sampler wait for each other"
     assert len(refused) == (held == "other")
+    assert handled == [True]  # The background snapshot was not complete
     sampler.join(LIMIT)
     assert not sampler.is_alive()
     assert not profiler.is_running
