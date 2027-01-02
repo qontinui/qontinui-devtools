@@ -2,6 +2,7 @@
 Pytest test execution engine for running migrated Python tests.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,11 @@ from ..core.models import TestResult, TestResults
 
 # pytest --version took about 1 s at a load average of 350, and over 30 s at 590
 _VERSION_CHECK_TIMEOUT_S = 120
+
+# pytest enters none of these, nor a hidden directory
+_SKIPPED_DIRECTORIES = {"build", "dist", "node_modules", "venv"}
+_NO_TESTS_COLLECTED = 5
+_PLUGIN = Path(__file__).parent / "pytest_plugin" / "brobot_migration_import_path.py"
 
 
 class PytestRunner(TestRunner):
@@ -98,24 +104,12 @@ class PytestRunner(TestRunner):
 
         start_time = time.time()
 
-        # Build pytest command
-        cmd = [
-            self.python_executable,
-            "-m",
-            "pytest",
-            str(test_file.resolve()),  # pytest runs in the file's directory
-        ] + self.default_pytest_args
-
         try:
-            # Run pytest
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                cwd=test_file.parent,
-                timeout=self.test_config.get(
-                    "timeout", 300
-                ),  # 5 minute default timeout
+            result = self._run_pytest(
+                [str(test_file.resolve())],  # pytest runs in the file's directory
+                test_file.parent,
+                [test_file.parent],
+                self.test_config.get("timeout", 300),  # 5 minute default timeout
             )
 
             execution_time = time.time() - start_time
@@ -174,48 +168,213 @@ class PytestRunner(TestRunner):
                 [test_directory], time.time() - start_time, "No test files found"
             )
 
-        # Build pytest command for the entire suite
-        cmd = [
-            self.python_executable,
-            "-m",
-            "pytest",
-            str(test_directory.resolve()),  # pytest runs in that directory
-        ] + self.default_pytest_args
+        return self._run_groups(
+            [str(test_directory.resolve())],  # pytest runs in that directory
+            test_directory,
+            test_files,
+            self.test_config.get("suite_timeout", 1800),  # 30 minute default
+        )
 
-        try:
-            # Run pytest on the entire suite
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                cwd=test_directory,
-                timeout=self.test_config.get(
-                    "suite_timeout", 1800
-                ),  # 30 minute default
-            )
+    def _run_groups(
+        self,
+        targets: list[str],
+        cwd: Path,
+        test_files: list[Path],
+        timeout: float,
+        reported: Path | None = None,
+    ) -> TestResults:
+        """
+        Run pytest once for each group of directories and add up the results.
 
-            execution_time = time.time() - start_time
+        If pytest runs no test, each test file fails, or only reported if it is given.
+        """
+        start_time = time.time()
+        results: list[TestResults] = []
+        empty_runs: list[TestResults] = []
+        append_coverage: list[str] = []
 
-            # Parse suite results
-            return self._parse_suite_results(
-                test_directory, result, execution_time, test_files
-            )
+        for group in self._group_directories(sorted({f.parent for f in test_files}), cwd):
+            group_files = [f for f in test_files if f.parent in group]
+            failed_files = [reported] if reported else group_files
+            group_targets = self._group_targets(targets, cwd, test_files, group)
+            remaining = max(0.0, timeout - (time.time() - start_time))
+            try:
+                run = self._run_pytest(
+                    group_targets + append_coverage, cwd, group, remaining
+                )
+            except subprocess.TimeoutExpired:
+                results.append(
+                    self._create_failed_suite(
+                        failed_files, 0.0, "Test execution timed out"
+                    )
+                )
+            except (OSError, RuntimeError, ValueError) as e:
+                # OSError: File system errors, process execution failures
+                # RuntimeError: Pytest execution errors
+                # ValueError: Invalid command arguments or configuration
+                results.append(
+                    self._create_failed_suite(
+                        failed_files, 0.0, f"Test execution failed: {str(e)}"
+                    )
+                )
+            else:
+                empty = run.returncode == _NO_TESTS_COLLECTED
+                (empty_runs if empty else results).append(
+                    self._parse_suite_results(cwd, run, 0.0, failed_files)
+                )
 
-        except subprocess.TimeoutExpired:
-            return self._create_failed_suite(
-                test_files,
-                time.time() - start_time,
-                "Test suite execution timed out",
-            )
-        except (OSError, RuntimeError, ValueError) as e:
-            # OSError: File system errors, process execution failures
-            # RuntimeError: Pytest execution errors
-            # ValueError: Invalid command arguments or configuration
-            return self._create_failed_suite(
-                test_files,
-                time.time() - start_time,
-                f"Test suite execution failed: {str(e)}",
-            )
+            # The first run erases the data of an earlier suite, the others must not
+            if "--cov" in self.default_pytest_args:
+                append_coverage = ["--cov-append"]
+
+        # That a group has no test matters only if no group has one
+        results = results or empty_runs
+        if reported:
+            results = self._without_repeated_failure(results, reported)
+        return TestResults(
+            total_tests=sum(r.total_tests for r in results),
+            passed_tests=sum(r.passed_tests for r in results),
+            failed_tests=sum(r.failed_tests for r in results),
+            skipped_tests=sum(r.skipped_tests for r in results),
+            execution_time=time.time() - start_time,
+            individual_results=[i for r in results for i in r.individual_results],
+        )
+
+    def _without_repeated_failure(
+        self, results: list[TestResults], reported: Path
+    ) -> list[TestResults]:
+        """Keep one of the runs that failed before any test for the same reason."""
+        kept: list[TestResults] = []
+        reasons: set[str | None] = set()
+        for result in results:
+            failures = result.individual_results
+            if result.total_tests == 1 and [f.test_file for f in failures] == [
+                str(reported)
+            ]:
+                if failures[0].error_message in reasons:
+                    continue
+                reasons.add(failures[0].error_message)
+            kept.append(result)
+        return kept
+
+    def _group_targets(
+        self, targets: list[str], cwd: Path, test_files: list[Path], group: list[Path]
+    ) -> list[str]:
+        """Limit the targets of pytest to the test files of a group."""
+        in_group: list[str] = []
+        for target in targets:
+            path = cwd / target.partition("::")[0]
+            files = [f for f in test_files if f == path or path in f.parents]
+            # What is no path is an option, and a path without tests is for pytest to judge
+            if not files or any(f.parent in group for f in files):
+                in_group.append(target)
+
+        # pytest loads the conftest.py of every directory that it enters
+        entered = {*group, *(parent for member in group for parent in member.parents)}
+        ignored: set[Path] = set()
+        for directory in {f.parent for f in test_files}.difference(group):
+            outside = [
+                path
+                for path in (directory, *directory.parents)
+                if cwd in path.parents and path not in entered
+            ]
+            ignored.update(outside[-1:] or directory.glob("*.py"))
+
+        return in_group + [f"--ignore={path.resolve()}" for path in sorted(ignored)]
+
+    def _run_pytest(
+        self, targets: list[str], cwd: Path, directories: list[Path], timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        """Run pytest with the directories, then cwd, first on the import path."""
+        providers = {
+            provider
+            for directory in directories
+            for provider in self._conftest_directories(directory, cwd)
+        } - {cwd}
+        # A module hides one of its name in a directory further up
+        import_path = [
+            *sorted(providers, key=lambda path: len(path.parts), reverse=True),
+            cwd,
+        ]
+
+        return subprocess.run(
+            [
+                self.python_executable,
+                str(_PLUGIN),
+                *targets,
+                *self.default_pytest_args,
+                "-p",
+                _PLUGIN.stem,
+            ],
+            capture_output=True,
+            text=True,
+            cwd=cwd,
+            env={
+                **os.environ,
+                "BROBOT_MIGRATION_IMPORT_PATH": os.pathsep.join(
+                    str(path.resolve()) for path in import_path
+                ),
+            },
+            timeout=timeout,
+        )
+
+    def _conftest_directories(self, directory: Path, cwd: Path) -> list[Path]:
+        """Get the directory and those above it, below cwd, that have a conftest.py."""
+        parents = [
+            parent
+            for parent in directory.parents
+            if cwd in parent.parents and (parent / "conftest.py").exists()
+        ]
+        return [directory, *parents]
+
+    def _module_names(self, directory: Path) -> set[str]:
+        """Get the names that can be imported when the directory is on the path."""
+        names = {path.stem for path in directory.glob("*.py")} - {"__init__"}
+        return names | {path.parent.name for path in directory.glob("*/*.py")}
+
+    def _group_directories(
+        self, directories: list[Path], cwd: Path
+    ) -> list[list[Path]]:
+        """
+        Group the directories so that each test finds the module beside it.
+
+        The directories of a group are on one import path, with cwd last. A name that
+        something imports must not stand for different modules there.
+        """
+        providers = {d: self._conftest_directories(d, cwd) for d in directories}
+        imported: set[str] = set()
+        for module in {
+            module
+            for directory in {cwd}.union(*providers.values())
+            for module in directory.glob("*.py")
+        }:
+            code = module.read_text(encoding="utf-8", errors="replace")
+            for line in re.findall(
+                r"^.*\b(?:import\w*|pytest_plugins)\b.*$", code, re.MULTILINE
+            ):
+                imported.update(re.findall(r"\w+", line))
+
+        # A test that has no such module beside it expects the one in cwd
+        in_cwd = dict.fromkeys(self._module_names(cwd) & imported, cwd)
+        groups: list[tuple[list[Path], dict[str, Path]]] = []
+        for directory in directories:
+            found = dict(in_cwd)
+            for provider in reversed(providers[directory]):
+                if provider != cwd:
+                    names = self._module_names(provider) & imported
+                    found.update(dict.fromkeys(names, provider))
+            for group, group_found in groups:
+                if all(
+                    group_found.get(name, provider) == provider
+                    for name, provider in found.items()
+                ):
+                    group.append(directory)
+                    group_found.update(found)
+                    break
+            else:
+                groups.append(([directory], found))
+
+        return [group for group, _ in groups] or [[]]
 
     def _create_failed_suite(
         self,
@@ -258,41 +417,21 @@ class PytestRunner(TestRunner):
         Returns:
             TestResults object with results for matching tests
         """
-        start_time = time.time()
+        test_files: set[Path] = set()
+        for pattern in test_patterns:
+            path = base_directory / pattern.partition("::")[0]
+            if path.is_file():
+                test_files.add(path)
+            elif path.is_dir():
+                test_files.update(self._discover_test_files(path))
 
-        # Build pytest command with specific patterns
-        cmd = (
-            [self.python_executable, "-m", "pytest"]
-            + test_patterns
-            + self.default_pytest_args
+        return self._run_groups(
+            test_patterns,
+            base_directory,
+            sorted(test_files or self._discover_test_files(base_directory)),
+            self.test_config.get("timeout", 300),
+            reported=base_directory,
         )
-
-        try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                cwd=base_directory,
-                timeout=self.test_config.get("timeout", 300),
-            )
-
-            execution_time = time.time() - start_time
-
-            # Parse results
-            return self._parse_suite_results(
-                base_directory, result, execution_time, [base_directory]
-            )
-
-        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as e:
-            # SubprocessError: Timeout
-            # OSError: File system errors, process execution failures
-            # RuntimeError: Pytest execution errors
-            # ValueError: Invalid command arguments or configuration
-            return self._create_failed_suite(
-                [base_directory],
-                time.time() - start_time,
-                f"Test execution failed: {str(e)}",
-            )
 
     def _discover_test_files(self, directory: Path) -> list[Path]:
         """Discover test files in the given directory."""
@@ -309,7 +448,16 @@ class PytestRunner(TestRunner):
             test_files.extend(directory.rglob(pattern))
 
         # Remove duplicates and sort
-        return sorted(set(test_files))
+        return sorted(
+            {
+                test_file
+                for test_file in test_files
+                if not any(
+                    part.startswith(".") or part in _SKIPPED_DIRECTORIES
+                    for part in test_file.relative_to(directory).parts[:-1]
+                )
+            }
+        )
 
     def _parse_single_test_result(
         self,

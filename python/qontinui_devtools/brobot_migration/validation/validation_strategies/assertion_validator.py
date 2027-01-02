@@ -5,10 +5,12 @@ This module implements validation logic for comparing test assertions
 and behavioral equivalence between Java and Python test executions.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.models import TestResult
+from ..output_equivalence import same_words_and_numbers
 
 
 @dataclass
@@ -18,7 +20,6 @@ class BehavioralEquivalenceConfig:
     ignore_whitespace: bool = True
     ignore_case: bool = False
     ignore_order: bool = False
-    tolerance_threshold: float = 0.95
     custom_comparators: dict[str, Any] = field(default_factory=dict)
 
 
@@ -27,7 +28,7 @@ class AssertionValidator:
     Validates behavioral equivalence between Java and Python test results.
 
     This validator checks if both tests exhibit equivalent behavior by comparing
-    pass/fail status, outputs, and applying tolerance thresholds.
+    pass/fail status and outputs.
     """
 
     def __init__(self, config: BehavioralEquivalenceConfig | None = None) -> None:
@@ -55,7 +56,7 @@ class AssertionValidator:
             python_result: Result from Python test execution
             java_output_normalized: Normalized Java output
             python_output_normalized: Normalized Python output
-            similarity_score: Calculated similarity score
+            similarity_score: Calculated similarity score, which is only reported
 
         Returns:
             Tuple of (validation_result, differences_list)
@@ -80,14 +81,16 @@ class AssertionValidator:
         if java_output_normalized == python_output_normalized:
             return "equivalent", differences
 
-        # Apply tolerance threshold
-        if similarity_score >= self.config.tolerance_threshold:
+        same_spacing = self.config.ignore_whitespace or (
+            re.findall(r"\s+", java_output_normalized)
+            == re.findall(r"\s+", python_output_normalized)
+        )
+        if same_spacing and same_words_and_numbers(
+            java_output_normalized, python_output_normalized
+        ):
             return "equivalent", differences
 
-        differences.append(
-            f"Similarity score {similarity_score:.2f} below threshold "
-            f"{self.config.tolerance_threshold:.2f}"
-        )
+        differences.append(f"Outputs differ (similarity score {similarity_score:.2f})")
         return "different", differences
 
     def compare_test_status(
@@ -126,15 +129,3 @@ class AssertionValidator:
             True if both tests failed and exception comparison is needed
         """
         return not java_result.passed and not python_result.passed
-
-    def apply_tolerance_threshold(self, similarity_score: float) -> bool:
-        """
-        Apply tolerance threshold to similarity score.
-
-        Args:
-            similarity_score: Calculated similarity score (0.0 to 1.0)
-
-        Returns:
-            True if similarity meets or exceeds threshold
-        """
-        return similarity_score >= self.config.tolerance_threshold

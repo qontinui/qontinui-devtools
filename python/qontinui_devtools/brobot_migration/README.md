@@ -17,7 +17,7 @@ This migration tool was originally part of the qontinui core library but has bee
 - **Test Discovery**: Scan Java test files and classify them by type
 - **Code Translation**: Convert Java test code to Python using hybrid LLM + rule-based approach
 - **Mock Generation**: Automatically generate Qontinui mocks for Brobot APIs
-- **Validation**: Run the migrated Python tests and name each failure. The Java tests are not run: the Java side of the behavior comparator is a fixed result
+- **Validation**: Run the migrated Python tests and name each failure. The Java tests are not run: the Java side of the behavior comparator is a fixed result. Two outputs are equal if their words, numbers and operators are the same; punctuation, quotes, white space, times such as `2026-01-31 10:00:00`, numbers such as `0x1F` and the first directory of an absolute path make no difference
 - **Coverage Analysis**: Track migration progress and test coverage
 - **Reporting**: Generate detailed migration reports
 
@@ -53,6 +53,8 @@ The command line overrides the configuration file: the source directory of `disc
 `discover` and `migrate` read the files that match `java_test_patterns` and not `exclude_patterns` in the configuration. A file that is not UTF-8 gives a warning and exit code 1.
 
 `migrate` never overwrites a file: if the target exists, it reports the Java file as not migrated. It exits with 1 if it finds no Java test, if a file is not translated or if a migrated test fails. `validate` exits with 1 if a test fails or none passes.
+
+The tests can import the modules in their own directory. Directories that have different modules of one name run one after the other, each in its own pytest. A report that your pytest configuration writes, such as `--junitxml` in `addopts`, then holds only the last of these runs. If a module of yours has the name of one that Python or pytest has already loaded, such as `calendar.py`, a test that imports it gets the other one. The directory of the tests also comes before the `pythonpath` of your pytest configuration: of two modules with one name, the one there wins over the one in `src`.
 
 ### Programmatic API
 
@@ -107,7 +109,7 @@ brobot_migration/
 
 ## Configuration
 
-`config --create` writes a file with the defaults. Pass it before the command: `--config migration_config.json`.
+`config --create` writes a file with the defaults. If the file exists, it changes nothing and exits with 1. Pass it before the command: `--config migration_config.json`.
 
 ```json
 {

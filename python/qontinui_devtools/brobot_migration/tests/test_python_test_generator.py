@@ -14,6 +14,10 @@ from qontinui_devtools.brobot_migration.core.models import (
     TestMethod,
     TestType,
 )
+from qontinui_devtools.brobot_migration.core.python_names import (
+    python_class_name,
+    python_test_name,
+)
 from qontinui_devtools.brobot_migration.execution.python_test_generator import PythonTestGenerator
 
 
@@ -46,29 +50,29 @@ class TestPythonTestGenerator:
     def test_convert_class_name(self) -> None:
         """Test Java class name conversion to Python."""
         # Test class with Test suffix
-        result = self.generator._convert_class_name("UserServiceTest")
+        result = python_class_name("UserServiceTest")
         assert result == "TestUserService"
 
         # Test class without Test suffix
-        result = self.generator._convert_class_name("UserService")
+        result = python_class_name("UserService")
         assert result == "TestUserService"
 
         # Test class already starting with Test
-        result = self.generator._convert_class_name("TestUserService")
+        result = python_class_name("TestUserService")
         assert result == "TestTestUserService"
 
     def test_convert_method_name(self) -> None:
         """Test Java method name conversion to Python."""
         # Test method without test prefix
-        result = self.generator._convert_method_name("shouldCreateUser")
+        result = python_test_name("shouldCreateUser")
         assert result == "test_shouldCreateUser"
 
         # Test method with test prefix
-        result = self.generator._convert_method_name("testCreateUser")
+        result = python_test_name("testCreateUser")
         assert result == "test_create_user"
 
         # Test method with Test in name
-        result = self.generator._convert_method_name("createUserTest")
+        result = python_test_name("createUserTest")
         assert result == "test_createUser_test"
 
     def test_translate_assertions_basic(self) -> None:
@@ -344,6 +348,31 @@ assertEquals(expected, actual);"""
         )
 
         assert result == ["assert True", 'service.load("true or null", None)']
+
+    def test_convert_method_body_comment_after_code(self) -> None:
+        """Test that the code before a comment is converted as without it."""
+        assert self.generator._convert_method_body(
+            'store.open("http://x"); // the store\n// alone\n'
+            "assertEquals(42L, total); // not 41L\n"
+            "assertThrows(IOException.class, () -> store.read()); // closed\n"
+        ) == [
+            'store.open("http://x")  # the store',
+            "assert total == 42  # not 41L",
+            "with pytest.raises(IOException):  # closed",
+            "    store.read()",
+        ]
+        # A line of a text block is no comment
+        assert self.generator._convert_method_body('f("""\nhttp://x\n""");')[1] == (
+            "http://x"
+        )
+
+    def test_convert_method_body_numbers_and_classes(self) -> None:
+        """Test literals that would make the whole file a syntax error."""
+        result = self.generator._convert_method_body(
+            "assertEquals(42L, total);\nassertEquals(User.class, store.type());"
+        )
+
+        assert result == ["assert total == 42", "assert store.type() == User"]
 
     def test_convert_method_body_empty(self) -> None:
         """Test empty method body conversion."""

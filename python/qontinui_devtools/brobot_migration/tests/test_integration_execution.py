@@ -131,7 +131,6 @@ class TestExecutionIntegration:
             # Verify subprocess was called correctly
             mock_subprocess.assert_called_once()
             call_args = mock_subprocess.call_args[0][0]
-            assert "pytest" in call_args
             assert str(target_path) in call_args
 
     @patch("subprocess.run")

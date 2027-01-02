@@ -10,12 +10,12 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ..core.interfaces import BehaviorComparator
 from ..core.models import TestFile, TestResult
+from .output_equivalence import same_values, same_words_and_numbers
 
 
 @dataclass
@@ -405,7 +405,7 @@ class BehaviorComparatorImpl(BehaviorComparator):
             # Try parsing as JSON
             json1 = json.loads(output1)
             json2 = json.loads(output2)
-            return cast(bool, json1 == json2)
+            return same_values(json1, json2)
         except (json.JSONDecodeError, TypeError):
             pass
 
@@ -413,24 +413,11 @@ class BehaviorComparatorImpl(BehaviorComparator):
         try:
             literal1 = ast.literal_eval(output1)
             literal2 = ast.literal_eval(output2)
-            return cast(bool, literal1 == literal2)
-        except (ValueError, SyntaxError):
+            return same_values(literal1, literal2)
+        except (TypeError, ValueError, SyntaxError):  # TypeError: {[]: 1}
             pass
 
-        # A different number is a different result, however similar the text
-        if self._extract_numbers(output1) != self._extract_numbers(output2):
-            return False
-
-        # Fuzzy string comparison for similar outputs
-        similarity = difflib.SequenceMatcher(None, output1, output2).ratio()
-        return similarity > 0.9  # 90% similarity threshold
-
-    def _extract_numbers(self, output: str) -> list[Decimal]:
-        """Get the numbers of an output; 1, 1.0 and 1e0 are the same."""
-        return [
-            Decimal(number)
-            for number in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", output)
-        ]
+        return same_words_and_numbers(output1, output2)
 
     def _compare_error_messages(self, error1: str, error2: str) -> float:
         """Compare error messages and return similarity score."""

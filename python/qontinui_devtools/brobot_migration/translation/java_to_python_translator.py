@@ -6,9 +6,10 @@ import re
 from typing import Any
 
 from ..core.interfaces import TestTranslator
+from ..core.java_literals import append_comment, convert_java_literals, split_comments
 from ..core.models import TestFile, TestMethod
 from ..core.unique_names import unique_names
-from .assertion_converter import AssertionConverter, hides_assertion
+from .assertion_converter import AssertionConverter, expect_error
 
 
 class JavaToPythonTranslator(TestTranslator):
@@ -255,15 +256,11 @@ class JavaToPythonTranslator(TestTranslator):
             r"expected\s*=\s*(?:[a-z]\w*\.)*([\w.]+)\.class", test_annotation
         )
         if expected_match:
-            skipped = (
-                ['pytest.skip("Not translated: pytest.raises would hide an assertion")']
-                if hides_assertion(expected_match.group(1), "\n".join(body_lines))
-                else []
-            )
-            body_lines = [
-                *skipped,
-                f"with pytest.raises({expected_match.group(1)}):",
-                *(f"    {line}" for line in body_lines),
+            body_lines = expect_error(
+                expected_match.group(1), method.body, body_lines
+            ) or [
+                'pytest.skip("Not translated: pytest.raises would accept a wrong error")',
+                *body_lines,
             ]
 
         lines.extend([f"    {line}" for line in body_lines])
@@ -362,13 +359,12 @@ class JavaToPythonTranslator(TestTranslator):
             return []
 
         lines: list[Any] = []
-        for line in body.split("\n"):
-            line = line.strip()
-            if not line:
-                continue
-
-            # Translate common Java patterns
-            lines.extend(self._translate_java_line(line).split("\n"))
+        for line, comment in split_comments(body):
+            if line:
+                # Translate common Java patterns
+                lines.extend(append_comment(self._translate_java_line(line), comment))
+            elif comment:
+                lines.append(comment)
 
         # A block that holds only comments is a syntax error
         if all(line.startswith("#") for line in lines):
@@ -378,9 +374,6 @@ class JavaToPythonTranslator(TestTranslator):
 
     def _translate_java_line(self, line: str) -> str:
         """Translate a single Java line to Python."""
-        if line.startswith("//"):
-            return f"#{line[2:]}"
-
         # The assertion names are only known before the calls are renamed
         line = self.translate_assertions(line).rstrip(";")
 
@@ -394,16 +387,13 @@ class JavaToPythonTranslator(TestTranslator):
 
     def _translate_names(self, line: str) -> str:
         """Translate the names and literals that are not inside a string literal."""
-        literals = {"true": "True", "false": "False", "null": "None"}
-
-        def replace_name(match: re.Match[str]) -> str:
-            name = match.group()
+        return convert_java_literals(
+            line,
             # An assertion that was not converted stays recognizable
-            if name.startswith(('"', "assert")):
-                return name
-            return literals.get(name) or self._camel_to_snake(name)
-
-        return re.sub(r'"(?:\\.|[^"\\])*"|\b[a-z]\w*\b', replace_name, line)
+            lambda name: (
+                name if name.startswith("assert") else self._camel_to_snake(name)
+            ),
+        )
 
     def _translate_variable_declarations(self, line: str) -> str:
         """Translate Java variable declarations to Python."""
@@ -441,18 +431,7 @@ class JavaToPythonTranslator(TestTranslator):
 
     def _translate_value(self, value: str) -> str:
         """Translate Java values to Python equivalents."""
-        value = value.strip()
-
-        # Boolean values
-        if value == "true":
-            return "True"
-        elif value == "false":
-            return "False"
-        elif value == "null":
-            return "None"
-
-        # String literals - no change needed
-        # Numeric literals - no change needed
+        value = convert_java_literals(value.strip())
 
         # Constructor calls
         if "new " in value:

@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the background. It was 5.0 and had no effect.
 - `profile cpu` needs py-spy 0.4.2 or newer.
 - `profile cpu` needs `--output`. The other commands write a file only if you name one.
+- `brobot_migration` takes the outputs of two tests for equal only if their words, numbers
+  and operators are the same. Punctuation, quotes, white space, times of day with a date,
+  numbers such as `0x1F` and the first directory of a path make no difference.
+  Before, outputs that are 90 % or 95 % alike were equal, such as "passed" and "failed" at
+  the end of a long text.
+- `brobot_migration` `config --create` exits with 1 if the file exists. It overwrote the
+  file.
 - The commands end with the exit code of the script if that fails.
 
 ### Removed
@@ -40,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `brobot_migration.config` module and the `enable_mock_migration`,
   `parallel_execution` and `comparison_mode` settings, which nothing read. A configuration
   file that holds them still loads.
+- `brobot_migration`: `tolerance_threshold` of `BehavioralEquivalenceConfig` and
+  `AssertionValidator.apply_tolerance_threshold()`
 
 ### Fixed
 
@@ -54,6 +63,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flame graphs draw each call above its caller, show names such as `<module>` instead of
   writing a broken SVG, and give speedscope the outermost frame first
 - Names of events are shown as text in the HTML timeline. They could run as script.
+- `brobot_migration` runs a test in a subdirectory with the modules beside it on the import
+  path. Before, a test that imports a helper in its directory failed.
+- `brobot_migration` converts `verify(mock).method(...)` to a count of the calls with these
+  arguments. Before, two such checks of one method made correct code fail.
+- `brobot_migration`: a test that expects an `Exception` no longer passes because of a
+  failed assertion, such as `Mockito.verify(...)` or `Assert.fail()`, or of a name that the
+  migrated test does not define.
+- `brobot_migration` converts Java numbers such as `42L` and `1.5f`, `User.class`, and a
+  `//` comment after code. Before, they made the migrated file a syntax error.
+- `brobot_migration` `IntegrationTestGenerator` writes a file that runs: its fixtures work,
+  and each Java test is a skipped test. Before, every test failed, and some Java tests were
+  missing.
 
 ## [1.1.0] - 2025-10-28
 

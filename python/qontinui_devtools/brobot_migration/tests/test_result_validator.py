@@ -8,6 +8,7 @@ as required by task 9.1.
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -261,7 +262,7 @@ class TestResultValidator:
     def test_custom_equivalence_config(self) -> None:
         """Test custom behavioral equivalence configuration."""
         config = BehavioralEquivalenceConfig(
-            ignore_whitespace=True, ignore_case=True, tolerance_threshold=0.8
+            ignore_whitespace=True, ignore_case=True
         )
 
         validator = ResultValidator(config)
@@ -288,6 +289,56 @@ class TestResultValidator:
 
         # Should be equivalent due to ignore_case and ignore_whitespace
         assert comparison.validation_result == ValidationResult.EQUIVALENT
+
+    def _compare_behavior(
+        self, java_output: str, python_output: str, **config: Any
+    ) -> ValidationResult:
+        java_result, python_result = (
+            TestResult(
+                test_name="t",
+                test_file="t",
+                passed=True,
+                execution_time=0.1,
+                output=output,
+            )
+            for output in (java_output, python_output)
+        )
+        validator = ResultValidator(BehavioralEquivalenceConfig(**config))
+        return validator.compare_test_outputs(
+            java_result, python_result, ComparisonType.BEHAVIOR
+        ).validation_result
+
+    def test_long_output_does_not_hide_a_difference(self) -> None:
+        """Test that one word or number counts however long the outputs are."""
+        context = "The nightly run in the test environment of the company has now " * 2
+        for java, python in (
+            ("passed", "failed"),
+            ("completed", "not completed"),
+            ("processed 15 items", "processed 16 items"),
+        ):
+            assert (
+                self._compare_behavior(context + java, context + python)
+                == ValidationResult.DIFFERENT
+            )
+        assert (
+            self._compare_behavior('The value "a" is true', "the value 'a' is True.")
+            == ValidationResult.DIFFERENT
+        )
+        assert (
+            self._compare_behavior('The value "a" is true', "The value 'a' is True.")
+            == ValidationResult.EQUIVALENT
+        )
+
+    def test_white_space_counts_if_it_is_not_ignored(self) -> None:
+        """Test that the configuration is followed."""
+        for ignored, expected in (
+            (True, ValidationResult.EQUIVALENT),
+            (False, ValidationResult.DIFFERENT),
+        ):
+            assert (
+                self._compare_behavior("a  b", "a b", ignore_whitespace=ignored)
+                == expected
+            )
 
     def test_validation_history_tracking(self) -> None:
         """Test that validation history is properly tracked."""
