@@ -205,6 +205,23 @@ PROTECTED = {
         _data[key] = 1
         _lock.release()
     """,
+    "another name of the lock": """
+        mine = _guard
+        with mine:
+            _data[key] = 1
+    """,
+    "another name of the lock, no longer used": """
+        mine = _guard
+        mine.acquire()
+        mine = None
+        _data[key] = 1
+        _guard.release()
+    """,
+    "comprehension with a name of its own": """
+        lock = session
+        with lock:
+            _data[key] = [lock for lock in key]
+    """,
     "acquired in every case": """
         match key:
             case 1:
@@ -496,6 +513,91 @@ UNPROTECTED = {
         if ok:
             _data[key] = 1
     """,
+    "variable assigned by except": """
+        ok = _lock.acquire(timeout=1)
+        try:
+            session.send()
+        except OSError as ok:
+            if ok:
+                _data[key] = 1
+    """,
+    "variable assigned by a case": """
+        ok = _lock.acquire(timeout=1)
+        match key:
+            case ok:
+                pass
+        if ok:
+            _data[key] = 1
+    """,
+    "variable assigned by a case that is not taken": """
+        ok = _lock.acquire(timeout=1)
+        match key:
+            case [*ok] if not ok:
+                return
+        if ok:
+            _data[key] = 1
+    """,
+    "variable assigned by the rest of a mapping": """
+        ok = _lock.acquire(timeout=1)
+        match key:
+            case {"a": 1, **ok}:
+                pass
+        if ok:
+            _data[key] = 1
+    """,
+    "variable assigned by import": """
+        ok = _lock.acquire(timeout=1)
+        import os as ok
+        if ok:
+            _data[key] = 1
+    """,
+    "variable assigned by def": """
+        ok = _lock.acquire(timeout=1)
+        def ok():
+            pass
+        if ok:
+            _data[key] = 1
+    """,
+    "variable assigned by class": """
+        ok = _lock.acquire(timeout=1)
+        class ok:
+            pass
+        if ok:
+            _data[key] = 1
+    """,
+    "variable assigned by a nested function": """
+        def reset():
+            nonlocal ok
+            ok = True
+        ok = _lock.acquire(timeout=1)
+        reset()
+        if ok:
+            _data[key] = 1
+    """,
+    "released by another name": """
+        mine = _guard
+        _guard.acquire()
+        mine.release()
+        _data[key] = 1
+    """,
+    "released by a name given in one branch": """
+        mine = _guard
+        if key:
+            mine = session
+        with mine:
+            _data[key] = 1
+    """,
+    "lock variable assigned again": """
+        lock = session
+        lock.acquire()
+        lock = key
+        _data[key] = 1
+    """,
+    "owner of the lock assigned again": """
+        session.lock.acquire()
+        session = key
+        _data[key] = 1
+    """,
     "kept result after a release": """
         ok = _lock.acquire(timeout=1)
         if ok:
@@ -717,6 +819,12 @@ if not _data:
         _data.update(a=1)
 return _data
 """
+READ_OUTSIDE = """
+print(_data)
+with _lock:
+    value = _data[key]
+    _data[key] = value + 1
+"""
 COPY_CHECKED_OUTSIDE = """
 value = _data.get(key)
 if value is None:
@@ -742,6 +850,7 @@ with _lock:
     [
         (DOUBLE_CHECKED, [["double-checked-locking"]]),
         (CHECKED_OUTSIDE_ONLY, [["check-then-act"]]),
+        (READ_OUTSIDE, []),
         (COPY_CHECKED_OUTSIDE, [["check-then-act"]]),
         (COPY_NOT_CHECKED, []),
         (CHECKED_INSIDE_ONLY, []),
@@ -749,6 +858,7 @@ with _lock:
     ids=[
         "double-checked",
         "checked outside only",
+        "read outside, not checked",
         "copy checked outside",
         "copy replaced before the check",
         "no check",
@@ -761,6 +871,154 @@ def test_patterns_with_every_write_locked(
     races = analyze_body(tmp_path, body)
     assert [race.patterns_detected for race in races] == patterns
     assert all(race.severity in ("medium", "high", "critical") for race in races)
+
+
+LOCK_PAIRS = """
+import threading
+from package.locks import imported_lock, other_imported_lock
+
+_data = {}
+_lock = threading.Lock()
+_other_lock = threading.Lock()
+_same_lock = _lock
+_condition = threading.Condition(_lock)
+_lazy_lock = None
+lock = threading.Lock()  # Not the parameter of write_too
+_chained_lock = _chained_too_lock = threading.Lock()
+
+class Base:
+    _lock = threading.Lock()
+
+    def __init__(self, lock):
+        self._own_lock = threading.Lock()
+        self._given_lock = lock
+        self._condition = threading.Condition(self._own_lock)
+
+class Child(Base):
+    def __init__(self, session):
+        self.session = session
+        self._lock = threading.Lock()
+
+    def write(self, key):
+        with {first}:
+            _data[key] = 1
+
+    @classmethod
+    def write_too(cls, key, self, lock):
+        with {second}:
+            _data[key] = 2
+
+def init():
+    global _lazy_lock
+    _lazy_lock = threading.Lock()
+
+_child = Child(None)
+_child._lock = threading.Lock()
+"""
+
+
+STRANGER = """
+class Stranger:
+    def __init__(self):
+        self._lock = threading.Lock()
+
+    def write(self, key):
+        with self._lock:
+            _data[key] = 3
+"""
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "different"),
+    [
+        ("_lock", "_lock", False),
+        ("_lock", "_other_lock", True),
+        ("_lock, _other_lock", "_other_lock", False),
+        ("self._lock", "cls._lock", False),
+        ("self._lock", "Base._lock", False),
+        ("Child._lock", "cls._lock", False),
+        ("self._lock", "_lock", True),
+        ("_lazy_lock", "_lock", True),
+        # A condition made from a lock takes that lock
+        ("_condition", "_lock", False),
+        ("_condition", "_other_lock", True),
+        ("self._condition", "self._own_lock", False),
+        ("self._condition", "_lock", True),
+        # Nothing tells whether these are the same
+        ("_same_lock", "_lock", False),
+        ("_chained_lock", "_chained_too_lock", False),
+        ("self._given_lock", "_lock", False),
+        ("self._inherited_lock", "_lock", False),
+        ("_child._lock", "self._lock", False),
+        ("self.session.lock", "_lock", False),
+        ("self.session.get_lock()", "_lock", False),
+        ("_lock", "lock", False),
+        ("imported_lock", "_lock", False),
+        ("imported_lock", "other_imported_lock", False),
+    ],
+)
+def test_writes_under_different_locks(
+    tmp_path: Path, first: str, second: str, different: bool
+) -> None:
+    """Locks protect only if they exclude each other, which takes the same lock."""
+    source = LOCK_PAIRS.replace("{first}", first).replace("{second}", second)
+    races = analyze(tmp_path, source)
+    if not different:
+        assert races == []
+        return
+    (race,) = races
+    assert race.severity == "high"
+    assert race.patterns_detected == ["different-locks"]
+    assert "is guarded by different locks" in race.description
+    assert "they share none" in race.description
+    assert "the same lock for every access" in race.suggestion
+
+
+def test_locks_of_unrelated_classes_are_different(tmp_path: Path) -> None:
+    """Two classes may use one name for two locks."""
+    source = LOCK_PAIRS.replace("{first}", "self._lock").replace("{second}", "cls._lock")
+    (race,) = analyze(tmp_path, source + STRANGER)
+    assert race.patterns_detected == ["different-locks"]
+
+
+CLASS_STATE = """
+import threading
+
+class Registry:
+    _items = {}
+    _lock = threading.Lock()
+    _other_lock = threading.Lock()
+
+    def add(self, key):
+        with self._lock:
+            self._items[key] = 1
+
+    def remove(self, key):
+        with self.LOCK:
+            del self._items[key]
+
+class Unrelated:
+    def __init__(self):
+        self._items = {}
+        self._lock = threading.Lock()
+
+    def add(self, key):
+        with self._lock:
+            self._items[key] = 1
+"""
+
+
+@pytest.mark.parametrize(("lock", "races"), [("_lock", 0), ("_other_lock", 1)])
+def test_class_state_under_different_locks(
+    tmp_path: Path, lock: str, races: int
+) -> None:
+    """An attribute of the same name in another class is another variable."""
+    source = CLASS_STATE.replace("LOCK", lock)
+    # Without the assignment in __init__, which is a write without a lock
+    source = source.replace("        self._items = {}\n", "")
+    (tmp_path / "registry.py").write_text(source)
+    found = RaceConditionDetector(tmp_path / "registry.py").analyze()
+    assert [race.patterns_detected for race in found] == [["different-locks"]] * races
 
 
 HOLDERS = {

@@ -100,6 +100,9 @@ class StateAccess:
     is_global: bool = False  # The first part of the name is a module-level name
     in_condition: bool = False  # Evaluated in the test of an if, while or ternary
     is_method_call: bool = False  # A write made by calling a mutating method
+    # Every lock held, or None for one that may be the same as any other
+    locks: tuple[str | None, ...] = ()
+    owner: str | None = None  # Class family, if the access is to its attribute
 
 
 @dataclass
@@ -121,6 +124,8 @@ class AnalysisContext:
     shared_states: list[dict[str, Any]] = field(default_factory=list)
     state_accesses: list[StateAccess] = field(default_factory=list)
     locks: list[LockInfo] = field(default_factory=list)
+    # Class -> name shared by the classes that inherit from each other in the file
+    families: dict[str, str] = field(default_factory=dict)
     parse_error: str | None = None  # Set when the file could not be analyzed
 
 
@@ -132,8 +137,18 @@ class _Attempt:
     lock: str
 
 
-# The locks held at a point, and the attempts whose result is not yet known
-Held = tuple[str | _Attempt, ...]
+@dataclass(frozen=True)
+class _Alias:
+    """A local variable that refers to a lock, as in ``l = self._lock``."""
+
+    variable: str
+    lock: str
+
+
+# What is known at a point: the locks held, the attempts whose result is not yet
+# known, and the other names of locks
+Fact = str | _Attempt | _Alias
+Held = tuple[Fact, ...]
 
 
 def _lock_type(node: ast.AST | None) -> str | None:
@@ -166,6 +181,18 @@ def _last_name(node: ast.AST) -> str | None:
     return None
 
 
+def _is_none(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _shared_lock(node: ast.AST | None) -> ast.expr | None:
+    """Return the lock that ``Condition(lock)`` uses instead of one of its own."""
+    if _lock_type(node) != "Condition" or not isinstance(node, ast.Call):
+        return None
+    arguments = [*node.args[:1], *(k.value for k in node.keywords)]
+    return next((a for a in arguments if not _is_none(a)), None)
+
+
 def _looks_like_lock(name: str) -> bool:
     """Return True if the name says that the object is a lock.
 
@@ -193,7 +220,12 @@ def _common(*states: Held) -> Held:
     return tuple(common)
 
 
-def _without(state: Held, released: Iterable[str | _Attempt]) -> Held:
+def _begins_with(expression: str, name: str) -> bool:
+    """Return True if the expression is the variable or reached through it."""
+    return re.match(rf"{re.escape(name)}(?!\w)", expression) is not None
+
+
+def _without(state: Held, released: Iterable[Fact]) -> Held:
     """Return the state after the given releases."""
     remaining = list(state)
     for lock in released:
@@ -313,12 +345,28 @@ class _LockCollector(ast.NodeVisitor):
         # (class, attribute) -> for each assigned value, whether it is an
         # exclusive lock, or None if it is not a lock constructor
         self.attributes: dict[tuple[str, str], list[bool | None]] = {}
+        # (class or other object, "" for the module, and name) -> the values it is
+        # assigned, with None for one that is not known
+        self.values: dict[tuple[str, str], list[ast.AST | None]] = {}
+        self.families: dict[str, str] = {}
         self._class_stack: list[str] = []
         self._in_function = False
         self._global_names: set[str] = set()
         self._named_calls: set[int] = set()
 
+    def _join_families(self, node: ast.ClassDef) -> None:
+        self.families.setdefault(node.name, node.name)
+        joined = {self.families[node.name]}
+        for base in node.bases:
+            name = base.value if isinstance(base, ast.Subscript) else base
+            if isinstance(name, ast.Name) and name.id in self.families:
+                joined.add(self.families[name.id])
+        for name, family in self.families.items():
+            if family in joined:
+                self.families[name] = min(joined)
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._join_families(node)
         in_function, self._in_function = self._in_function, False
         self._class_stack.append(node.name)
         self.generic_visit(node)
@@ -345,6 +393,8 @@ class _LockCollector(ast.NodeVisitor):
             exclusive = _is_exclusive_lock(value)
 
         for target in targets:
+            if isinstance(target, ast.Tuple | ast.List):
+                self._visit_assignment(target.elts, None)
             name = _last_name(target)
             if name is None:
                 continue
@@ -360,6 +410,11 @@ class _LockCollector(ast.NodeVisitor):
             else:
                 scope = "class" if owner else "module"
 
+            if scope != "local":
+                # Two names for one object cannot be told apart
+                known = value if len(targets) == 1 else None
+                object_name = owner or ("?" if scope == "instance" else "")
+                self.values.setdefault((object_name, name), []).append(known)
             if owner:
                 self.attributes.setdefault((owner, name), []).append(exclusive)
             if lock_type and value is not None:
@@ -374,6 +429,13 @@ class _LockCollector(ast.NodeVisitor):
             self._visit_assignment([node.target], node.value)
         self.generic_visit(node)
 
+    def _visit_import(self, node: ast.Import | ast.ImportFrom) -> None:
+        for alias in node.names:
+            name = alias.asname or alias.name
+            self.values.setdefault(("", name), []).append(None)
+
+    visit_Import = visit_ImportFrom = _visit_import
+
     def visit_Call(self, node: ast.Call) -> None:
         lock_type = _lock_type(node)
         if lock_type and id(node) not in self._named_calls:
@@ -383,6 +445,9 @@ class _LockCollector(ast.NodeVisitor):
 
 class ConcurrencyVisitor(ast.NodeVisitor):
     """Find shared mutable state, and the locks held at each access to it.
+
+    A lock that is released by a helper function, through a bound method or by
+    calling ``__exit__`` still counts as held.
 
     The visitor follows the order of execution. ``_held`` has the locks that are
     held on every path to the current statement, so where paths meet, a lock counts
@@ -399,12 +464,17 @@ class ConcurrencyVisitor(ast.NodeVisitor):
 
         self._held: Held = ()
         self._terminated = False  # The current path has left the block
-        # Every explicit release so far, in order, and every attempt forgotten
-        self._released: list[str | _Attempt] = []
+        # Every explicit release so far, in order, and every fact forgotten
+        self._released: list[Fact] = []
         # For each enclosing loop, the state at each break (True) or continue
         self._loop_exits: list[list[tuple[bool, Held]]] = []
         # Local variable -> the reads of shared state its value was computed from
         self._derived: dict[str, list[StateAccess]] = {}
+        # Locals of this function that a nested one may assign at any time
+        self._shared_locals: set[str] = set()
+        self._values: dict[tuple[str, str], list[ast.AST | None]] = {}
+        # Lock, as written in this function -> which lock it is, if that is known
+        self._identities: dict[str, str | None] = {}
 
     def analyze(self, tree: ast.Module) -> AnalysisContext:
         """Analyze AST and return context."""
@@ -412,6 +482,8 @@ class ConcurrencyVisitor(ast.NodeVisitor):
         collector.visit(tree)
         self.context.locks = collector.locks
         self._lock_attributes = collector.attributes
+        self._values = collector.values
+        self.context.families = collector.families
 
         self._scopes.append(_BindingCollector("module").collect(tree.body))
         self._visit_all(tree.body)
@@ -430,6 +502,7 @@ class ConcurrencyVisitor(ast.NodeVisitor):
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         """Visit class definition to find class variables."""
+        self._forget_value(node.name)
         for expr in (*node.decorator_list, *node.bases, *node.keywords):
             self.visit(expr)
 
@@ -473,6 +546,7 @@ class ConcurrencyVisitor(ast.NodeVisitor):
 
     def _visit_function(self, node: FunctionNode) -> None:
         """Visit function definition."""
+        self._forget_value(node.name)
         # Decorators and defaults are evaluated here, the body when it is called.
         self._visit_all(node.decorator_list)
         self._visit_defaults(node.args)
@@ -503,7 +577,13 @@ class ConcurrencyVisitor(ast.NodeVisitor):
     ) -> None:
         """Visit a function body, which does not run under the current locks."""
         saved = (self._held, self._terminated, self._released, self._loop_exits)
-        in_condition, derived = self._in_condition, self._derived
+        outer = (self._in_condition, self._derived, self._shared_locals)
+        identities, self._identities = self._identities, {}
+        nodes = list(nodes)
+        declared = (n for node in nodes for n in ast.walk(node))
+        self._shared_locals = {
+            name for n in declared if isinstance(n, ast.Nonlocal) for name in n.names
+        }
         self._derived = {}
         self._held, self._terminated, self._released, self._loop_exits = (), False, [], []
         self._in_condition = False
@@ -512,7 +592,8 @@ class ConcurrencyVisitor(ast.NodeVisitor):
         visit_body()
         self._scopes.pop()
         self._function_stack.pop()
-        self._in_condition, self._derived = in_condition, derived
+        self._in_condition, self._derived, self._shared_locals = outer
+        self._identities = identities
         self._held, self._terminated, self._released, self._loop_exits = saved
 
     def _visit_comprehension(
@@ -716,9 +797,24 @@ class ConcurrencyVisitor(ast.NodeVisitor):
 
     visit_Try = visit_TryStar = _visit_try
 
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        """Visit a handler, which binds its name first."""
+        if node.type:
+            self.visit(node.type)
+        if node.name:
+            self._forget_value(node.name)
+        self._visit_all(node.body)
+
     def visit_Match(self, node: ast.Match) -> None:
         """Visit the cases as alternatives."""
         self.visit(node.subject)
+        for case in node.cases:
+            # A pattern may bind its names even if the case is not taken
+            for pattern in ast.walk(case.pattern):
+                if isinstance(pattern, ast.MatchAs | ast.MatchStar) and pattern.name:
+                    self._forget_value(pattern.name)
+                elif isinstance(pattern, ast.MatchMapping) and pattern.rest:
+                    self._forget_value(pattern.rest)
         start = self._held
         ends: list[Held | None] = []
         last = node.cases[-1]
@@ -756,6 +852,7 @@ class ConcurrencyVisitor(ast.NodeVisitor):
     def _lock_key(self, node: ast.expr) -> str | None:
         """Return a key for the lock an expression denotes, or None if it is none.
 
+        The key is the expression itself, or the one that its variable stands for.
         When in doubt the answer is None: taking something else for a lock hides
         real races.
         """
@@ -771,12 +868,63 @@ class ConcurrencyVisitor(ast.NodeVisitor):
             # A method called rlock gives a new RLock or the reader side of a lock.
             if name.lower().endswith("rlock"):
                 return None
-            return ast.unparse(node)
-        if isinstance(node, ast.Name) and self._is_lock_name(node.id):
-            return node.id
-        if isinstance(node, ast.Attribute) and self._is_lock_attribute(node):
-            return ast.unparse(node)
-        return None
+        elif isinstance(node, ast.Name):
+            for fact in self._held:
+                if isinstance(fact, _Alias) and fact.variable == node.id:
+                    return fact.lock
+            if not self._is_lock_name(node.id):
+                return None
+        elif not (isinstance(node, ast.Attribute) and self._is_lock_attribute(node)):
+            return None
+        key = ast.unparse(node)
+        self._identities[key] = self._lock_identity(node)
+        return key
+
+    def _lock_identity(self, node: ast.AST | None, depth: int = 0) -> str | None:
+        """Return which lock an expression denotes, or None if that is not known.
+
+        It is known for a variable of the module, and for an attribute reached
+        through self, cls or the class, if the file assigns it nothing but new locks.
+        """
+        if isinstance(node, ast.Name) and self._is_global(node.id):
+            owner, name = "", node.id
+            values = self._values.get(("", name), [])
+        elif isinstance(node, ast.Attribute):
+            family = self._family(node.value)
+            if family is None:
+                return None
+            owner, name = f"{family}.", node.attr
+            values = [
+                value
+                for (owner_class, attribute), assigned in self._values.items()
+                if owner_class  # Not a variable of the module
+                and attribute == name
+                # An object of any other name may be one of this class
+                and self.context.families.get(owner_class, family) == family
+                for value in assigned
+            ]
+        else:
+            return None
+
+        created = [v for v in values if not _is_none(v)]
+        if not created or not all(map(_lock_type, created)):
+            return None
+        shared = [lock for v in created if (lock := _shared_lock(v)) is not None]
+        if shared:
+            # Condition(lock) is another name of the lock
+            same = len(created) == 1 and depth < 5
+            return self._lock_identity(shared[0], depth + 1) if same else None
+        return owner + name
+
+    def _family(self, node: ast.AST) -> str | None:
+        """Return the family if the expression is a class, self or cls."""
+        if not isinstance(node, ast.Name):
+            return None
+        if node.id in ("self", "cls"):
+            name = self._class_stack[-1] if self._class_stack else None
+        else:
+            name = node.id if self._is_global(node.id) else None
+        return self.context.families.get(name) if name else None
 
     def _is_lock_name(self, name: str) -> bool:
         scope = self._find_scope(name)
@@ -824,7 +972,8 @@ class ConcurrencyVisitor(ast.NodeVisitor):
         if not isinstance(call, ast.Call) or not self._is_method(call, "acquire"):
             return None
         # With a timeout, or without blocking, the ignored result may be False. That
-        # includes timeout=-1, which only threading.Lock takes for "no limit".
+        # includes timeout=-1, which is no limit to the locks of threading, but makes
+        # those of multiprocessing return at once.
         blocking = [*call.args, *(k.value for k in call.keywords)]
         if len(blocking) > 1 or any(k.arg != "blocking" for k in call.keywords):
             return None
@@ -876,17 +1025,36 @@ class ConcurrencyVisitor(ast.NodeVisitor):
             target = node.targets[0]
         elif isinstance(node, ast.AnnAssign):
             target = node.target
-        if isinstance(target, ast.Name) and not self._is_global(target.id):
+        if (
+            isinstance(target, ast.Name)
+            and target.id not in self._shared_locals
+            and not self._is_global(target.id)
+        ):
             return target.id
         return None
 
     def _forget_value(self, variable: str) -> None:
-        """Drop what is known about the old value of a variable."""
+        """Drop what is known about the old value of a variable.
+
+        That includes the locks it referred to: a later release of one cannot be
+        recognized, because the variable no longer leads to it.
+        """
+        if self._scopes[-1].kind == "comprehension":
+            if variable in self._scopes[-1].bound:
+                return  # A name of its own
         self._derived.pop(variable, None)
-        for entry in self._held:
-            if isinstance(entry, _Attempt) and entry.variable == variable:
-                self._released.append(entry)
-                self._held = _without(self._held, [entry])
+        for fact in self._held:
+            lock = fact if isinstance(fact, str) else fact.lock
+            own = not isinstance(fact, str) and fact.variable == variable
+            if own or _begins_with(lock, variable):
+                self._released.append(fact)
+                self._held = _without(self._held, [fact])
+
+    def _visit_import(self, node: ast.Import | ast.ImportFrom) -> None:
+        for alias in node.names:
+            self._forget_value(alias.asname or alias.name.split(".")[0])
+
+    visit_Import = visit_ImportFrom = _visit_import
 
     def visit_Expr(self, node: ast.Expr) -> None:
         """Visit an expression statement, which may be ``lock.acquire()``."""
@@ -918,10 +1086,14 @@ class ConcurrencyVisitor(ast.NodeVisitor):
         recorded = len(self.context.state_accesses)
         self.visit(value)
         accesses = self.context.state_accesses[recorded:]
+        refers = isinstance(value, ast.Name | ast.Attribute)
+        lock = self._lock_key(value) if refers else None
         self._visit_all(targets)
         self._record_acquire(node)
         variable = self._assigned_local(node)
         if variable:
+            if lock and not _begins_with(lock, variable):
+                self._held = (*self._held, _Alias(variable, lock))
             self._derived[variable] = [a for a in accesses if a.access_type == "read"]
 
     def _record_module_globals(
@@ -1022,6 +1194,11 @@ class ConcurrencyVisitor(ast.NodeVisitor):
             return  # A local variable
 
         held = [lock for lock in self._held if isinstance(lock, str)]
+        receiver: ast.expr | None = node
+        while isinstance(receiver, ast.Subscript):
+            receiver = receiver.value
+        # Only the attribute itself, not what is reached through it
+        receiver = receiver.value if isinstance(receiver, ast.Attribute) else None
         self.context.state_accesses.append(
             StateAccess(
                 name=name,
@@ -1034,6 +1211,8 @@ class ConcurrencyVisitor(ast.NodeVisitor):
                 is_global=is_global,
                 in_condition=self._in_condition,
                 is_method_call=is_method_call,
+                locks=tuple(self._identities[lock] for lock in held),
+                owner=self._family(receiver) if receiver else None,
             )
         )
 

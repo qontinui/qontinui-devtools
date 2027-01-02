@@ -8,6 +8,7 @@ from .ast_analyzer import LOCK_TYPES, AnalysisContext, StateAccess, analyze_file
 from .heuristics import (
     calculate_severity,
     get_false_positive_indicators,
+    have_different_locks,
     is_check_then_act_pattern,
     is_double_checked_locking,
     is_likely_thread_safe,
@@ -43,7 +44,18 @@ class RaceCondition:
 
 
 class RaceConditionDetector:
-    """Static analyzer for race conditions."""
+    """Static analyzer for race conditions.
+
+    It looks at one file at a time and does not follow calls. What it cannot see:
+
+    - A release by a helper function, through a bound method (``r = lock.release``)
+      or by calling ``__exit__``: the lock still counts as held.
+    - Two different locks, unless the file creates both and they are variables of the
+      module or attributes of self, cls or the class. A lock that is a parameter,
+      imported, returned by a call or reached through another object may be the same
+      as any other lock. ``self._lock`` counts as one lock for all instances.
+    - A read and a write that depend on each other but take the lock separately.
+    """
 
     def __init__(
         self,
@@ -215,7 +227,7 @@ class RaceConditionDetector:
 
         # If all accesses are in lock context, it's protected
         if accesses and all(a.in_lock_context for a in accesses):
-            return True
+            return not self._has_different_locks(state, accesses, context)
 
         return False
 
@@ -254,7 +266,8 @@ class RaceConditionDetector:
             if is_double_checked_locking(accesses):
                 patterns.append("double-checked-locking")
 
-            if not unprotected_writes and not patterns:
+            different_locks = self._has_different_locks(state, accesses, context)
+            if not unprotected_writes and not patterns and not different_locks:
                 # No unprotected writes, likely safe
                 continue
 
@@ -271,6 +284,10 @@ class RaceConditionDetector:
             )
             if patterns and severity == "low":
                 severity = "medium"  # A fault even if every write is locked
+            if different_locks:
+                patterns.append("different-locks")
+                if severity != "critical":
+                    severity = "high"  # No better than a write without a lock
 
             # Build description
             description = self._build_description(state, accesses, context)
@@ -283,6 +300,10 @@ class RaceConditionDetector:
                 accesses=accesses,
                 context=context,
             )
+            if different_locks:
+                suggestion = (
+                    f"Hold the same lock for every access to '{state.name}'. {suggestion}"
+                )
 
             # Get false positive indicators
             fp_indicators = get_false_positive_indicators(
@@ -335,6 +356,21 @@ class RaceConditionDetector:
         return accesses
 
     @staticmethod
+    def _has_different_locks(
+        state: SharedState, accesses: list[StateAccess], context: AnalysisContext
+    ) -> bool:
+        """Check if the accesses are guarded by locks that do not exclude each other."""
+        if state.class_name:
+            # An attribute of the same name may belong to an unrelated object
+            family = context.families.get(state.class_name)
+            accesses = [
+                a
+                for a in accesses
+                if a.owner == family and a.name.split(".")[1] == state.name
+            ]
+        return have_different_locks(accesses)
+
+    @staticmethod
     def _holds_lock(state: SharedState, context: AnalysisContext) -> bool:
         """Check if the variable is where a lock is kept."""
         for lock in context.locks:
@@ -383,11 +419,16 @@ class RaceConditionDetector:
             )
         elif unprotected_writes == 1:
             parts.append("has unprotected write operation")
+        elif self._has_different_locks(state, accesses, context):
+            locks = {a.lock_name for a in accesses if a.lock_name}
+            parts.append(f"is guarded by different locks: {', '.join(sorted(locks))}")
         elif unprotected_reads > 0:
             parts.append("is checked without the lock that its write holds")
 
         # Lock context
-        if protected_accesses > 0:
+        if protected_accesses == len(accesses):
+            parts.append("Every access holds a lock, but they share none")
+        elif protected_accesses > 0:
             parts.append(
                 f"Some accesses ({protected_accesses}) are protected but not all"
             )

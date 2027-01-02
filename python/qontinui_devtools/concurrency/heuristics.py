@@ -199,6 +199,8 @@ def is_double_checked_locking(accesses: list[StateAccess]) -> bool:
     for i, first in enumerate(accesses):
         if first.access_type != "read" or first.in_lock_context:
             continue
+        if not first.in_condition:
+            continue  # Nothing depends on it
         checked_again = False
         for access in accesses[i + 1 :]:
             if access.function != first.function or not access.in_lock_context:
@@ -210,6 +212,18 @@ def is_double_checked_locking(accesses: list[StateAccess]) -> bool:
             else:
                 break
     return False
+
+
+def have_different_locks(accesses: list[StateAccess]) -> bool:
+    """Check if two accesses, one of them a write, hold locks but share none.
+
+    A lock that may be the same as another one counts as the same.
+    """
+    locked = [a for a in accesses if a.locks and None not in a.locks]
+    writes = [a for a in locked if "write" in a.access_type]
+    return any(
+        set(write.locks).isdisjoint(other.locks) for write in writes for other in locked
+    )
 
 
 def analyze_lock_granularity(accesses: list[StateAccess]) -> str:
