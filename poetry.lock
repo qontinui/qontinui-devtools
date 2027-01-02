@@ -2354,20 +2354,20 @@ test = ["Cython", "greenlet ; python_version < \"3.14\"", "ipython", "packaging"
 
 [[package]]
 name = "mss"
-version = "10.1.0"
+version = "10.2.0"
 description = "An ultra fast cross-platform multiple screenshots module in pure python using ctypes."
 optional = false
 python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "mss-10.1.0-py3-none-any.whl", hash = "sha256:9179c110cadfef5dc6dc4a041a0cd161c74c379218648e6640b48c6b5cfe8918"},
-    {file = "mss-10.1.0.tar.gz", hash = "sha256:7182baf7ee16ca569e2804028b6ab9bcbf6be5c46fc2880840f33b513b9cb4f8"},
+    {file = "mss-10.2.0-py3-none-any.whl", hash = "sha256:e79f428899280e7e64e38365b5bfed683851ebea807eeaeadaf06eb8e0d67197"},
+    {file = "mss-10.2.0.tar.gz", hash = "sha256:ab271860775545e62f29d7b11f82f279ac1048f5bbdd26cfad84830208dbd393"},
 ]
 
 [package.extras]
-dev = ["build (==1.3.0)", "mypy (==1.17.1)", "ruff (==0.12.9)", "twine (==6.1.0)"]
-docs = ["shibuya (==2025.7.24)", "sphinx (==8.2.3)", "sphinx-copybutton (==0.5.2)", "sphinx-new-tab-link (==0.8.0)"]
-tests = ["numpy (==2.2.4) ; sys_platform == \"linux\" and python_version == \"3.13\"", "pillow (==11.3.0) ; sys_platform == \"linux\" and python_version == \"3.13\"", "pytest (==8.4.1)", "pytest-cov (==6.2.1)", "pytest-rerunfailures (==15.1)", "pyvirtualdisplay (==3.0) ; sys_platform == \"linux\""]
+dev = ["build (==1.4.3)", "lxml (==6.1.0)", "mypy (==1.19.1)", "ruff (==0.15.11)", "twine (==6.2.0)"]
+docs = ["myst-parser (==5.0.0) ; python_version >= \"3.12\"", "shibuya (==2026.1.9) ; python_version >= \"3.12\"", "sphinx (==9.1.0) ; python_version >= \"3.12\"", "sphinx-copybutton (==0.5.2) ; python_version >= \"3.12\"", "sphinx-new-tab-link (==0.8.1) ; python_version >= \"3.12\""]
+tests = ["numpy (==2.4.3) ; sys_platform == \"linux\" and python_version == \"3.13\"", "pillow (==12.1.1) ; sys_platform == \"linux\" and python_version == \"3.13\"", "pytest (==8.4.2) ; python_version == \"3.9\"", "pytest (==9.0.2) ; python_version > \"3.9\"", "pytest-cov (==7.1.0)", "pytest-rerunfailures (==16.0.1) ; python_version == \"3.9\"", "pytest-rerunfailures (==16.1) ; python_version > \"3.9\"", "pyvirtualdisplay (==3.0) ; sys_platform == \"linux\""]
 
 [[package]]
 name = "multi-template-matching"
@@ -4094,7 +4094,7 @@ faiss-cpu = "^1.7"
 httpx = "^0.28"
 imagehash = "^4.3"
 lark = "^1.1"
-mss = "^10.0"
+mss = "^10.2"
 Multi-Template-Matching = ">=2.0.0"
 multistate = {path = "../multistate", develop = true}
 networkx = "^3.2"
