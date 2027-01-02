@@ -20,6 +20,15 @@ from qontinui_devtools.testing.mock_input_controller import InputControlError
 class TestMockInputController:
     """Tests for MockInputController."""
 
+    def test_scroll_in_both_directions(self) -> None:
+        """Test that a horizontal scroll is accepted and recorded."""
+        controller = MockInputController()
+
+        assert controller.mouse_scroll(2, horizontal_clicks=-3)
+
+        params = controller.actions[-1].params
+        assert (params["clicks"], params["horizontal_clicks"]) == (2, -3)
+
     def test_records_typed_text(self) -> None:
         """Test that input controller records typed text."""
         controller = MockInputController()

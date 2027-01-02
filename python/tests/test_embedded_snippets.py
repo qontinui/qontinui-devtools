@@ -1,4 +1,4 @@
-"""Tests that the Python source held in this suite's strings is valid.
+"""Tests that the Python source held in the strings of tests and examples is valid.
 
 Analyzers skip a file they cannot parse, so a test whose snippet is damaged can pass
 without testing anything. Tools that rewrite code also reach into strings.
@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 TESTS = Path(__file__).parent
+REPOSITORY = TESTS.parent.parent
 
 # A string is taken for Python if one of its lines begins like a definition or an
 # import, or, in a string of several lines, like any common statement.
@@ -198,6 +199,34 @@ def test_embedded_snippets_are_valid() -> None:
 
 
 @pytest.mark.parametrize(
+    ("folder", "least", "allowed"),
+    [
+        # A line that is printed
+        ("examples", 8, "syntax error: expected an indented block after function"),
+        ("python/examples", 2, None),
+        # These also hold Java, and templates of parts of a file
+        ("python/qontinui_devtools/brobot_migration/tests", 100, "syntax error"),
+        ("python/qontinui_devtools/brobot_migration/translation", 50, "syntax error"),
+    ],
+)
+def test_snippets_outside_of_this_directory(
+    folder: str, least: int, allowed: str | None
+) -> None:
+    """Test that snippets of examples and of brobot_migration import what they use."""
+    checked = 0
+    faults: list[str] = []
+    for path in sorted((REPOSITORY / folder).rglob("*.py")):
+        for line, text in find_snippets(path.read_text(encoding="utf-8")):
+            checked += 1
+            fault = find_fault(text)
+            if fault and not (allowed and fault.startswith(allowed)):
+                faults.append(f"{path.relative_to(REPOSITORY)}:{line}: {fault}")
+
+    assert faults == []
+    assert checked >= least
+
+
+@pytest.mark.parametrize(
     ("snippet", "fault"),
     [
         ("class C:\n    def get(self, key)) -> Any:\n        pass\n", "unmatched ')'"),
@@ -209,7 +238,10 @@ def test_embedded_snippets_are_valid() -> None:
         ("class C:\n    _data={},\n", "stray comma: _data={},"),
         ("class C:\n    def f(self):\n        self.x: dict = {},\n", "stray comma"),
         ("x = ({},)\ny = 1, 2\n(z,) = x\n", None),
-        ("def f():\n    threading.Thread(target=f).start()\n", "not imported: threading"),
+        (
+            "def f():\n    threading.Thread(target=f).start()\n",
+            "not imported: threading",
+        ),
         ("def f(s):\n    return yaml.safe_load(s)\n", "not imported: yaml"),
         ("import time\nimport os.path\n\nos.stat(time.ctime())\n", None),
         ("def put(queue):\n    queue.put(1)\n", None),
@@ -218,7 +250,9 @@ def test_embedded_snippets_are_valid() -> None:
 )
 def test_faults_are_found(snippet: str, fault: str | None) -> None:
     """Test that a damaged snippet is found in a file, and a valid one is not."""
-    source = f"def test_it():\n    '''def prose(: in a docstring'''\n    x = {snippet!r}\n"
+    source = (
+        f"def test_it():\n    '''def prose(: in a docstring'''\n    x = {snippet!r}\n"
+    )
 
     assert list(find_snippets(source)) == [(3, snippet)]
     found = find_fault(snippet)

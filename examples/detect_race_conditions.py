@@ -163,6 +163,8 @@ def analyze_example_code() -> None:
 
         # Example 1: Unprotected class variable
         (tmppath / "bad_cache.py").write_text('''
+from typing import Any
+
 class Cache:
     """Cache with race condition."""
     _data: dict[Any, Any] = {}
@@ -179,6 +181,8 @@ class Cache:
 
         # Example 2: Check-then-act pattern
         (tmppath / "singleton.py").write_text('''
+from typing import Any
+
 class Singleton:
     """Singleton with race condition."""
     _instance = None
@@ -193,6 +197,7 @@ class Singleton:
         # Example 3: Properly protected (should not flag)
         (tmppath / "safe_cache.py").write_text('''
 import threading
+from typing import Any
 
 class SafeCache:
     """Cache with proper locking."""

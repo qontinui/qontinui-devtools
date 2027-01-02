@@ -2,23 +2,14 @@
 
 from collections.abc import Callable
 
-from qontinui_devtools.concurrency.scenarios import (
-    RaceTestResult,
-    run_all_scenarios,
-    test_check_then_act,
-    test_check_then_act_safe,
-    test_counter_increment,
-    test_counter_increment_safe,
-    test_dictionary_concurrent_access,
-    test_lazy_initialization,
-    test_lazy_initialization_safe,
-    test_list_append,
-)
+# The scenarios are named test_*, so importing them by name would collect each as a test
+# that asserts nothing.
+from qontinui_devtools.concurrency import scenarios
 
 
 def test_dictionary_concurrent_access_scenario() -> None:
     """Test dictionary concurrent access scenario."""
-    result = test_dictionary_concurrent_access(threads=5, iterations=5)
+    result = scenarios.test_dictionary_concurrent_access(threads=5, iterations=5)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 25
@@ -26,7 +17,7 @@ def test_dictionary_concurrent_access_scenario() -> None:
 
 def test_check_then_act_scenario() -> None:
     """Test check-then-act scenario."""
-    result = test_check_then_act(threads=5, iterations=10)
+    result = scenarios.test_check_then_act(threads=5, iterations=10)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 50
@@ -35,7 +26,7 @@ def test_check_then_act_scenario() -> None:
 
 def test_check_then_act_safe_scenario() -> None:
     """Test thread-safe check-then-act scenario."""
-    result = test_check_then_act_safe(threads=5, iterations=10)
+    result = scenarios.test_check_then_act_safe(threads=5, iterations=10)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 50
@@ -45,7 +36,7 @@ def test_check_then_act_safe_scenario() -> None:
 
 def test_counter_increment_scenario() -> None:
     """Test counter increment scenario."""
-    result = test_counter_increment(threads=5, iterations=5)
+    result = scenarios.test_counter_increment(threads=5, iterations=5)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 25
@@ -54,7 +45,7 @@ def test_counter_increment_scenario() -> None:
 
 def test_counter_increment_safe_scenario() -> None:
     """Test thread-safe counter increment scenario."""
-    result = test_counter_increment_safe(threads=5, iterations=5)
+    result = scenarios.test_counter_increment_safe(threads=5, iterations=5)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 25
@@ -64,7 +55,7 @@ def test_counter_increment_safe_scenario() -> None:
 
 def test_lazy_initialization_scenario() -> None:
     """Test lazy initialization scenario."""
-    result = test_lazy_initialization(threads=10, iterations=10)
+    result = scenarios.test_lazy_initialization(threads=10, iterations=10)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 100
@@ -73,7 +64,7 @@ def test_lazy_initialization_scenario() -> None:
 
 def test_lazy_initialization_safe_scenario() -> None:
     """Test thread-safe lazy initialization scenario."""
-    result = test_lazy_initialization_safe(threads=10, iterations=10)
+    result = scenarios.test_lazy_initialization_safe(threads=10, iterations=10)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 100
@@ -83,7 +74,7 @@ def test_lazy_initialization_safe_scenario() -> None:
 
 def test_list_append_scenario() -> None:
     """Test list append scenario."""
-    result = test_list_append(threads=5, iterations=5)
+    result = scenarios.test_list_append(threads=5, iterations=5)
 
     assert result.test_name == "worker"
     assert result.total_iterations == 25
@@ -91,7 +82,7 @@ def test_list_append_scenario() -> None:
 
 def test_run_all_scenarios_function() -> None:
     """Test running all scenarios at once."""
-    results = run_all_scenarios()
+    results = scenarios.run_all_scenarios()
 
     assert isinstance(results, dict)
     assert len(results) > 0
@@ -119,7 +110,7 @@ def test_counter_with_custom_expected() -> None:
     iterations = 4
     expected = threads * iterations * 100
 
-    result = test_counter_increment_safe(
+    result = scenarios.test_counter_increment_safe(
         threads=threads, iterations=iterations, expected_total=expected
     )
 
@@ -129,10 +120,10 @@ def test_counter_with_custom_expected() -> None:
 
 def test_scenarios_complete_successfully() -> None:
     """Test that all safe scenarios complete without failures."""
-    safe_scenarios: list[Callable[..., RaceTestResult]] = [
-        test_check_then_act_safe,
-        test_counter_increment_safe,
-        test_lazy_initialization_safe,
+    safe_scenarios: list[Callable[..., scenarios.RaceTestResult]] = [
+        scenarios.test_check_then_act_safe,
+        scenarios.test_counter_increment_safe,
+        scenarios.test_lazy_initialization_safe,
     ]
 
     for scenario_func in safe_scenarios:

@@ -24,6 +24,9 @@ def create_sample_code(path: Path) -> None:
 A library demonstrating documentation generation capabilities.
 """
 
+from typing import Any
+
+
 class DataProcessor:
     """Process and transform data.
 

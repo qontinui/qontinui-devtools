@@ -29,8 +29,8 @@ def _busy(seconds: float = 0.2) -> None:
         sum(range(100))
 
 
-def _sampling_profiler(**options: float) -> ActionProfiler:
-    profiler = ActionProfiler(enable_stack_sampling=True, **options)
+def _sampling_profiler() -> ActionProfiler:
+    profiler = ActionProfiler(enable_stack_sampling=True)
     profiler.start_session()
     return profiler
 
@@ -105,14 +105,23 @@ def test_a_suspended_coroutine_does_not_collect_the_work_of_others() -> None:
     assert not any("_busy (test_action_sampler.py)" in stack for stack in stacks)
 
 
-def test_peak_memory_includes_what_the_action_freed() -> None:
+@pytest.mark.parametrize("error", [None, ValueError("the action failed")])
+def test_peak_memory_includes_what_the_action_freed(error: Exception | None) -> None:
     profiler = _sampling_profiler()
 
-    with profiler.profile_action("load") as profile:
+    with (
+        contextlib.suppress(ValueError),
+        profiler.profile_action("load") as profile,
+    ):
         data = b"x" * 200_000_000
         _busy()
         del data
+        if error:
+            raise error
 
+    assert profile.success is (error is None)
+    assert min(profile.memory_before, profile.memory_after) > 0
+    assert profile.memory_delta == profile.memory_after - profile.memory_before
     assert profile.peak_memory - max(profile.memory_before, profile.memory_after) > (
         100_000_000
     )
@@ -134,8 +143,8 @@ def test_svg_draws_each_call_above_its_caller_and_escapes_names() -> None:
 
     boxes = {}
     for rect in root.iter(f"{_SVG}rect"):
-        name = rect[0].text.rsplit(" (", 1)[0]
-        boxes[name] = float(rect.get("x"))
+        name = (rect[0].text or "").rsplit(" (", 1)[0]
+        boxes[name] = float(rect.attrib["x"])
     assert boxes == {
         "a": 0.0,
         "<module>": 0.0,

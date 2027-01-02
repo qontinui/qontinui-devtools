@@ -11,26 +11,25 @@ This module provides tools for:
 import gc
 import logging
 import os
+import pickle
+import sys
 import threading
 import time
+import tracemalloc
 import weakref
 from array import array
 from collections import Counter, defaultdict
+from contextlib import suppress
 from dataclasses import dataclass, field
-from itertools import chain, filterfalse, islice
+from itertools import chain, filterfalse, islice, pairwise
 from typing import Any
 
-try:
-    import psutil
-except ImportError:
-    psutil = None
+import psutil
 
-try:
-    import tracemalloc
-except ImportError:
-    tracemalloc = None  # type: ignore[assignment]
+from .reentrant import ReentrantEvent, interrupts_a_tool, is_held_here
 
 logger = logging.getLogger(__name__)
+
 
 # The name of a class, whatever its metaclass makes of the attribute
 _type_name = type.__dict__["__name__"].__get__
@@ -46,8 +45,17 @@ class MemorySnapshot:
     vms_mb: float  # Virtual Memory Size
     objects_by_type: dict[str, int]  # Type name → count
     top_objects: list[tuple[str, int]]  # (type, size_bytes)
-    tracemalloc_snapshot: Any | None = None  # tracemalloc snapshot
+    # A snapshot of tracemalloc, pickled: it holds a tuple for every allocation, which
+    # the next memory snapshots would count as a leak
+    tracemalloc_data: bytes | None = None
     gc_stats: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def tracemalloc_snapshot(self) -> Any | None:
+        """The ``tracemalloc.Snapshot``, or None. Unpickled anew each time it is read."""
+        if self.tracemalloc_data is None:
+            return None
+        return pickle.loads(self.tracemalloc_data)
 
     def __str__(self) -> str:
         """String representation of snapshot."""
@@ -78,13 +86,47 @@ class MemoryLeak:
         )
 
 
+class _Run:
+    """One run of a profiler, from ``start()`` until all that it took is released."""
+
+    def __init__(self) -> None:
+        # The thread that is in start(), until that is complete
+        self.starter: int | None = threading.get_ident()
+        self.sampler: threading.Thread | None = None
+        self.stop_requested = ReentrantEvent()
+        self.ended = ReentrantEvent()
+
+
 class MemoryProfiler:
     """Profile memory usage and detect leaks.
 
     With a ``snapshot_interval``, a background thread takes a snapshot at that
     interval from ``start()`` to ``stop()``. Without one, the only snapshots are the
     baseline and those the caller takes. The caller can take snapshots in both cases.
+
+    With ``enable_tracemalloc``, ``start()`` starts tracemalloc unless it runs already, and
+    the last profiler to stop ends it if a profiler had started it. A program that calls
+    ``tracemalloc.start()`` itself while a profiler runs should go on without relying on it
+    after that, because tracemalloc does not tell who uses it. Nor should one that restarts
+    tracemalloc after a profiler was dropped without ``stop()``. If the program stops
+    tracemalloc, the snapshots go on without its data.
     """
+
+    # Kept here because the interpreter clears the modules before the last finalizers run
+    _is_finalizing = staticmethod(sys.is_finalizing)
+
+    # Shared by all profilers. Two walks at once would each find the lists of the other,
+    # with every object in them, and grow until the memory is used up.
+    _walk_lock = threading.RLock()
+
+    # Guards the change from one run to the next, and the use of tracemalloc. One for all
+    # profilers: a handler that interrupts its holder can take it again for any of them,
+    # and nothing is waited for under it.
+    _state_lock = threading.RLock()
+
+    # The runs that use tracemalloc, without those whose profiler was dropped
+    _tracing_runs: "weakref.WeakSet[_Run]" = weakref.WeakSet()
+    _started_tracing = False
 
     def __init__(
         self,
@@ -101,11 +143,6 @@ class MemoryProfiler:
                 one took, so a shorter interval cannot starve the program.
             track_top_n: Number of top objects to track by size
         """
-        if psutil is None:
-            raise ImportError(
-                "psutil is required for memory profiling. Install it with: pip install psutil"
-            )
-
         if snapshot_interval is not None and not (
             0 < snapshot_interval <= threading.TIMEOUT_MAX
         ):
@@ -113,19 +150,14 @@ class MemoryProfiler:
 
         self._snapshots: list[MemorySnapshot] = []
         self._baseline: MemorySnapshot | None = None
-        self._enable_tracemalloc = enable_tracemalloc and tracemalloc is not None
+        self._enable_tracemalloc = enable_tracemalloc
         self._interval = snapshot_interval
         self._track_top_n = track_top_n
-        self._running = False
         self._process = psutil.Process()
         # Reentrant, because a snapshot collects garbage, which runs finalizers
         self._snapshot_lock = threading.RLock()
-        # Held by start() and stop(). The sampler never takes it: stop() joins it.
-        self._state_lock = threading.RLock()
-        self._sampler: threading.Thread | None = None
-        self._stop_sampling = threading.Event()
+        self._run: _Run | None = None
         self._sampling_errors: list[str] = []
-        self._stopped_by_sampler = False
         if hasattr(os, "register_at_fork"):
             profiler = weakref.WeakMethod(self._after_fork)
             os.register_at_fork(
@@ -137,72 +169,111 @@ class MemoryProfiler:
 
         Another thread may have held the locks, and does not exist in this process.
         """
+        MemoryProfiler._walk_lock = threading.RLock()
+        MemoryProfiler._state_lock = threading.RLock()
         self._snapshot_lock = threading.RLock()
-        self._state_lock = threading.RLock()
-        self._stop_sampling = threading.Event()
-        self._sampler = None
         self._process = psutil.Process()
+        run = self._run
+        if run is not None:
+            run.sampler = None
+            run.stop_requested, run.ended = ReentrantEvent(), ReentrantEvent()
+            if run.starter != threading.get_ident():
+                run.starter = None  # Else this process is in start() too
 
     def start(self) -> None:
-        """Take the baseline and start the background snapshots, if any."""
-        with self._state_lock:
-            if self._running:
-                raise RuntimeError("Memory profiler is already running")
+        """Take the baseline and start the background snapshots, if any.
+
+        A stop() from a signal handler or a finalizer that interrupts this ends the run
+        soon after this is complete. Before ``is_running`` is true, it has no effect.
+        """
+        run = _Run()
+        try:
+            with self._state_lock:
+                if self._run is not None:
+                    raise RuntimeError("Memory profiler is already running")
+                self._run = run
 
             if self._enable_tracemalloc:
-                tracemalloc.start()
+                self._use_tracing(run)
 
-            self._baseline = self.take_snapshot()
             self._sampling_errors = []
-            # Before the sampler starts, because a snapshot may stop the profiler
-            self._running = True
-            if self._interval is not None:
-                self._stop_sampling.clear()
-                self._stopped_by_sampler = False
-                self._sampler = threading.Thread(
+            self._baseline = self.take_snapshot()
+            if self._interval is not None and not run.stop_requested.is_set():
+                run.sampler = threading.Thread(
                     target=self._sample,
-                    args=(self._interval,),
+                    args=(run, self._interval),
                     name="memory-sampler",
                     daemon=True,
                 )
-                try:
-                    self._sampler.start()
-                except RuntimeError:  # The system allows no more threads
-                    self._sampler = None
-                    self._finish()
-                    raise
+                run.sampler.start()
+        except BaseException:  # For example, the system allows no more threads
+            run.stop_requested.set()
+            if run.sampler is not None and run.sampler.ident is None:
+                run.sampler = None  # A stop() in another thread cannot join it
+            self._finish(run)
+            raise
+        run.starter = None
+        # stop() sets the request before it reads the starter, so one of both sees it
+        if run.stop_requested.is_set() and run.sampler is None:
+            self._finish(run)
 
     def stop(self) -> None:
         """Stop memory profiling. Waits for a background snapshot in progress.
 
-        A finalizer that such a snapshot runs may call this too. Nothing can be waited
-        for then, and the profiler stops when the snapshot is complete.
+        Any thread may call this, and so may a finalizer or a signal handler. If that
+        interrupts a call to a MemoryProfiler or a MetricsCollector, this does not wait.
+        The profiler then stops soon after: when its start() or its background snapshot
+        is complete.
         """
-        if threading.current_thread() is self._sampler:
-            self._stopped_by_sampler = True
-            self._stop_sampling.set()
+        if self._is_finalizing():  # The other threads are frozen, perhaps with a lock
             return
+        run = self._run
+        if run is None:
+            return
+        run.stop_requested.set()
+        if run.starter is None and run.sampler is None:
+            self._finish(run)
+        if not interrupts_a_tool():
+            run.ended.wait()
+            if run.sampler is not None:
+                # Limited: if a handler calls this, the code that it interrupts may hold a
+                # lock of threading, which the thread needs to end
+                run.sampler.join(1)
 
+    def _finish(self, run: _Run) -> None:
+        """Release what start() took. Several threads may call this for the same run."""
         with self._state_lock:
-            if not self._running:
-                return
+            if self._run is run:
+                if self._enable_tracemalloc:
+                    self._release_tracing(run)
+                # Last: a start() in another thread may begin a new run from here on
+                self._run = None
+        run.ended.set()
 
-            if self._sampler is not None:
-                self._stop_sampling.set()
-                self._sampler.join()
-                self._sampler = None
-            self._finish()
+    @classmethod
+    def _use_tracing(cls, run: _Run) -> None:
+        """Have tracemalloc run at least until the run releases it."""
+        with cls._state_lock:
+            # Before the check: a handler may stop the only other run in between
+            cls._tracing_runs.add(run)
+            if not tracemalloc.is_tracing():
+                cls._started_tracing = True
+                tracemalloc.start()
 
-    def _finish(self) -> None:
-        """Release what start() took, after the last background snapshot."""
-        if self._enable_tracemalloc:
-            tracemalloc.stop()
-        self._running = False
+    @classmethod
+    def _release_tracing(cls, run: _Run) -> None:
+        """Stop tracemalloc if a run started it and this was the last one."""
+        with cls._state_lock:
+            cls._tracing_runs.discard(run)
+            if cls._started_tracing and not cls._tracing_runs:
+                # First: a handler may start tracing again right after the stop
+                cls._started_tracing = False
+                tracemalloc.stop()
 
-    def _sample(self, interval: float) -> None:
-        """Take snapshots until stop() is called. Runs in the background thread."""
+    def _sample(self, run: _Run, interval: float) -> None:
+        """Take snapshots until a stop is requested. Runs in the background thread."""
         pause = interval
-        while not self._stop_sampling.wait(pause):
+        while not run.stop_requested.wait(pause):
             began = time.monotonic()
             try:
                 self.take_snapshot()
@@ -212,17 +283,26 @@ class MemoryProfiler:
                 logger.warning("A background memory snapshot failed: %r", e)
             took = time.monotonic() - began
             pause = max(interval - took, took)
-        if self._stopped_by_sampler:
-            self._finish()
+        self._finish(run)
 
     def take_snapshot(self) -> MemorySnapshot:
         """Take a memory snapshot. Waits for one that another thread is taking.
 
         Returns:
             MemorySnapshot with current memory state
+
+        Raises:
+            RuntimeError: If a finalizer or a signal handler that interrupts the snapshot
+                of another profiler calls this, and this profiler takes one already,
+                which cannot end before the interrupted one
         """
-        with self._snapshot_lock:
+        can_wait = not is_held_here(MemoryProfiler._walk_lock)
+        if not self._snapshot_lock.acquire(blocking=can_wait):
+            raise RuntimeError("The profiler takes a snapshot, which waits for this thread")
+        try:
             return self._take_snapshot_locked()
+        finally:
+            self._snapshot_lock.release()
 
     def _take_snapshot_locked(self) -> MemorySnapshot:
         """Take and store a snapshot. The caller must hold ``_snapshot_lock``."""
@@ -241,7 +321,10 @@ class MemoryProfiler:
         # Take tracemalloc snapshot
         tm_snapshot = None
         if self._enable_tracemalloc:
-            tm_snapshot = tracemalloc.take_snapshot()
+            # It raises an error if tracemalloc does not run: this profiler does not, or
+            # the program has stopped it
+            with suppress(RuntimeError):
+                tm_snapshot = tracemalloc.take_snapshot()
 
         # Get top objects by estimated size
         top_objects = self._get_top_objects(tm_snapshot)
@@ -253,7 +336,7 @@ class MemoryProfiler:
             vms_mb=mem_info.vms / (1024 * 1024),
             objects_by_type=objects_by_type,
             top_objects=top_objects,
-            tracemalloc_snapshot=tm_snapshot,
+            tracemalloc_data=None if tm_snapshot is None else pickle.dumps(tm_snapshot, -1),
             gc_stats=gc_stats,
         )
 
@@ -267,7 +350,16 @@ class MemoryProfiler:
             Dictionary mapping type names to counts, and the number of objects the
             garbage collector tracks
         """
-        types, counts = self._count_types()
+        # An object whose last reference the walk holds is finalized with the lists. The
+        # finalizer may use another profiler, whose sampler may wait for the lock, so the
+        # lists must outlive the lock. An automatic garbage collection can still run a
+        # finalizer in here. To prevent that, collections would have to be disabled for
+        # the whole process, and would stay so in a process forked in the meantime. Only
+        # an object that became garbage since the snapshot collected is finalized here,
+        # and its stop() or take_snapshot() does not wait for the sampler.
+        with MemoryProfiler._walk_lock:
+            types, counts, walked = self._count_types()
+        del walked
 
         objects_by_type: dict[str, int] = defaultdict(int)
         for object_type, count in zip(types, counts, strict=False):
@@ -276,7 +368,7 @@ class MemoryProfiler:
         return dict(objects_by_type), counts[-1]
 
     @staticmethod
-    def _count_types() -> tuple[list[type], "array[int]"]:
+    def _count_types() -> tuple[list[type], "array[int]", tuple[list[Any], list[Any]]]:
         """Count the objects of each type in one walk over the process.
 
         The garbage collector does not track strings, numbers, or containers that
@@ -290,10 +382,11 @@ class MemoryProfiler:
             objects. The counts are in an array because an integer object created
             here and kept in the snapshot would share its memory arena with the
             temporaries of the walk, and keep several MB from being returned.
+            Last, the lists that keep the counted objects alive.
         """
         objects = gc.get_objects()
-        referents = filterfalse(gc.is_tracked, gc.get_referents(*objects))
-        untracked = {id(obj): obj for obj in referents}
+        referents = gc.get_referents(*objects)
+        untracked = {id(obj): obj for obj in filterfalse(gc.is_tracked, referents)}
 
         types = map(type, chain(objects, untracked.values()))
         types_by_id: dict[int, type] = {}
@@ -309,7 +402,8 @@ class MemoryProfiler:
                 types_by_id[id(object_type)] = object_type
                 counts[id(object_type)] += count
 
-        return [types_by_id[i] for i in counts], array("q", [*counts.values(), len(objects)])
+        totals = array("q", [*counts.values(), len(objects)])
+        return [types_by_id[i] for i in counts], totals, (objects, referents)
 
     def _get_top_objects(self, snapshot: Any | None) -> list[tuple[str, int]]:
         """Get top N objects by estimated size.
@@ -429,7 +523,10 @@ class MemoryProfiler:
     ) -> tuple[bool, float, float]:
         """Analyze if samples show steady growth.
 
-        Uses simple linear regression to detect growth trend.
+        Growth is steady if it follows a straight line, or if it is faster than the
+        threshold in more than 70 % of the intervals between samples and of the time.
+        The line misses growth that is sampled unevenly: a few samples in quick
+        succession outweigh a long interval.
 
         Args:
             samples: List of (timestamp, count) tuples
@@ -470,9 +567,22 @@ class MemoryProfiler:
         r_squared = 1.0 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
 
         # Check if growth is significant
-        is_growing = slope > threshold and r_squared > 0.7
+        if slope > threshold and r_squared > 0.7:
+            return True, slope, r_squared
 
-        return is_growing, slope, r_squared
+        duration = times[-1]
+        rate = (counts[-1] - counts[0]) / duration if duration > 0 else 0.0
+        growing = [
+            t2 - t1
+            for (t1, c1), (t2, c2) in pairwise(zip(times, counts, strict=True))
+            if c2 - c1 > threshold * (t2 - t1)
+        ]
+        if rate > threshold:
+            share = min(len(growing) / (n - 1), sum(growing) / duration)
+            if share > 0.7:
+                return True, rate, share
+
+        return False, slope, r_squared
 
     def _estimate_size_increase(self, obj_type: str, count_increase: int) -> float:
         """Estimate memory size increase for object type.
@@ -633,13 +743,14 @@ class MemoryProfiler:
     @property
     def is_running(self) -> bool:
         """Get whether the profiler is currently running."""
-        return self._running
+        return self._run is not None
 
     def clear(self) -> None:
-        """Clear all collected snapshots."""
-        with self._snapshot_lock:
-            self._snapshots.clear()
-            self._baseline = None
+        """Clear all collected snapshots. One that is being taken is added after that."""
+        # Without the lock: a signal handler may call this while the thread that it
+        # interrupts holds what the snapshot in progress waits for
+        self._snapshots.clear()
+        self._baseline = None
 
     def get_memory_usage(self) -> dict[str, float]:
         """Get current memory usage (for compatibility with tests).

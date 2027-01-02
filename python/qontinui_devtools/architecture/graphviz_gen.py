@@ -11,6 +11,7 @@ def generate_dot(
     title: str = "Dependency Graph",
     rankdir: str = "TB",
     cycles: list[list[str]] | None = None,
+    clusters: bool = False,
 ) -> str:
     """Generate Graphviz DOT format string.
 
@@ -20,6 +21,7 @@ def generate_dot(
         title: Graph title
         rankdir: Graph direction - "TB" (top-bottom), "LR" (left-right)
         cycles: List of cycles to highlight in red
+        clusters: Draw a box around the nodes of each package
 
     Returns:
         DOT format string
@@ -46,6 +48,8 @@ def generate_dot(
                 cycle_edges.add((source, target))
 
     # Add nodes with styling
+    packages = {node.package for node in nodes}
+    groups: dict[str, list[str]] = {}
     for node in nodes:
         # Ensure node has metrics dictionary
         if not node.metrics:
@@ -53,9 +57,10 @@ def generate_dot(
 
         style = apply_styling(node)
         attrs = [
-            f'label="{node.label}"',
+            # Without the box of its package, the last part of a name is ambiguous
+            f'label="{node.label if clusters else node.id}"',
             f"shape={style['shape']}",
-            f"style={style['style']}",
+            f'style="{style["style"]}"',
             f'fillcolor="{style["fillcolor"]}"',
             f'color="{style["color"]}"',
             f"penwidth={style['penwidth']}",
@@ -69,7 +74,18 @@ def generate_dot(
             attrs.append(f"height={height:.2f}")
 
         attrs_str = ", ".join(attrs)
-        dot_lines.append(f'    "{node.id}" [{attrs_str}];')
+        # The module of a package belongs to the package itself
+        package = node.id if node.id in packages else node.package
+        groups.setdefault(package if clusters else "", []).append(
+            f'    "{node.id}" [{attrs_str}];'
+        )
+
+    dot_lines += groups.pop("", [])
+    for number, (package, lines) in enumerate(groups.items()):
+        dot_lines.append(f"    subgraph cluster_{number} {{")
+        dot_lines.append(f'        label="{package}";')
+        dot_lines += [f"    {line}" for line in lines]
+        dot_lines.append("    }")
 
     dot_lines.append("")
 

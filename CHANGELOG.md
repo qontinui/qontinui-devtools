@@ -14,13 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   profiled the tool itself, and the other two showed simulated data.
 - `trace analyze` and `trace report` read the file that `trace events` saves.
 - `MemoryProfiler(snapshot_interval=...)` takes snapshots in the background.
+- `DashboardServer.start(on_started=...)` calls a function once the server runs.
 - `ActionProfiler(enable_stack_sampling=True)` samples the call stacks of each action, and
   reads the peak memory with every sample. Before, it did nothing, and
   `generate_flame_graph()` always failed.
 - `aggregate_stacks()` and `get_hot_paths()` of the flame graphs take samples as
   `(seconds, stack)` and report seconds, not numbers of samples.
+- `import graph` draws the graph of a project's imports, as PNG, SVG or PDF. Before, it only
+  said that it was coming soon.
 - `profile action --flame-graph` draws a flame graph of the actions, as SVG or for
   speedscope, and prints the call paths that took the most time.
+- `concurrency check --strict` ends with exit code 1 if it finds race conditions, or if
+  every file matches an exclude pattern.
 
 ### Changed
 
@@ -29,9 +34,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `profile cpu` needs py-spy 0.4.2 or newer.
 - `profile cpu` needs `--output`. The other commands write a file only if you name one.
 - The commands end with the exit code of the script if that fails.
+- Functions in the function graph are named with their class, as in `module.Class.method`.
+- `import check` reports the shortest cycle through each import instead of every cycle, and
+  leaves out imports inside functions and under `TYPE_CHECKING`.
+- `import check` ends with exit code 1 if it fails, also without `--strict`.
+- `import trace --output` draws the graph without `--visualize` as well.
+- `architecture graph` and `import graph` take the format from the name of the `--output`
+  file unless you give `--format`. A name with another ending is an error.
+- `EventTrace.get_stage_latencies()` returns a list of latencies for each stage.
+- `history_size` of `MetricsCollector` limits only the events whose processing time is
+  averaged.
+- `MemorySnapshot` takes `tracemalloc_data`, the pickled snapshot of `tracemalloc`, in
+  place of `tracemalloc_snapshot`, which is read as before.
 
 ### Removed
 
+- The extras `memory` and `all`. They installed memray, which nothing used.
 - `profile memory`: `--duration` and `--tracemalloc/--no-tracemalloc`
 - `profile action`: `--format`, `--sample-interval` and `--enable-stack-sampling`
 - `trace events`: `--duration`
@@ -54,6 +72,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flame graphs draw each call above its caller, show names such as `<module>` instead of
   writing a broken SVG, and give speedscope the outermost frame first
 - Names of events are shown as text in the HTML timeline. They could run as script.
+- `import trace` finds circular imports, and shows them also if the import fails. Before, it
+  never found any.
+- `import check` finds cycles through relative and aliased imports. Its suggestions fit
+  how the modules use the imported names. Before, they could break the code.
+- `import trace --depth` and `--exclude` leave out modules. Before, they had no effect.
+- `import trace` finds modules in the current directory. It ends with an error for a module
+  that the tool itself has loaded, instead of reporting no circular dependencies.
+- The graph of `import trace` shows modules whose names begin like one of the standard
+  library, such as `requests`, and no longer shows the tool itself.
+- The module, class and function graphs show the edges between modules.
+- `architecture graph` writes images to the directory in `--output`, not to the current one,
+  and highlights cycles in HTML as well. Images of modules are drawn: before, Graphviz
+  rejected them. They show full names.
+- A signal handler or a finalizer that interrupts `MemoryProfiler` or `MetricsCollector` at
+  any point can stop either of them. Before, a `stop()` during `start()` was lost or left a
+  thread running for good, and `stop()`, `clear()` and `get_metrics_from_queue()` could wait
+  for ever.
+- `MemoryProfiler.stop()` leaves `tracemalloc` on if the program or another profiler uses
+  it. Before, it stopped it for the whole process, and the next snapshot of another
+  profiler failed.
+- `MemoryProfiler` does not report its own `tracemalloc` snapshots as a leak of tuples.
+- `MemoryProfiler.detect_leaks()` finds steady growth between snapshots that are unevenly
+  spaced.
+- `MockInputController.mouse_scroll()` takes `horizontal_clicks`, as the interface that it
+  stands for does. Before, such a call failed.
+- The latencies of a stage that an event goes through more than once are all counted.
+  Before, only the last one was. `EventTrace.get_latency()` works for such events.
+- `actions_per_minute`, `avg_duration` and `success_rate` of `MetricsCollector` cover all
+  actions of the last minute. Before, they saw at most `history_size` of them.
+- `dashboard` says that it runs only once it does, names a port that is in use, and says
+  when it has stopped. Its help tells that it monitors its own process only.
+- `concurrency check --output` saves a report, as text or with `--format json` as JSON.
+  Before, it saved nothing, and `--format` did not exist.
+- `docs/api-reference.md`, `docs/user-guide.md` and `docs/architecture.md` describe what
+  exists. They named parameters, methods, options, a configuration file and environment
+  variables that do not.
 
 ## [1.1.0] - 2025-10-28
 

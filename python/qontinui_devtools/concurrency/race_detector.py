@@ -479,6 +479,8 @@ class RaceConditionDetector:
                 return "\n".join(
                     ["No race conditions detected in the analyzed files.", *not_analyzed]
                 )
+            if not self.contexts:
+                return "Nothing was analyzed."
             return "No race conditions detected. Good job!"
 
         lines: list[Any] = []

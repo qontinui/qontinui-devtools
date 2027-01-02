@@ -222,7 +222,11 @@ class MockInputController(IInputController):
         return True
 
     def mouse_scroll(
-        self, clicks: int, x: int | None = None, y: int | None = None
+        self,
+        clicks: int,
+        x: int | None = None,
+        y: int | None = None,
+        horizontal_clicks: int = 0,
     ) -> bool:
         """Scroll mouse wheel."""
         self._simulate_latency()
@@ -237,6 +241,7 @@ class MockInputController(IInputController):
             clicks=clicks,
             x=self._mouse_position.x,
             y=self._mouse_position.y,
+            horizontal_clicks=horizontal_clicks,
         )
         return True
 

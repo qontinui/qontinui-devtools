@@ -56,7 +56,7 @@ def _start_memory(
 ) -> Collect:
     from qontinui_devtools.runtime import MemoryProfiler
 
-    # The stored snapshots of tracemalloc would themselves look like a leak of tuples
+    # The script may use tracemalloc itself, and tracing would slow it down
     profiler = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=interval)
     profiler.start()
 

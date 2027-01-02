@@ -7,6 +7,7 @@ and flame graph generation.
 
 import contextlib
 import inspect
+import itertools
 import sys
 import threading
 import time
@@ -146,6 +147,7 @@ class ActionProfiler:
         self._session_id: str | None = None
         self._session_start: float | None = None
         self._profiles: list[ActionProfile] = []
+        self._action_numbers = itertools.count()
         self._process = psutil.Process()
         # The frames of the sampled actions that are open in each thread
         self._open = threading.local()
@@ -174,6 +176,7 @@ class ActionProfiler:
         self._session_id = str(uuid.uuid4())
         self._session_start = time.perf_counter()
         self._profiles = []
+        self._action_numbers = itertools.count()
         return self._session_id
 
     @contextmanager
@@ -202,9 +205,10 @@ class ActionProfiler:
 
         # The reports and the JSON file need text
         action_type = str(action_type)
-        # Generate ID if not provided
+        # Count the started actions: several can run at once, in threads or nested
+        number = next(self._action_numbers)
         if action_id is None:
-            action_id = f"{action_type}_{len(self._profiles)}"
+            action_id = f"{action_type}_{number}"
         action_id = str(action_id)
 
         # Initial measurements
@@ -212,7 +216,6 @@ class ActionProfiler:
         start_cpu = time.process_time() if self.enable_cpu else 0.0
 
         memory_before = 0
-        memory_after = 0
         peak_memory = 0
 
         if self.enable_memory:
@@ -268,14 +271,6 @@ class ActionProfiler:
             # Yield profile for user code
             yield profile
 
-            # Track final memory
-            if self.enable_memory:
-                mem_info = self._process.memory_info()
-                memory_after = mem_info.rss
-                profile.memory_after = memory_after
-                profile.memory_delta = memory_after - memory_before
-                profile.peak_memory = max(memory_before, memory_after)
-
             profile.success = True
 
         except BaseException as e:  # An exit or an interrupt ends the action too
@@ -303,12 +298,16 @@ class ActionProfiler:
                 used = end_cpu - start_cpu - (self._sampler_cpu() - sampler_cpu)
                 profile.cpu_time = max(used, 0.0)
 
+            # A failed action used memory too
+            if self.enable_memory:
+                memory_after = self._process.memory_info().rss
+                profile.memory_after = memory_after
+                profile.memory_delta = memory_after - memory_before
+                profile.peak_memory = max(memory_before, memory_after)
+
             if sampler:
                 profile.stack_samples = sampler.samples
-                if self.enable_memory:
-                    profile.peak_memory = max(
-                        memory_before, memory_after, sampler.peak_memory
-                    )
+                profile.peak_memory = max(profile.peak_memory, sampler.peak_memory)
 
             # Store profile
             self._profiles.append(profile)
@@ -327,15 +326,13 @@ class ActionProfiler:
 
         session_end = time.perf_counter()
 
-        # Calculate summary statistics
-        summary = self.get_summary()
-
+        profiles = self._profiles.copy()
         session = ProfilingSession(
             session_id=self._session_id,
             start_time=self._session_start,
             end_time=session_end,
-            profiles=self._profiles.copy(),
-            summary=summary,
+            profiles=profiles,
+            summary=self._summarize(profiles),
         )
 
         # Reset state
@@ -351,7 +348,13 @@ class ActionProfiler:
         Returns:
             Dictionary with summary metrics
         """
-        if not self._profiles:
+        # A copy, because other threads may add actions in the meantime
+        return self._summarize(self._profiles.copy())
+
+    @staticmethod
+    def _summarize(profiles: list[ActionProfile]) -> dict[str, Any]:
+        """Calculate the summary of a list that no longer changes."""
+        if not profiles:
             return {
                 "total_actions": 0,
                 "total_duration": 0.0,
@@ -361,19 +364,19 @@ class ActionProfiler:
                 "failed_actions": 0,
             }
 
-        total_duration = sum(p.duration for p in self._profiles)
-        total_cpu_time = sum(p.cpu_time for p in self._profiles)
-        total_memory_delta = sum(p.memory_delta for p in self._profiles)
-        successful = sum(1 for p in self._profiles if p.success)
-        failed = sum(1 for p in self._profiles if not p.success)
+        total_duration = sum(p.duration for p in profiles)
+        total_cpu_time = sum(p.cpu_time for p in profiles)
+        total_memory_delta = sum(p.memory_delta for p in profiles)
+        successful = sum(1 for p in profiles if p.success)
+        failed = sum(1 for p in profiles if not p.success)
 
-        durations = [p.duration for p in self._profiles]
-        avg_duration = total_duration / len(self._profiles)
+        durations = [p.duration for p in profiles]
+        avg_duration = total_duration / len(profiles)
         min_duration = min(durations)
         max_duration = max(durations)
 
         return {
-            "total_actions": len(self._profiles),
+            "total_actions": len(profiles),
             "total_duration": total_duration,
             "total_cpu_time": total_cpu_time,
             "total_memory_delta": total_memory_delta,
@@ -422,6 +425,7 @@ class ActionProfiler:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert the current session to plain data, without the stack samples."""
+        profiles = self._profiles.copy()
         return {
             "session_id": self._session_id,
             "session_start": self._session_start,
@@ -441,9 +445,9 @@ class ActionProfiler:
                     "success": p.success,
                     "error": p.error,
                 }
-                for p in self._profiles
+                for p in profiles
             ],
-            "summary": self.get_summary(),
+            "summary": self._summarize(profiles),
         }
 
     def export_to_json(self, output_path: str) -> None:

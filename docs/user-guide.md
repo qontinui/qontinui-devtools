@@ -15,9 +15,8 @@ A comprehensive guide to using Qontinui DevTools for analyzing, debugging, and t
 6. [Performance Profiling](#performance-profiling)
 7. [Mock HAL](#mock-hal)
 8. [Comprehensive Analysis](#comprehensive-analysis)
-9. [Configuration](#configuration)
-10. [Common Workflows](#common-workflows)
-11. [Troubleshooting](#troubleshooting)
+9. [Common Workflows](#common-workflows)
+10. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -48,16 +47,6 @@ poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lo
 eval $(poetry env activate)
 ```
 
-### Install with Optional Features
-
-```bash
-# Install with memory profiling support
-pip install qontinui-devtools[memory]
-
-# Install all optional features
-pip install qontinui-devtools[all]
-```
-
 ### Verify Installation
 
 ```bash
@@ -84,11 +73,11 @@ qontinui-devtools analyze ./src
 
 ### Common Options
 
-All commands support these common options:
+Settings are given on the command line. There is no configuration file.
 
-- `--help` - Show detailed help for the command
-- `--output PATH` - Save results to a file
-- `--format FORMAT` - Choose output format (text/json/html)
+- `--help` - Show the options of the command
+- `--output PATH` - Save the result to a file, in most commands
+- `--format FORMAT` - Choose the format of that file, in some commands
 
 ### Example Session
 
@@ -100,11 +89,11 @@ cd /path/to/your/qontinui/project
 qontinui-devtools analyze ./src --format text
 
 # If issues are found, investigate further
-qontinui-devtools import check ./src --detailed
+qontinui-devtools import check ./src
 qontinui-devtools concurrency check ./src --severity high
 
 # Generate a comprehensive report
-qontinui-devtools analyze ./src --report analysis_report.html --format html
+qontinui-devtools analyze ./src --report analysis_report.html
 ```
 
 ---
@@ -128,22 +117,38 @@ qontinui-devtools import check ./src --strict
 qontinui-devtools import check ./src --output report.json --format json
 ```
 
-**Example Output:**
+**Example Output**, shortened:
 
 ```
-Analyzing imports in: ./src
+Analyzing project: /home/me/shop/src
 
-❌ Found 2 circular dependencies:
+Analysis complete in 0.02s
+Files scanned: 4
+Dependencies: 2
+Cycles found: 1
 
-╭─────────────────── Cycle 1 ───────────────────╮
-│ Cycle Path:                                   │
-│ module_a → module_b → module_c → module_a     │
-│                                               │
-│ Suggestion:                                   │
-│ Consider moving shared dependencies to a      │
-│ separate module or using lazy imports         │
-╰───────────────────────────────────────────────╯
+✗ Found 1 circular dependencies
+
+Cycle #1 [HIGH SEVERITY]
+  shop.cart → shop.order → shop.cart
+
+  Import chain:
+    shop/cart.py:1: from shop.order import Order
+    shop/order.py:1: from shop.cart import Cart
+
+  Fix type: type_checking
+  Description: Use TYPE_CHECKING guard for type-only imports. [...]
+
+  Example fix:
+    # order.py, line 1: remove
+    from shop.cart import Cart
+    [...]
+
+  Consider breaking the cycle at 'shop.order', where it imports 'shop.cart'.
 ```
+
+Only imports that run when a module is loaded count: not those inside functions or under
+`TYPE_CHECKING`. For each import, the shortest cycle through it is reported.
 
 ### Trace Runtime Imports
 
@@ -156,22 +161,25 @@ qontinui-devtools import trace mypackage.mymodule
 # Trace and generate visual graph
 qontinui-devtools import trace mypackage.mymodule --visualize
 
-# Limit depth to avoid system modules
+# Leave out modules that are more than 3 imports away from mypackage
 qontinui-devtools import trace mypackage --depth 3
 
-# Exclude test modules
+# Leave out test modules
 qontinui-devtools import trace mypackage --exclude "test_*" --exclude "*_test"
 ```
 
 **Use Cases:**
 - Understanding complex import chains
-- Debugging import errors
-- Optimizing import times
+- Debugging import errors: circular imports are shown also if the import fails
 - Documenting module dependencies
+
+Modules in the current directory are found. The graph goes to `import_graph.png`, or to the
+file that `--output` names. It leaves out the standard library.
 
 ### Generate Dependency Graphs
 
-Create visual representations of your project's import structure:
+Create visual representations of your project's import structure. This, and the graph of
+`import trace`, need Graphviz:
 
 ```bash
 # Generate PNG graph
@@ -185,16 +193,17 @@ qontinui-devtools import graph ./src --output deps.pdf --format pdf --no-cluster
 ```
 
 **Graph Features:**
-- Color-coded by package
+- Colored by coupling: modules with many imports, in either direction, are red
 - Shows import direction with arrows
 - Highlights circular dependencies in red
-- Optional package clustering for better organization
+- Draws a box around the modules of each package, unless you give `--no-clusters`
+- Counts imports inside functions as well, unlike `import check`
 
 ---
 
 ## Concurrency Analysis
 
-Detect race conditions, deadlocks, and other thread-safety issues in your multi-threaded code.
+Detect race conditions in your multi-threaded code.
 
 ### Check for Race Conditions
 
@@ -218,50 +227,34 @@ qontinui-devtools concurrency check ./src --output races.json --format json
 ```
 
 **Severity Levels:**
-- **Critical**: Definite race condition that will cause errors
-- **High**: Very likely race condition
-- **Medium**: Potential race condition (default threshold)
-- **Low**: Unlikely but theoretically possible
+- **Critical**: Two writes without a lock, or one whose value something reads
+- **High**: A single write without a lock
+- **Medium**: Several reads without a lock beside writes with one (default threshold)
+- **Low**: Everything else
 
-**Example Output:**
+With `--strict`, the exit code is 1 if there are findings of that severity, or if every file
+matches an exclude pattern. If no file can be read or parsed, it is always 1.
+
+**Example Output** with `--detailed`:
 
 ```
 Analyzing concurrency in: ./src
 
-⚠️  Found 3 potential race conditions:
+[WARN]  Found 1 potential race conditions:
 
-╭──────── Race Condition in shared_counter ────────╮
-│ Severity: HIGH                                   │
-│ Description: Shared state modified without lock  │
-│ State: shared_counter                            │
-│ Location: src/worker.py:42                       │
-│                                                  │
-│ Suggestion:                                      │
-│ Add threading.Lock() to protect shared state:   │
-│                                                  │
-│   self.lock = threading.Lock()                   │
-│   with self.lock:                                │
-│       self.counter += 1                          │
-╰──────────────────────────────────────────────────╯
+╭───────────────────────── Race Condition in count ──────────────────────────╮
+│ Severity: CRITICAL                                                         │
+│ Description: Module-level int 'count'. has 2 unprotected write operations  │
+│ (write-write race). No locking mechanism found.                            │
+│ State: count                                                               │
+│ Location: src/shop/counter.py:3                                            │
+│                                                                            │
+│ Suggestion:                                                                │
+│ Protect check-then-act pattern on 'count' with a lock. The check and act   │
+│ operations must be atomic. Add a lock: self._lock = threading.Lock() in    │
+│ __init__, then use 'with self._lock:' around state access.                 │
+╰────────────────────────────────────────────────────────────────────────────╯
 ```
-
-### Detect Deadlocks
-
-Analyze lock acquisition patterns to find potential deadlock scenarios:
-
-```bash
-# Check for deadlock potential
-qontinui-devtools concurrency deadlock ./src
-
-# Visualize lock dependency graph
-qontinui-devtools concurrency deadlock ./src --visualize
-```
-
-**Deadlock Detection:**
-- Identifies lock acquisition order violations
-- Detects cyclic lock dependencies
-- Suggests lock ordering strategies
-- Visualizes lock wait-for graphs
 
 ---
 
@@ -297,55 +290,36 @@ qontinui-devtools test race \
 - `--timeout`: Maximum test duration in seconds (default: 30)
 - `--target`: Function to test in format `module:function`
 
-**Example Output:**
+**Example Output** for `--threads 5 --iterations 10`, shortened:
 
 ```
-╭─────── Race Condition Test Configuration ────────╮
-│ Threads: 50                                      │
-│ Iterations: 1000                                 │
-│ Target: mymodule:increment_counter               │
-│ Timeout: 30s                                     │
-╰──────────────────────────────────────────────────╯
+╭──────────────────── Race Condition Test Configuration ─────────────────────╮
+│ Threads: 5                                                                 │
+│ Iterations: 10                                                             │
+│ Target: mymodule:increment                                                 │
+│ Timeout: 30s                                                               │
+╰────────────────────────────────────────────────────────────────────────────╯
 
-Running tests... ━━━━━━━━━━━━━━━━━━━━━━ 100%
+        Test Results
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━┓
+┃ Metric           ┃ Value ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━┩
+│ Total Iterations │    50 │
+│ Successful       │    29 │
+│ Failed           │    21 │
+│ Success Rate     │ 58.0% │
+└──────────────────┴───────┘
 
-┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┓
-┃ Metric           ┃   Value ┃
-┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━┩
-│ Total Iterations │   50000 │
-│ Successful       │   49987 │
-│ Failed           │      13 │
-│ Success Rate     │   99.97% │
-└──────────────────┴─────────┘
-
-╭──────────── Race Condition ───────────────╮
-│ ❌ Race condition detected!               │
-│                                           │
-│ • Counter value mismatch                  │
-│ • Expected: 50000, Got: 49987            │
-│ • Lost updates indicate race condition    │
-╰───────────────────────────────────────────╯
+╭────────────────────────────── Race Condition ──────────────────────────────╮
+│ [FAIL] Race condition detected!                                            │
+│                                                                            │
+│ • AssertionError: another thread changed the counter                       │
+│ [...]                                                                      │
+╰────────────────────────────────────────────────────────────────────────────╯
 ```
 
-### Stress Testing
-
-Sustained load testing to identify performance degradation and stability issues:
-
-```bash
-# Run 1-minute stress test
-qontinui-devtools test stress ./tests/test_suite.py
-
-# Extended stress test with multiple workers
-qontinui-devtools test stress ./tests \
-  --duration 600 \
-  --workers 8
-```
-
-**Use Cases:**
-- Finding memory leaks under sustained load
-- Identifying performance degradation over time
-- Testing system stability
-- Validating resource cleanup
+A call counts as failed if it raises an exception. So the function must check its own result,
+for example with `assert`: a lost update alone is not noticed.
 
 ---
 
@@ -500,78 +474,49 @@ qontinui-devtools trace report events.json --output report.txt
 
 A script that uses `get_profiler()` or `get_tracer()` also works without these commands.
 
+### Performance Dashboard
+
+`qontinui-devtools dashboard` serves a web page, by default at http://localhost:8765, with the CPU and memory usage and the number
+of threads and processes. It monitors only its own process, so the figures for actions,
+events, queues and errors stay zero.
+
+To see those of your application, run the server in it and record what it does:
+
+```python
+import threading
+
+from qontinui_devtools.runtime import DashboardServer, MetricsCollector
+
+collector = MetricsCollector()
+server = DashboardServer(port=8765, metrics_collector=collector)
+threading.Thread(target=server.start, daemon=True).start()
+
+collector.record_action("click", 0.05, success=True)
+```
+
+The page at http://localhost:8765 is updated every second. The
+[API reference](api-reference.md#dashboardserver-and-metricscollector) lists what the
+collector can record.
+
 ---
 
 ## Mock HAL
 
 The Mock Hardware Abstraction Layer allows testing without physical hardware.
 
-### Initialize Mock HAL
+`MockHAL` is used from Python, for example in a test:
 
-Set up the mock HAL environment:
+```python
+from qontinui_devtools.testing import MockHAL
 
-```bash
-# Initialize with default configuration
-qontinui-devtools hal init
-
-# Initialize with custom config
-qontinui-devtools hal init --config my_hal_config.yaml
+hal = MockHAL.create(input_latency=0.01)
+hal.input_controller.type_text("hello")
+assert hal.input_controller.get_typed_text() == ["hello"]
 ```
 
-**Configuration Options:**
-- Screen size and resolution
-- Input device mappings
-- Simulated latency
-- Error injection settings
-
-### Record HAL Interactions
-
-Record real or simulated HAL interactions for replay:
-
-```bash
-# Record 60 seconds of interactions
-qontinui-devtools hal record session.hal
-
-# Record for specific duration
-qontinui-devtools hal record session.hal --duration 300
-
-# Record with annotations
-qontinui-devtools hal record session.hal \
-  --annotate \
-  --description "User login flow"
-```
-
-**Recording Features:**
-- Captures all HAL calls with timestamps
-- Records input events (mouse, keyboard, touch)
-- Saves screen state changes
-- Includes timing information
-
-### Replay HAL Interactions
-
-Replay recorded sessions for testing:
-
-```bash
-# Replay at normal speed
-qontinui-devtools hal replay session.hal
-
-# Replay at 2x speed
-qontinui-devtools hal replay session.hal --speed 2.0
-
-# Replay in slow motion for debugging
-qontinui-devtools hal replay session.hal --speed 0.5
-
-# Replay with validation
-qontinui-devtools hal replay session.hal \
-  --verify \
-  --report replay_results.html
-```
-
-**Replay Options:**
-- Variable playback speed
-- Pause/resume control
-- Step-through mode for debugging
-- Automatic verification of expected outcomes
+- `MockHAL.create()` takes the latency and the success or failure rate of each part. So does
+  `MockHALBuilder`, which can also set an image as the screen.
+- `reset_all()` forgets what was recorded.
 
 ---
 
@@ -587,146 +532,16 @@ qontinui-devtools analyze ./src
 
 # Generate HTML report
 qontinui-devtools analyze ./src \
-  --report analysis_report.html \
-  --format html
+  --report analysis_report.html
 
 # Generate JSON for CI integration
 qontinui-devtools analyze ./src \
-  --report analysis.json \
+  --output analysis.json \
   --format json
 ```
 
-### Selective Analysis
-
-Run only specific checks:
-
-```bash
-# Only check imports
-qontinui-devtools analyze ./src --checks imports
-
-# Check imports and concurrency
-qontinui-devtools analyze ./src \
-  --checks imports \
-  --checks concurrency
-
-# Run all checks (default)
-qontinui-devtools analyze ./src --checks all
-```
-
-**Available Checks:**
-- `imports` - Circular dependency detection
-- `concurrency` - Race condition analysis
-- `complexity` - Code complexity metrics
-- `all` - Run all available checks
-
-**Example Output:**
-
-```
-╭────────── Comprehensive Analysis ──────────╮
-│ Path: ./src                                │
-│ Checks: imports, concurrency, complexity   │
-│ Format: text                               │
-╰────────────────────────────────────────────╯
-
-Analyzing imports... ✓
-Analyzing concurrency... ✓
-Analyzing complexity... ✓
-
-┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Check                  ┃ Status ┃ Issues ┃ Details                 ┃
-┡━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ Circular Dependencies  │ ✓ PASS │      0 │ No issues               │
-│ Race Conditions        │ ✗ FAIL │      3 │ Found 3 potential races │
-│ Code Complexity        │ ⚠ WARN │      5 │ 5 high-complexity funcs │
-└────────────────────────┴────────┴────────┴─────────────────────────┘
-
-📄 Report saved: analysis_report.html
-```
-
----
-
-## Configuration
-
-Customize DevTools behavior with configuration files.
-
-### Configuration File
-
-Create `.qontinui-devtools.yaml` in your project root:
-
-```yaml
-# Import analysis settings
-imports:
-  exclude_patterns:
-    - "test_*"
-    - "*_test.py"
-    - "conftest.py"
-  max_depth: 10
-  ignore_stdlib: true
-
-# Concurrency analysis settings
-concurrency:
-  min_severity: "medium"
-  check_asyncio: true
-  check_threading: true
-  check_multiprocessing: true
-
-# Testing settings
-testing:
-  race_test_threads: 20
-  race_test_iterations: 200
-  timeout: 60
-
-# Profiling settings
-profiling:
-  sample_rate: 100  # Hz
-  track_allocations: true
-  max_frames: 50
-
-# Mock HAL settings
-hal:
-  screen_size: [1920, 1080]
-  simulate_latency: true
-  latency_ms: 10
-  error_rate: 0.0
-
-# Output settings
-output:
-  color: true
-  verbose: false
-  format: "text"
-```
-
-### Environment Variables
-
-Override settings with environment variables:
-
-```bash
-# Set minimum severity for concurrency checks
-export QONTINUI_CONCURRENCY_SEVERITY=high
-
-# Disable colored output
-export QONTINUI_NO_COLOR=1
-
-# Set default output format
-export QONTINUI_OUTPUT_FORMAT=json
-
-# Enable verbose mode
-export QONTINUI_VERBOSE=1
-```
-
-### Per-Command Configuration
-
-Override configuration per command:
-
-```bash
-# Use custom config file
-qontinui-devtools analyze ./src --config my_config.yaml
-
-# Override specific settings
-qontinui-devtools concurrency check ./src \
-  --severity high \
-  --exclude "test_*"
-```
+It checks circular imports, god classes, the single responsibility principle and race
+conditions, and counts files and lines. The exit code is 0 even if there are findings.
 
 ---
 
@@ -750,7 +565,7 @@ if [ $? -ne 0 ]; then
 fi
 
 # Check for race conditions
-qontinui-devtools concurrency check ./src --severity high
+qontinui-devtools concurrency check ./src --severity high --strict
 if [ $? -ne 0 ]; then
     echo "❌ Concurrency check failed"
     exit 1
@@ -773,10 +588,10 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
@@ -787,11 +602,11 @@ jobs:
       - name: Run analysis
         run: |
           qontinui-devtools analyze ./src \
-            --report analysis.json \
+            --output analysis.json \
             --format json
 
       - name: Upload results
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: analysis-results
           path: analysis.json
@@ -805,16 +620,12 @@ Daily development routine:
 # Morning: Quick health check
 qontinui-devtools analyze ./src
 
-# During development: Monitor specific files
-qontinui-devtools import check ./src/mymodule.py
-
-# Before lunch: Comprehensive check
-qontinui-devtools analyze ./src --detailed
+# During development: Check one package
+qontinui-devtools concurrency check ./src/mypackage --detailed
 
 # Before going home: Generate report
 qontinui-devtools analyze ./src \
-  --report daily_report_$(date +%Y%m%d).html \
-  --format html
+  --report daily_report_$(date +%Y%m%d).html
 ```
 
 ### Debugging Workflow
@@ -853,16 +664,6 @@ qontinui-devtools profile cpu problematic/script.py --output profile.svg
 # Ensure your package is installed or PYTHONPATH is set
 export PYTHONPATH=/path/to/your/project:$PYTHONPATH
 qontinui-devtools import trace mymodule
-```
-
-#### Analysis running slowly
-
-```bash
-# Use exclude patterns to skip test files
-qontinui-devtools analyze ./src --exclude "test_*" --exclude "conftest.py"
-
-# Limit analysis depth
-qontinui-devtools import check ./src --max-depth 5
 ```
 
 #### No output or silent failure
@@ -932,16 +733,8 @@ When reporting bugs, include:
 
 ### Custom Analyzers
 
-Extend DevTools with custom analyzers:
-
-```python
-from qontinui_devtools import BaseAnalyzer
-
-class CustomAnalyzer(BaseAnalyzer):
-    def analyze(self, path: str) -> list[Issue]:
-        # Your analysis logic here
-        pass
-```
+There is no plugin mechanism. [Adding an Analyzer](architecture.md#adding-an-analyzer) tells
+how to add one to this package.
 
 ### Integration with IDEs
 
@@ -992,6 +785,6 @@ for cycle in cycles:
 
 ---
 
-**Version:** 0.1.0
-**Last Updated:** 2025-10-28
+**Version:** 1.1.0
+**Last Updated:** 2027-01-02
 **License:** AGPL-3.0-or-later

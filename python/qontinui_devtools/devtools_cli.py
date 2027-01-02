@@ -1,6 +1,8 @@
 """Command-line interface for Qontinui DevTools."""
 
+import os
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +105,7 @@ def check_imports(path: str, strict: bool, output: str | None, format: str) -> N
         if output:
             if format == "text":
                 report_text = detector.generate_report(cycles)
-                Path(output).write_text(report_text)
+                Path(output).write_text(report_text, encoding="utf-8")
             else:
                 save_report(cycles, output, format, detector)
             console.print(f"[green]Report saved to:[/green] {output}")
@@ -120,28 +122,50 @@ def check_imports(path: str, strict: bool, output: str | None, format: str) -> N
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error during analysis:[/red] {e}")
-        if strict:
-            sys.exit(1)
+        console.print(f"[red]Error during analysis:[/red] {escape(str(e))}")
+        sys.exit(1)
 
 
 @import_cmd.command("trace")
 @click.argument("module")
-@click.option("--visualize", is_flag=True, help="Generate visual graph")
-@click.option("--output", default="import_graph.png", help="Output file for graph")
-@click.option("--depth", type=int, default=None, help="Maximum depth to trace")
-@click.option("--exclude", multiple=True, help="Patterns to exclude from trace")
+@click.option(
+    "--visualize",
+    is_flag=True,
+    help="Draw the graph of the loaded modules, without the standard library",
+)
+@click.option(
+    "--output",
+    default=None,
+    help="File of the graph: .png, .svg, .pdf, .jpg or .dot. Implies --visualize. "
+    "[default: import_graph.png]",
+)
+@click.option(
+    "--depth",
+    type=click.IntRange(min=0),
+    default=None,
+    help="Leave out modules that are more than this many imports away from MODULE",
+)
+@click.option(
+    "--exclude",
+    multiple=True,
+    help="Leave out modules with this name or pattern, and what lies inside them. "
+    "A pattern can match the full name or one part of it.",
+)
 def trace_imports(
     module: str,
     visualize: bool,
-    output: str,
+    output: str | None,
     depth: int | None,
     exclude: tuple[str, ...],
 ) -> None:
     """Trace imports from a module at runtime.
 
-    Uses import hooks to trace all imports when a module is loaded,
-    useful for understanding complex import chains and detecting issues.
+    Imports MODULE, a dotted name, and records which modules that loads, useful for
+    understanding complex import chains and detecting issues. Modules in the current
+    directory are found. Modules that this tool itself has loaded are not listed.
+
+    Only import statements are seen to close a cycle, not calls of
+    importlib.import_module().
 
     Examples:
 
@@ -162,49 +186,115 @@ def trace_imports(
 
     console.print(f"[bold cyan]Tracing imports from:[/bold cyan] {module}\n")
 
-    try:
-        with ImportTracer() as tracer:
+    # As 'python -m' does. The installed command starts with its own directory instead.
+    if not sys.flags.safe_path and os.getcwd() not in sys.path:
+        sys.path.insert(0, os.getcwd())
+
+    if module in sys.modules:
+        console.print(
+            f"[red]Not traced:[/red] this tool uses {escape(module)} itself and has "
+            "loaded it already"
+        )
+        sys.exit(1)
+
+    error: Exception | None = None
+    with ImportTracer() as tracer:
+        try:
             __import__(module)
+        except Exception as e:
+            error = e
 
+    # A cycle is often the reason why the import fails, so show it in both cases
+    try:
         events = tracer.get_events()
-        cycles = tracer.find_circular_dependencies()
+        loaded = {event.module_name for event in events}
+        distances = tracer.get_all_imports().get_distances(module)
+        shown = {
+            name
+            for name in loaded
+            if (depth is None or distances.get(name, depth + 1) <= depth)
+            and not _is_excluded(name, exclude)
+        }
+        all_cycles = tracer.find_circular_dependencies()
+        cycles = [cycle for cycle in all_cycles if shown.issuperset(cycle)]
 
-        console.print(f"[green][OK] Imported {len(events)} modules[/green]\n")
+        if error is None:
+            console.print(
+                f"[green][OK] Imported {len(loaded & sys.modules.keys())} modules[/green]"
+            )
+            if not loaded <= sys.modules.keys():
+                console.print(
+                    f"Not found or failed: {len(loaded - sys.modules.keys())}"
+                )
+            if shown != loaded:
+                console.print(f"Left out: {len(loaded - shown)}")
+            console.print()
+        elif isinstance(error, ImportError):
+            console.print(f"[red]Failed to import module:[/red] {escape(str(error))}\n")
+        else:
+            console.print(
+                f"[red]Error during trace:[/red] {type(error).__name__}: "
+                f"{escape(str(error))}\n"
+            )
 
         if cycles:
             console.print("[red][FAIL] Circular dependencies detected:[/red]")
             for cycle in cycles:
                 console.print(f"  {' → '.join(cycle)}")
-        else:
+        elif error is None and not all_cycles:
             console.print("[green][OK] No circular dependencies[/green]")
+        if len(all_cycles) > len(cycles):
+            console.print(
+                f"[yellow]Circular dependencies through modules that are left out: "
+                f"{len(all_cycles) - len(cycles)}[/yellow]"
+            )
 
-        if visualize:
-            visualize_import_graph(tracer.get_graph(), output)
-            console.print(f"\n[blue]📊 Graph saved to:[/blue] {output}")
+        if visualize or output:
+            output = output or "import_graph.png"
+            visualize_import_graph(
+                tracer.get_all_imports().restrict(shown),
+                output,
+                exclude_stdlib=module.partition(".")[0] not in sys.stdlib_module_names,
+                cycles=cycles,
+            )
+            console.print(f"\n[blue]📊 Graph saved to:[/blue] {escape(output)}")
 
-    except ImportError as e:
-        console.print(f"[red]Failed to import module:[/red] {e}")
-        sys.exit(1)
     except Exception as e:
-        console.print(f"[red]Error during trace:[/red] {e}")
+        console.print(f"[red]Error during trace:[/red] {escape(str(e))}")
         sys.exit(1)
+
+    if error is not None:
+        sys.exit(1)
+
+
+def _is_excluded(module: str, patterns: tuple[str, ...]) -> bool:
+    """Tell whether a pattern matches a module, a package around it, or a part of it."""
+    parts = module.split(".")
+    names = parts + [".".join(parts[:end]) for end in range(2, len(parts) + 1)]
+    return any(fnmatchcase(name, pattern) for name in names for pattern in patterns)
 
 
 @import_cmd.command("graph")
 @click.argument("path", type=click.Path(exists=True))
-@click.option("--output", default="dependency_graph.png", help="Output file")
+@click.option(
+    "--output", default=None, help="Output file  [default: dependency_graph.FORMAT]"
+)
 @click.option(
     "--format",
     type=click.Choice(["png", "svg", "pdf"], case_sensitive=False),
-    default="png",
-    help="Output format",
+    default=None,
+    help="Output format  [default: that of the output file, or png]",
 )
 @click.option("--clusters/--no-clusters", default=True, help="Group by package")
-def graph_imports(path: str, output: str, format: str, clusters: bool) -> None:
+def graph_imports(
+    path: str, output: str | None, format: str | None, clusters: bool
+) -> None:
     """Generate visual dependency graph.
 
     Creates a visual representation of import dependencies in your codebase,
     making it easier to understand architecture and identify problem areas.
+    Circular dependencies are red. Imports inside functions count as well, unlike in
+    'import check'. This needs Graphviz to be installed.
 
     Examples:
 
@@ -212,10 +302,78 @@ def graph_imports(path: str, output: str, format: str, clusters: bool) -> None:
         qontinui-devtools import graph ./src
 
         # Generate SVG with custom output
-        qontinui-devtools import graph ./src --output deps.svg --format svg
+        qontinui-devtools import graph ./src --output deps.svg
     """
-    console.print(f"[bold cyan]Generating dependency graph for:[/bold cyan] {path}")
-    console.print("[yellow]This feature is coming soon![/yellow]")
+    output, format = _choose_output(output, format, ["png", "svg", "pdf"])
+    _draw_graph(path, output, format, clusters=clusters)
+
+
+def _choose_output(
+    output: str | None, format: str | None, formats: list[str]
+) -> tuple[str, str]:
+    """Return the file and the format of a graph. The first format is the default."""
+    if format is None:
+        suffix = Path(output).suffix[1:].lower() if output else ""
+        if suffix and suffix not in formats:
+            raise click.UsageError(
+                f"Unknown format '.{suffix}'. Use one of {', '.join(formats)}, in the "
+                "name of the file or as --format."
+            )
+        format = suffix or formats[0]
+    return output or f"dependency_graph.{format}", format
+
+
+def _draw_graph(
+    path: str,
+    output: str,
+    format: str,
+    layout: str = "dot",
+    level: str = "module",
+    highlight_cycles: bool = True,
+    clusters: bool = False,
+) -> None:
+    """Build the dependency graph of a project and save it to a file."""
+    from .architecture import DependencyGraphVisualizer
+
+    visualizer = DependencyGraphVisualizer(verbose=True)
+
+    with console.status(f"[bold green]Building {level}-level dependency graph..."):
+        try:
+            nodes, edges = visualizer.build_graph(path, level=level)
+        except Exception as e:
+            console.print(f"[red]Error building graph: {escape(str(e))}[/red]")
+            sys.exit(1)
+
+    console.print(
+        f"[green][OK] Graph built:[/green] {len(nodes)} nodes, {len(edges)} edges"
+    )
+
+    if highlight_cycles:
+        with console.status("[bold green]Detecting circular dependencies..."):
+            cycles = visualizer.detect_cycles(nodes, edges)
+        if cycles:
+            console.print(
+                f"[yellow][WARN]  Found {len(cycles)} circular dependencies[/yellow]"
+            )
+
+    with console.status(f"[bold green]Generating {format} visualization..."):
+        try:
+            visualizer.visualize(
+                nodes,
+                edges,
+                output,
+                format=format,
+                layout=layout,
+                highlight_cycles=highlight_cycles,
+                clusters=clusters,
+            )
+        except Exception as e:
+            console.print(
+                f"[red]Error generating visualization: {escape(str(e))}[/red]"
+            )
+            sys.exit(1)
+
+    console.print(f"[green][OK] Graph saved to:[/green] {escape(output)}")
 
 
 @main.group()
@@ -236,10 +394,26 @@ def concurrency() -> None:
     default="medium",
     help="Minimum severity to report",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Exit with error code if issues found, or if every file is excluded",
+)
 @click.option("--output", type=click.Path(), help="Save report to file")
+@click.option(
+    "--format",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+    help="Format of the saved report",
+)
 @click.option("--detailed", is_flag=True, help="Show detailed analysis")
 def check_concurrency(
-    path: str, severity: str, output: str | None, detailed: bool
+    path: str,
+    severity: str,
+    strict: bool,
+    output: str | None,
+    format: str,
+    detailed: bool,
 ) -> None:
     """Check for race conditions and concurrency issues.
 
@@ -253,6 +427,12 @@ def check_concurrency(
 
         # Only show critical issues
         qontinui-devtools concurrency check ./src --severity critical
+
+        # Strict mode (exit with error if issues found)
+        qontinui-devtools concurrency check ./src --strict
+
+        # Save report to file
+        qontinui-devtools concurrency check ./src --output races.json --format json
 
         # Detailed output
         qontinui-devtools concurrency check ./src --detailed
@@ -278,6 +458,7 @@ def check_concurrency(
         severity_order = {"low": 0, "medium": 1, "high": 2, "critical": 3}
         min_level = severity_order.get(severity.lower(), 1)
         races = [r for r in races if severity_order[r.severity] >= min_level]
+        detector.race_conditions = races  # The report is on these too
 
         if races:
             console.print(
@@ -329,9 +510,43 @@ def check_concurrency(
                 "[green][OK] No race conditions detected in the analyzed files[/green]"
             )
 
+        if output:
+            _save_race_report(detector, output, format)
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
+
+        if strict and (races or not detector.contexts):
+            sys.exit(1)
+
     except Exception as e:
         console.print(f"[red]Error during analysis:[/red] {e}")
         sys.exit(1)
+
+
+def _save_race_report(detector: Any, output: str, format: str) -> None:
+    """Save the race conditions of a detector to a file."""
+    import json
+
+    if format == "json":
+        races = [
+            {
+                "name": race.shared_state.name,
+                "severity": race.severity,
+                "location": f"{race.shared_state.file_path}:{race.shared_state.line_number}",
+                "description": race.description,
+                "suggestion": race.suggestion,
+                "accesses": [
+                    {"file": file, "line": line, "type": access_type}
+                    for file, line, access_type in race.access_locations
+                ],
+            }
+            for race in detector.race_conditions
+        ]
+        report = json.dumps(
+            {"races": races, "statistics": detector.get_statistics()}, indent=2
+        )
+    else:
+        report = detector.generate_report(include_low=True)
+    Path(output).write_text(report, encoding="utf-8")
 
 
 @concurrency.command("deadlock")
@@ -696,18 +911,20 @@ def analyze_srp(path: str, detail: str, min_methods: int, output: str | None) ->
 
 @architecture.command("graph")
 @click.argument("path", type=click.Path(exists=True))
-@click.option("--output", default="dependency_graph.html", help="Output file")
+@click.option(
+    "--output", default=None, help="Output file  [default: dependency_graph.FORMAT]"
+)
 @click.option(
     "--format",
     type=click.Choice(["png", "svg", "pdf", "html"]),
-    default="html",
-    help="Output format",
+    default=None,
+    help="Output format  [default: that of the output file, or html]",
 )
 @click.option(
     "--layout",
     type=click.Choice(["dot", "neato", "fdp", "circo"]),
     default="dot",
-    help="Graph layout algorithm",
+    help="Graph layout algorithm, except for html",
 )
 @click.option(
     "--level",
@@ -722,8 +939,8 @@ def analyze_srp(path: str, detail: str, min_methods: int, output: str | None) ->
 )
 def visualize_graph(
     path: str,
-    output: str,
-    format: str,
+    output: str | None,
+    format: str | None,
     layout: str,
     level: str,
     highlight_cycles: bool,
@@ -747,62 +964,8 @@ def visualize_graph(
         # Function-level call graph
         qontinui-devtools architecture graph ./src --level function
     """
-    try:
-        from .architecture import DependencyGraphVisualizer
-    except ImportError:
-        console.print("[red]Error: Graph visualizer module not available[/red]")
-        sys.exit(1)
-
-    visualizer = DependencyGraphVisualizer(verbose=True)
-
-    with console.status(f"[bold green]Building {level}-level dependency graph..."):
-        try:
-            nodes, edges = visualizer.build_graph(path, level=level)
-        except Exception as e:
-            console.print(f"[red]Error building graph: {e}[/red]")
-            sys.exit(1)
-
-    console.print(
-        f"[green][OK] Graph built:[/green] {len(nodes)} nodes, {len(edges)} edges"
-    )
-
-    # Detect cycles if requested
-    if highlight_cycles:
-        with console.status("[bold green]Detecting circular dependencies..."):
-            cycles = visualizer.detect_cycles(nodes, edges)
-        if cycles:
-            console.print(
-                f"[yellow][WARN]  Found {len(cycles)} circular dependencies[/yellow]"
-            )
-
-    # Generate visualization
-    with console.status(f"[bold green]Generating {format} visualization..."):
-        try:
-            visualizer.visualize(
-                nodes,
-                edges,
-                output,
-                format=format,
-                layout=layout,
-                highlight_cycles=highlight_cycles,
-            )
-        except ImportError as e:
-            if format in ["png", "svg", "pdf"]:
-                console.print(
-                    f"[red]Error: {format.upper()} format requires graphviz to be installed.[/red]"
-                )
-                console.print("[yellow]Install with: pip install graphviz[/yellow]")
-                console.print(
-                    "[yellow]Or use --format html for a standalone HTML visualization[/yellow]"
-                )
-            else:
-                console.print(f"[red]Error: {e}[/red]")
-            sys.exit(1)
-        except Exception as e:
-            console.print(f"[red]Error generating visualization: {e}[/red]")
-            sys.exit(1)
-
-    console.print(f"[green][OK] Graph saved to:[/green] {output}")
+    output, format = _choose_output(output, format, ["html", "png", "svg", "pdf"])
+    _draw_graph(path, output, format, layout, level, highlight_cycles)
 
     if format == "html":
         console.print("[blue]💡 Open in browser to interact with the graph[/blue]")
@@ -2271,24 +2434,22 @@ def analyze(
 
 @main.command("dashboard")
 @click.option("--host", default="localhost", help="Server host address")
-@click.option("--port", default=8765, type=int, help="Server port number")
+@click.option(
+    "--port", default=8765, type=click.IntRange(0, 65535), help="Server port number"
+)
 @click.option(
     "--interval", default=1.0, type=float, help="Metrics collection interval in seconds"
 )
 def start_dashboard(host: str, port: int, interval: float) -> None:
     """Start real-time performance dashboard.
 
-    Launches a web-based dashboard that displays real-time system and application
-    metrics via WebSocket streaming. The dashboard shows:
+    Launches a web page that shows the CPU and memory usage and the number of
+    threads and processes, updated every second. Several viewers can open it.
 
-    - CPU and memory usage
-    - Action execution statistics
-    - Event processing metrics
-    - Queue depths
-    - Error rates
-
-    The dashboard updates automatically every second and supports multiple
-    concurrent viewers.
+    It monitors its own process only, not another application. The figures for
+    actions, events, queues and errors on the page therefore stay zero. To see those
+    of your application, run a DashboardServer in it, and record them with its
+    MetricsCollector.
 
     Examples:
 
@@ -2308,6 +2469,7 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
         sys.exit(1)
 
     # Check for aiohttp
+    import errno
     import importlib.util
 
     if importlib.util.find_spec("aiohttp") is None:
@@ -2322,7 +2484,6 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
             f"  Host: {host}\n"
             f"  Port: {port}\n"
             f"  Update Interval: {interval}s\n\n"
-            f"[blue]Open in browser:[/blue] http://{host}:{port}\n"
             f"[yellow]Press Ctrl+C to stop[/yellow]",
             title="Dashboard",
             border_style="cyan",
@@ -2335,18 +2496,17 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
     # Create and start server
     server = DashboardServer(host=host, port=port, metrics_collector=collector)
 
-    try:
+    def show_address() -> None:
         console.print(
-            f"\n[green][OK] Dashboard running at http://{host}:{port}[/green]"
+            f"\n[green][OK] Dashboard running at {server.address}[/green]"
         )
         console.print("[dim]Waiting for connections...[/dim]\n")
-        server.start()
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Stopping dashboard...[/yellow]")
-        collector.stop()
-        console.print("[green][OK] Dashboard stopped[/green]")
+
+    try:
+        server.start(on_started=show_address)  # Returns after Ctrl+C
+        console.print("\n[green][OK] Dashboard stopped[/green]")
     except OSError as e:
-        if "Address already in use" in str(e):
+        if e.errno == errno.EADDRINUSE:
             console.print(f"[red]Error: Port {port} is already in use[/red]")
             console.print(
                 "[yellow]Try a different port with --port <port_number>[/yellow]"

@@ -102,6 +102,27 @@ def test_trace_events_are_saved_and_analyzed(run: Run, tmp_path: Path) -> None:
     assert (tmp_path / "report.txt").read_text() in printed
 
 
+def test_trace_analyze_shows_the_slowest_pass_through_a_stage(
+    run: Run, tmp_path: Path
+) -> None:
+    write_events_script(
+        tmp_path,
+        end="""
+for seconds in (3.0, 0.25):
+    last = event.checkpoints[-1].timestamp
+    event.add_checkpoint("executor_start", last)
+    event.add_checkpoint(STAGE, last + seconds)
+""",
+    )
+    command = ["trace", "events", "app.py", "--output", "events.json", "--", "submit"]
+    assert run(*command)[0] == 0
+    code, printed = run("trace", "analyze", "events.json")
+    assert code == 0, printed
+    # (5 * 250 ms + 2000 ms + 3000 ms) / 7
+    assert "executor_start -> hal_call: 892.86ms" in printed
+    assert "submit_4: executor_start -> hal_call took 3000.00ms" in printed
+
+
 def test_trace_events_of_a_failing_script(run: Run, tmp_path: Path) -> None:
     write_events_script(tmp_path, end="sys.exit(7)\n")
     code, printed = run(
@@ -250,7 +271,8 @@ def test_termination_ends_the_script_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "app.py").write_text(
-        "import os, time\nprint('pid', os.getpid(), flush=True)\ntime.sleep(390)\n"
+        "import os, time\ntime.sleep(0)\n"
+        "print('pid', os.getpid(), flush=True)\ntime.sleep(390)\n"
     )
     temporary = tmp_path / "temporary"
     temporary.mkdir()
@@ -504,6 +526,28 @@ def test_profile_memory_names_the_leaking_class(run: Run, tmp_path: Path) -> Non
     assert report.count("data:image/png;base64,") == 2
     # Nothing but the report is written
     assert {p.name for p in tmp_path.iterdir()} == {"app.py", "memory.html"}
+
+
+def test_profile_memory_leaves_tracemalloc_to_the_script(run: Run, tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(
+        MEMORY
+        + """
+import tracemalloc
+print("traced before:", tracemalloc.is_tracing())
+tracemalloc.start()
+traced = bytearray(3_000_000)
+while len(profiler.snapshots) < 5:
+    wait()
+print("still traced:", tracemalloc.get_object_traceback(traced) is not None)
+tracemalloc.stop()
+print("traced after:", tracemalloc.is_tracing())
+"""
+    )
+    code, printed = run("profile", "memory", "app.py", "--interval", "0.1")
+    assert code == 0, printed
+    assert "traced before: False" in printed
+    assert "still traced: True" in printed
+    assert "traced after: False" in printed
 
 
 IN_MAIN = """
@@ -773,6 +817,7 @@ def test_profile_cpu_ends_as_the_script_does(
     assert "['app.py', '--fast']" in printed
     assert ("Error:" in printed) == (expected != 0)
     assert ("the reason" in printed) == ("the reason" in end)
+    assert "NameError" not in printed  # It would end with exit code 1 too
 
 
 @pytest.mark.usefixtures("py_spy")
@@ -790,11 +835,14 @@ def test_profile_cpu_of_a_script_that_is_killed_near_the_duration(
 ) -> None:
     # py-spy needs longer than the duration, but did not stop the script
     slow = STAND_IN.replace("timeout=limit", "timeout=None")
-    py_spy.write_text(slow + "import time\ntime.sleep(limit + 1)\n")
+    py_spy.write_text(
+        slow + "import time\ntime.sleep(limit + 1)\nopen('slept', 'w').close()\n"
+    )
     (tmp_path / "app.py").write_text("import os\nos.kill(os.getpid(), 9)\n")
     command = ["profile", "cpu", "app.py", "--output", "profile.svg"]
     code, printed = run(*command, "--duration", "1")
     assert code == 1, printed
+    assert (tmp_path / "slept").exists()
     assert "ended early" in printed
     assert "Stopped the script" not in printed
 

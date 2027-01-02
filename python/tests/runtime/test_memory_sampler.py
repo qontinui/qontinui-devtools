@@ -6,6 +6,7 @@ They wait for a state and not for a time. The deadline only ends a broken test.
 import logging
 import math
 import os
+import queue
 import threading
 import time
 import tracemalloc
@@ -13,7 +14,8 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from qontinui_devtools.runtime import MemoryProfiler
+from qontinui_devtools.runtime import MemoryProfiler, memory_profiler
+from qontinui_devtools.runtime.reentrant import ReentrantEvent
 
 # A snapshot walks every object of the process, which is slow on a busy machine
 pytestmark = pytest.mark.timeout(300)
@@ -27,8 +29,13 @@ def wait_until(condition: Callable[[], bool], seconds: float = 180) -> None:
 
 
 def sampler_of(profiler: MemoryProfiler) -> threading.Thread:
-    assert profiler._sampler is not None
-    return profiler._sampler
+    assert profiler._run is not None and profiler._run.sampler is not None
+    return profiler._run.sampler
+
+
+def is_sampler(profiler: MemoryProfiler) -> bool:
+    run = profiler._run
+    return run is not None and threading.current_thread() is run.sampler
 
 
 def replace_walk(profiler: MemoryProfiler, walk: Callable[[], None]) -> None:
@@ -56,7 +63,7 @@ def test_snapshots_are_taken_from_start_to_stop() -> None:
 def test_no_snapshot_is_taken_without_an_interval() -> None:
     profiler = MemoryProfiler(enable_tracemalloc=False)
     profiler.start()
-    assert profiler._sampler is None
+    assert profiler._run is not None and profiler._run.sampler is None
     profiler.stop()
     assert len(profiler.snapshots) == 1
 
@@ -66,6 +73,8 @@ def test_stop_waits_for_the_snapshot_in_progress() -> None:
     in_progress, finish = threading.Event(), threading.Event()
     profiler.start()
     sampler = sampler_of(profiler)
+    run = profiler._run
+    assert run is not None
 
     def walk() -> None:
         in_progress.set()
@@ -76,7 +85,7 @@ def test_stop_waits_for_the_snapshot_in_progress() -> None:
     before = len(profiler.snapshots)
     stopper = threading.Thread(target=profiler.stop)
     stopper.start()
-    wait_until(profiler._stop_sampling.is_set)
+    wait_until(run.stop_requested.is_set)
     stopper.join(0.2)
     assert stopper.is_alive()
 
@@ -171,17 +180,19 @@ def test_caller_and_sampler_take_turns() -> None:
     assert times == sorted(times)
 
 
-def test_program_gets_as_much_time_as_a_slow_snapshot() -> None:
+def test_program_gets_as_much_time_as_a_slow_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pauses: list[float] = []
 
-    class Recorder(threading.Event):
+    class Recorder(ReentrantEvent):
         def wait(self, timeout: float | None = None) -> bool:
-            assert timeout is not None
-            pauses.append(timeout)
+            if timeout is not None:  # The sampler. stop() waits without a limit.
+                pauses.append(timeout)
             return super().wait(timeout)
 
+    monkeypatch.setattr(memory_profiler, "ReentrantEvent", Recorder)
     profiler = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.001)
-    profiler._stop_sampling = Recorder()
     replace_walk(profiler, lambda: time.sleep(0.05))
     profiler.start()
     wait_until(lambda: len(pauses) >= 4)
@@ -216,7 +227,7 @@ def test_forked_process_does_not_wait_for_the_sampler() -> None:
     sampling, go_on = threading.Event(), threading.Event()
 
     def walk() -> None:
-        if os.getpid() == parent and threading.current_thread() is profiler._sampler:
+        if os.getpid() == parent and is_sampler(profiler):
             sampling.set()
             go_on.wait(180)
 
@@ -281,9 +292,11 @@ def test_stop_from_a_snapshot_in_the_background(
     """A finalizer that runs during a snapshot may stop the profiler."""
     profiler = MemoryProfiler(enable_tracemalloc=True, snapshot_interval=0.01)
     may_stop = threading.Event()
+    samplers: queue.Queue[threading.Thread] = queue.Queue()
 
     def walk() -> None:
-        if threading.current_thread() is profiler._sampler:
+        if is_sampler(profiler):
+            samplers.put(threading.current_thread())
             may_stop.wait(180)
             profiler.stop()
 
@@ -300,7 +313,7 @@ def test_stop_from_a_snapshot_in_the_background(
     for _ in range(2):  # It can start again
         profiler.start()
         assert profiler.is_running != before_start_ends
-        sampler = sampler_of(profiler)
+        sampler = samplers.get(timeout=180)
         may_stop.set()
         sampler.join(180)
         assert not profiler.is_running

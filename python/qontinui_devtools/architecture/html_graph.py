@@ -1,6 +1,7 @@
 """Interactive HTML graph generator using D3.js."""
 
 import json
+from itertools import pairwise
 
 from .graph_visualizer import GraphEdge, GraphNode
 
@@ -9,6 +10,7 @@ def generate_html_graph(
     nodes: list[GraphNode],
     edges: list[GraphEdge],
     title: str = "Interactive Dependency Graph",
+    cycles: list[list[str]] | None = None,
 ) -> str:
     """Generate HTML with embedded D3.js force-directed graph.
 
@@ -16,13 +18,20 @@ def generate_html_graph(
         nodes: List of graph nodes
         edges: List of graph edges
         title: Graph title
+        cycles: Cycles to highlight in red
 
     Returns:
         Complete HTML string with embedded JavaScript
     """
     # Convert nodes and edges to JSON-serializable format
     nodes_data = [node.to_dict() for node in nodes]
-    edges_data = [edge.to_dict() for edge in edges]
+    cycle_edges = {
+        pair for cycle in cycles or [] for pair in pairwise(cycle + cycle[:1])
+    }
+    edges_data = [
+        {**edge.to_dict(), "in_cycle": (edge.source, edge.target) in cycle_edges}
+        for edge in edges
+    ]
 
     # Generate HTML
     html = HTML_TEMPLATE.format(
@@ -156,6 +165,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .link {{
             stroke-opacity: 0.6;
             fill: none;
+        }}
+
+        .link.cycle {{
+            stroke: #ff0000;
         }}
 
         .link:hover {{
@@ -462,7 +475,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             .selectAll('line')
             .data(edgesData)
             .enter().append('line')
-            .attr('class', 'link')
+            .attr('class', d => d.in_cycle ? 'link cycle' : 'link')
             .attr('stroke', d => edgeColors[d.edge_type])
             .attr('stroke-width', d => Math.sqrt(d.weight) * 2)
             .attr('marker-end', d => `url(#arrow-${{d.edge_type}})`);

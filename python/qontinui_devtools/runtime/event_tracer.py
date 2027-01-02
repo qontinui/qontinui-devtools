@@ -7,6 +7,7 @@ from frontend through Tauri, Python, ActionExecutor, and HAL layers.
 import threading
 import time
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 
@@ -63,6 +64,9 @@ class EventTrace:
     def get_latency(self, from_checkpoint: str, to_checkpoint: str) -> float:
         """Get latency between two checkpoints.
 
+        If a name occurs more than once, this takes the first start, and the first end
+        after it.
+
         Args:
             from_checkpoint: Starting checkpoint name
             to_checkpoint: Ending checkpoint name
@@ -71,38 +75,31 @@ class EventTrace:
             Latency in seconds
 
         Raises:
-            ValueError: If checkpoints not found
+            ValueError: If a checkpoint is not found, or no end comes after the start
         """
-        from_idx = None
-        to_idx = None
-
-        for i, checkpoint in enumerate(self.checkpoints):
-            if checkpoint.name == from_checkpoint:
-                from_idx = i
-            if checkpoint.name == to_checkpoint:
-                to_idx = i
-
-        if from_idx is None:
-            raise ValueError(f"Checkpoint not found: {from_checkpoint}")
-        if to_idx is None:
-            raise ValueError(f"Checkpoint not found: {to_checkpoint}")
-        if to_idx <= from_idx:
+        names = [checkpoint.name for checkpoint in self.checkpoints]
+        for name in (from_checkpoint, to_checkpoint):
+            if name not in names:
+                raise ValueError(f"Checkpoint not found: {name}")
+        start = names.index(from_checkpoint)
+        if to_checkpoint not in names[start + 1 :]:
             raise ValueError("to_checkpoint must come after from_checkpoint")
+        end = names.index(to_checkpoint, start + 1)
 
-        return self.checkpoints[to_idx].timestamp - self.checkpoints[from_idx].timestamp
+        return self.checkpoints[end].timestamp - self.checkpoints[start].timestamp
 
-    def get_stage_latencies(self) -> dict[str, float]:
+    def get_stage_latencies(self) -> dict[str, list[float]]:
         """Get latencies between consecutive checkpoints.
 
         Returns:
-            Dictionary mapping stage names to latencies
+            Dictionary mapping stage names to latencies, one for each time that the
+            event went through the stage
         """
-        latencies: dict[Any, Any] = {}
+        latencies: dict[str, list[float]] = {}
 
-        for i in range(len(self.checkpoints) - 1):
-            stage_name = f"{self.checkpoints[i].name} -> {self.checkpoints[i + 1].name}"
-            latency = self.checkpoints[i + 1].timestamp - self.checkpoints[i].timestamp
-            latencies[stage_name] = latency
+        for start, end in pairwise(self.checkpoints):
+            stage_name = f"{start.name} -> {end.name}"
+            latencies.setdefault(stage_name, []).append(end.timestamp - start.timestamp)
 
         return latencies
 
@@ -158,7 +155,9 @@ class EventTracer:
             enable_metadata: Whether to collect metadata
         """
         self._traces: dict[str, EventTrace] = {}
-        self._lock = threading.Lock()
+        # Reentrant, because a signal handler may trace an event while the thread that it
+        # interrupts holds the lock
+        self._lock = threading.RLock()
         self._max_traces = max_traces
         self._enable_metadata = enable_metadata
         self._running = True  # Tracer is active once instantiated
@@ -171,7 +170,10 @@ class EventTracer:
         return tracer
 
     def start_trace(
-        self, event_id: str, event_type: str, metadata: dict[str, Any] | None = None
+        self,
+        event_id: str | int,
+        event_type: str,
+        metadata: dict[str, Any] | None = None,
     ) -> EventTrace:
         """Start tracing an event.
 
@@ -191,12 +193,10 @@ class EventTracer:
         self, event_id: str, event_type: str, metadata: dict[str, Any] | None = None
     ) -> EventTrace:
         """Create and store a trace. The caller must hold ``_lock``."""
-        # Evict oldest trace if at capacity
+        # An event that starts again moves to the end, so the first is the oldest
+        self._traces.pop(event_id, None)
         if len(self._traces) >= self._max_traces:
-            oldest_id = min(
-                self._traces.keys(), key=lambda k: self._traces[k].created_at
-            )
-            del self._traces[oldest_id]
+            self._traces.pop(next(iter(self._traces)), None)
 
         trace = EventTrace(
             event_id=event_id, event_type=event_type, created_at=time.time()
@@ -212,7 +212,7 @@ class EventTracer:
 
     def checkpoint(
         self,
-        event_id: str,
+        event_id: str | int,
         checkpoint_name: str,
         metadata: dict[str, Any] | None = None,
     ) -> None:
@@ -234,7 +234,7 @@ class EventTracer:
                 checkpoint_name, metadata=metadata if self._enable_metadata else None
             )
 
-    def complete_trace(self, event_id: str) -> EventTrace:
+    def complete_trace(self, event_id: str | int) -> EventTrace:
         """Mark event as completed.
 
         Args:
@@ -260,7 +260,7 @@ class EventTracer:
 
             return trace
 
-    def get_trace(self, event_id: str) -> EventTrace | None:
+    def get_trace(self, event_id: str | int) -> EventTrace | None:
         """Get trace by ID.
 
         Args:
@@ -331,10 +331,8 @@ class EventTracer:
         stage_latencies: dict[str, list[float]] = {}
 
         for trace in traces:
-            for stage, latency in trace.get_stage_latencies().items():
-                if stage not in stage_latencies:
-                    stage_latencies[stage] = []
-                stage_latencies[stage].append(latency)
+            for stage, latencies_of_trace in trace.get_stage_latencies().items():
+                stage_latencies.setdefault(stage, []).extend(latencies_of_trace)
 
         # Calculate average stage latencies
         avg_stage_latencies = {
@@ -370,7 +368,7 @@ class EventTracer:
             current_time = time.time()
             lost_traces: list[Any] = []
 
-            for trace in self._traces.values():
+            for trace in list(self._traces.values()):
                 if not trace.completed:
                     age = current_time - trace.created_at
                     if age > timeout:
@@ -451,7 +449,7 @@ class EventTracer:
                 "enable_metadata": self._enable_metadata,
                 "memory_usage_bytes": sum(
                     len(trace.checkpoints) * 100  # Rough estimate
-                    for trace in self._traces.values()
+                    for trace in list(self._traces.values())
                 ),
             }
 

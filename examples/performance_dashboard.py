@@ -134,15 +134,8 @@ def main() -> None:
     server = DashboardServer(host="localhost", port=8765, metrics_collector=collector)
 
     print("Starting dashboard server...")
-    print("Open http://localhost:8765 in your browser")
-    print()
-
-    try:
-        server.start()
-    except KeyboardInterrupt:
-        print("\nStopping dashboard...")
-        collector.stop()
-        print("Dashboard stopped")
+    server.start(on_started=lambda: print("Open http://localhost:8765 in your browser"))
+    print("\nDashboard stopped")  # start() returns after Ctrl+C
 
 
 if __name__ == "__main__":

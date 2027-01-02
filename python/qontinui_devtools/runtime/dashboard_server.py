@@ -7,8 +7,11 @@ real-time metrics to connected clients.
 import asyncio
 import json
 import logging
+import threading
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import aiohttp
 from aiohttp import web
@@ -63,6 +66,19 @@ class DashboardServer:
         self._setup_routes()
         self._broadcast_task: asyncio.Task[None] | None = None
         self._runner: web.AppRunner | None = None
+        # The loop of the last run. Reentrant, because a signal handler may call stop().
+        self._state_lock = threading.RLock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._state: Literal["stopped", "starting", "running", "stopping"] = "stopped"
+        self._stop_early = False  # stop() was called before the server was running
+        self._stopped = asyncio.Event()  # A new one for each run
+        self._stop_task: asyncio.Task[None] | None = None
+
+    @property
+    def address(self) -> str:
+        """The address of the page. Port 0 is replaced by the one that the system chose."""
+        served = self._runner.addresses if self._runner else []
+        return f"http://{self.host}:{served[0][1] if served else self.port}"
 
     def _setup_routes(self) -> None:
         """Setup HTTP and WebSocket routes."""
@@ -567,72 +583,136 @@ class DashboardServer:
                 await asyncio.sleep(1.0)
 
     async def start_async(self) -> None:
-        """Start the dashboard server asynchronously."""
-        # Start metrics collector
-        self.collector.start()
+        """Start the dashboard server. Returns when it serves.
 
-        # Start broadcast task
-        self._broadcast_task = asyncio.create_task(self.broadcast_metrics())
+        Ends the server again if stop() was called in the meantime.
 
-        # Setup and start web server
-        self._runner = web.AppRunner(self.app)
-        await self._runner.setup()
+        Raises:
+            RuntimeError: If the server runs already
+        """
+        with self._state_lock:
+            if self._state != "stopped":
+                raise RuntimeError("The dashboard server runs already")
+            self._state = "starting"
+            self._loop = asyncio.get_running_loop()
+            self._stopped = asyncio.Event()
 
-        site = web.TCPSite(self._runner, self.host, self.port)
-        await site.start()
+        try:
+            # Start metrics collector
+            self.collector.start()
 
-        logger.info(f"Dashboard server started at http://{self.host}:{self.port}")
+            # Start broadcast task
+            self._broadcast_task = asyncio.create_task(self.broadcast_metrics())
+
+            # Setup and start web server
+            self._runner = web.AppRunner(self.app)
+            await self._runner.setup()
+
+            site = web.TCPSite(self._runner, self.host, self.port)
+            await site.start()
+        except BaseException:
+            await self._end_run()
+            raise
+
+        logger.info(f"Dashboard server started at {self.address}")
+        if self._stop_early:
+            await self._end_run()
+        else:
+            self._state = "running"
 
     async def stop_async(self) -> None:
-        """Stop the dashboard server asynchronously."""
-        # Cancel broadcast task
-        if self._broadcast_task:
-            self._broadcast_task.cancel()
-            try:
-                await self._broadcast_task
-            except asyncio.CancelledError:
-                pass
+        """Stop the dashboard server. Returns when it has stopped.
 
-        # Close all client connections
-        for ws in list(self.clients):
-            await ws.close()
-        self.clients.clear()
+        Waits for a stop that is in progress. A start that is in progress is ended.
+        """
+        if self._state == "stopped":
+            return
+        # A run whose loop has ended can make no progress to wait for
+        if self._state != "running" and self._loop is asyncio.get_running_loop():
+            if self._state == "starting":
+                self._stop_early = True
+            await self._stopped.wait()
+        else:
+            await self._end_run()
 
-        # Stop web server
-        if self._runner:
-            await self._runner.cleanup()
+    async def _end_run(self) -> None:
+        """Release what start_async() took. Called once for each run."""
+        self._state = "stopping"
+        try:
+            # Cancel broadcast task
+            if self._broadcast_task:
+                self._broadcast_task.cancel()
+                try:
+                    await self._broadcast_task
+                except asyncio.CancelledError:
+                    pass
 
-        # Stop metrics collector
-        self.collector.stop()
+            # Close all client connections
+            for ws in list(self.clients):
+                await ws.close()
+            self.clients.clear()
+
+            # Stop web server
+            if self._runner:
+                await self._runner.cleanup()
+        finally:
+            self.collector.stop()
+            self._stop_early = False
+            self._state = "stopped"
+            self._stopped.set()
 
         logger.info("Dashboard server stopped")
 
-    def start(self) -> None:
+    def start(self, on_started: Callable[[], object] | None = None) -> None:
         """Start the dashboard server (blocking).
 
         This is the main entry point for running the server.
-        It will block until interrupted.
+        It will block until interrupted, or until stop() is called.
+
+        Args:
+            on_started: Called when the server accepts connections
+
+        Raises:
+            RuntimeError: If the server runs already
+            OSError: If the address cannot be used, for example because it is in use
         """
         try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-
-            # Start server
-            loop.run_until_complete(self.start_async())
-
-            # Run forever
-            loop.run_forever()
+            asyncio.run(self._serve(on_started))
         except KeyboardInterrupt:
             logger.info("Received interrupt signal")
+
+    async def _serve(self, on_started: Callable[[], object] | None = None) -> None:
+        """Run the server until it is stopped."""
+        await self.start_async()
+        try:
+            if on_started is not None and self._state == "running":
+                on_started()
+            await self._stopped.wait()
         finally:
-            # Cleanup
-            loop.run_until_complete(self.stop_async())
-            loop.close()
+            if not self._stopped.is_set():  # Ctrl+C
+                await self.stop_async()
 
     def stop(self) -> None:
-        """Stop the dashboard server.
+        """Stop the dashboard server, however it was started. Does not wait for the end.
 
-        This can be called from another thread to stop the server.
+        This can be called from any thread. Before the first start it makes that start
+        end at once, because a thread that is to run start() may not have come that far.
+        After a run it does nothing.
         """
-        if asyncio.get_event_loop().is_running():
-            asyncio.create_task(self.stop_async())
+        with self._state_lock:
+            loop, run = self._loop, self._stopped
+            if loop is None:
+                self._stop_early = True
+                return
+        with suppress(RuntimeError):  # The loop of a run that has ended is closed
+            loop.call_soon_threadsafe(self._stop_soon, run)
+
+    def _stop_soon(self, run: asyncio.Event) -> None:
+        """Stop a run now, or when it has started. Called in its loop."""
+        if run is not self._stopped:  # Another run has started since
+            return
+        if self._state == "starting":
+            self._stop_early = True
+        elif self._state == "running":
+            self._state = "stopping"
+            self._stop_task = asyncio.create_task(self._end_run())

@@ -41,10 +41,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
@@ -60,7 +60,7 @@ jobs:
             --format json
 
       - name: Upload results
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: analysis-results
@@ -84,10 +84,10 @@ jobs:
   import-analysis:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
@@ -102,7 +102,7 @@ jobs:
             --format json
 
       - name: Upload import analysis
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: import-report
@@ -111,10 +111,10 @@ jobs:
   concurrency-analysis:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
@@ -129,7 +129,7 @@ jobs:
             --format json
 
       - name: Upload concurrency analysis
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: race-report
@@ -138,10 +138,10 @@ jobs:
   race-testing:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
@@ -164,10 +164,10 @@ jobs:
     if: always()
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v5
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v3
+        uses: actions/download-artifact@v4
 
       - name: Generate HTML report
         run: |
@@ -177,7 +177,7 @@ jobs:
             --format html
 
       - name: Upload HTML report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: comprehensive-report
           path: report.html
@@ -221,10 +221,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
@@ -236,7 +236,7 @@ jobs:
         run: |
           # Run checks and capture exit codes
           qontinui-devtools import check ./src --strict || echo "import_failed=true" >> $GITHUB_OUTPUT
-          qontinui-devtools concurrency check ./src --severity high || echo "concurrency_failed=true" >> $GITHUB_OUTPUT
+          qontinui-devtools concurrency check ./src --severity high --strict || echo "concurrency_failed=true" >> $GITHUB_OUTPUT
 
       - name: Fail if quality gate not met
         if: steps.checks.outputs.import_failed == 'true' || steps.checks.outputs.concurrency_failed == 'true'
@@ -329,7 +329,7 @@ quality-gate:
   stage: analyze
   script:
     - qontinui-devtools import check ./src --strict
-    - qontinui-devtools concurrency check ./src --severity high
+    - qontinui-devtools concurrency check ./src --severity high --strict
   allow_failure: false
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -359,7 +359,7 @@ repos:
         entry: qontinui-devtools concurrency check
         language: system
         pass_filenames: false
-        args: ['./src', '--severity', 'high']
+        args: ['./src', '--severity', 'high', '--strict']
 ```
 
 Install the hooks:
@@ -388,7 +388,7 @@ fi
 
 # Check for high-severity race conditions
 echo "Checking for race conditions..."
-qontinui-devtools concurrency check ./src --severity high
+qontinui-devtools concurrency check ./src --severity high --strict
 if [ $? -ne 0 ]; then
     echo "❌ Race condition check failed"
     exit 1
@@ -519,7 +519,7 @@ pipeline {
                         returnStatus: true
                     )
                     def raceCheck = sh(
-                        script: 'qontinui-devtools concurrency check ./src --severity high',
+                        script: 'qontinui-devtools concurrency check ./src --severity high --strict',
                         returnStatus: true
                     )
 
@@ -926,7 +926,7 @@ services:
       - ./src:/workspace/src
     command: >
       sh -c "pip install qontinui-devtools &&
-             qontinui-devtools concurrency check /workspace/src"
+             qontinui-devtools concurrency check /workspace/src --strict"
 ```
 
 Run analysis:
@@ -1021,7 +1021,7 @@ Configure CI to fail early on critical issues:
 ```yaml
 - name: Critical Checks
   run: |
-    qontinui-devtools concurrency check ./src --severity critical
+    qontinui-devtools concurrency check ./src --severity critical --strict
     if [ $? -ne 0 ]; then
       echo "Critical issues found - stopping pipeline"
       exit 1
@@ -1044,7 +1044,7 @@ stages:
 Cache analysis results to speed up CI:
 
 ```yaml
-- uses: actions/cache@v3
+- uses: actions/cache@v4
   with:
     path: ~/.qontinui-cache
     key: analysis-${{ hashFiles('**/*.py') }}
@@ -1067,6 +1067,6 @@ Send notifications for analysis results:
 
 ---
 
-**Version:** 0.1.0
+**Version:** 1.1.0
 **Last Updated:** 2025-10-28
 **License:** AGPL-3.0-or-later

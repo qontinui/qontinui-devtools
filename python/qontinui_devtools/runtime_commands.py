@@ -820,7 +820,7 @@ def analyze_trace(trace_file: str, threshold: float) -> None:
     anomalies = detect_anomalies(tracer.get_all_traces(), threshold)
     console.print(f"[bold]Slow events:[/bold] {len(anomalies)}")
     for event_id, event, stage in anomalies:
-        latency = event.get_stage_latencies()[stage]
+        latency = max(event.get_stage_latencies()[stage])
         console.print(
             f"  {_text(event_id)}: {_text(stage)} took {latency * 1000:.2f}ms",
             soft_wrap=True,

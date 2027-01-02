@@ -5,9 +5,14 @@ This module provides utilities to generate visual representations of import
 graphs using Graphviz, with support for highlighting circular dependencies.
 """
 
+import sys
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
+import networkx as nx
+
+from .cycles import find_shortest_cycles
 from .import_tracer import ImportGraph
 
 LayoutType = Literal["dot", "neato", "fdp", "sfdp", "circo", "twopi"]
@@ -21,6 +26,7 @@ def visualize_import_graph(
     title: str | None = None,
     max_nodes: int | None = None,
     exclude_stdlib: bool = True,
+    cycles: list[list[str]] | None = None,
 ) -> None:
     """Generate a visual representation of an import graph.
 
@@ -42,6 +48,10 @@ def visualize_import_graph(
         title: Optional title for the graph
         max_nodes: Maximum number of nodes to include (None for unlimited)
         exclude_stdlib: If True, exclude standard library modules
+        cycles: The cycles to highlight, as ImportTracer.find_circular_dependencies()
+            returns them. By default, those of the graph. In the graph of
+            ImportTracer.get_all_imports(), these need not be circular imports: a
+            module can also import one that has finished loading.
 
     Raises:
         ImportError: If graphviz is not installed
@@ -57,17 +67,9 @@ def visualize_import_graph(
     output_path_obj = Path(output_path)
     extension = output_path_obj.suffix.lower()
 
-    # Determine format and whether to render
-    if extension == ".dot":
-        # Just save DOT file
-        format_type = None
-        render = False
-    elif extension in {".png", ".svg", ".pdf", ".jpg", ".jpeg"}:
-        format_type = extension[1:]  # Remove leading dot
-        render = True
-    else:
+    if extension not in {".dot", ".png", ".svg", ".pdf", ".jpg", ".jpeg"}:
         raise ValueError(
-            f"Unsupported output format: {extension}. "
+            f"Unsupported output format: {extension or output_path}. "
             "Supported formats: .dot, .png, .svg, .pdf, .jpg"
         )
 
@@ -75,7 +77,6 @@ def visualize_import_graph(
     dot = graphviz.Digraph(
         comment=title or "Import Graph",
         engine=layout,
-        format=format_type,
     )
 
     # Set graph attributes
@@ -93,58 +94,10 @@ def visualize_import_graph(
     modules_to_include = all_modules.copy()
 
     if exclude_stdlib:
-        # Common patterns for stdlib modules
-        stdlib_patterns = {
-            "sys",
-            "os",
-            "re",
-            "time",
-            "json",
-            "collections",
-            "typing",
-            "dataclasses",
-            "pathlib",
-            "threading",
-            "multiprocessing",
-            "unittest",
-            "logging",
-            "argparse",
-            "subprocess",
-            "shutil",
-            "tempfile",
-            "io",
-            "contextlib",
-            "functools",
-            "itertools",
-            "operator",
-            "copy",
-            "pickle",
-            "urllib",
-            "http",
-            "email",
-            "html",
-            "xml",
-            "csv",
-            "sqlite3",
-            "hashlib",
-            "hmac",
-            "secrets",
-            "uuid",
-            "datetime",
-            "calendar",
-            "abc",
-            "enum",
-            "traceback",
-            "warnings",
-            "inspect",
-            "importlib",
-            "pkgutil",
-            "ast",
-        }
         modules_to_include = {
             m
             for m in modules_to_include
-            if not any(m.startswith(s) for s in stdlib_patterns)
+            if m.partition(".")[0] not in sys.stdlib_module_names
         }
 
     # Limit number of nodes if specified
@@ -158,26 +111,32 @@ def visualize_import_graph(
 
     # Find cycles if highlighting
     cycles_set = set()
-    cycles_edges = set()
+    cycles_edges: set[tuple[str, str]] = set()
     if highlight_cycles:
-        cycles = graph.find_circular_paths()
+        if cycles is None:
+            cycles = find_shortest_cycles(
+                nx.DiGraph(
+                    (source, target)
+                    for source in all_modules
+                    for target in graph.get_dependencies(source)
+                )
+            )
         for cycle in cycles:
             # Add all nodes in cycle
             cycles_set.update(cycle)
             # Add all edges in cycle
-            for i in range(len(cycle) - 1):
-                cycles_edges.add((cycle[i], cycle[i + 1]))
+            cycles_edges.update(pairwise(cycle + cycle[:1]))
 
     # Add nodes
-    for module in modules_to_include:
+    for module in sorted(modules_to_include):
         if module in cycles_set:
             dot.node(module, module, fillcolor="salmon", color="red", penwidth="2")
         else:
             dot.node(module, module)
 
     # Add edges
-    for source in modules_to_include:
-        targets = graph.get_dependencies(source)
+    for source in sorted(modules_to_include):
+        targets = sorted(graph.get_dependencies(source))
         for target in targets:
             if target in modules_to_include:
                 edge_tuple = (source, target)
@@ -186,15 +145,10 @@ def visualize_import_graph(
                 else:
                     dot.edge(source, target)
 
-    # Render or save
-    if render:
-        # Render to image file
-        output_without_ext = str(output_path_obj.with_suffix(""))
-        dot.render(output_without_ext, cleanup=True)
+    if extension == ".dot":
+        output_path_obj.write_text(dot.source, encoding="utf-8")
     else:
-        # Save DOT file
-        with open(output_path, "w") as f:
-            f.write(dot.source)
+        output_path_obj.write_bytes(dot.pipe(format=extension[1:]))
 
 
 def generate_html_report(

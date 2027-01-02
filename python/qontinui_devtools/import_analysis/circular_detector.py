@@ -6,20 +6,17 @@ circular dependencies without executing the code.
 
 import time
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import networkx as nx
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.markup import escape
 
-from .ast_utils import (
-    ImportStatement,
-    extract_imports,
-    find_python_files,
-    module_path_from_file,
-)
-from .fix_suggester import FixSuggestion, analyze_cycle, suggest_best_break_point
+from .ast_utils import ImportStatement, ProjectIndex
+from .cycles import find_shortest_cycles
+from .fix_suggester import FixSuggester, FixSuggestion, ImportEdge
 
 
 @dataclass
@@ -50,8 +47,8 @@ class CircularDependencyDetector:
     This analyzer:
     1. Scans a directory tree for Python files
     2. Parses each file to extract import statements (no code execution)
-    3. Builds a dependency graph
-    4. Detects cycles using graph algorithms
+    3. Builds a graph of the imports that run when a module is loaded
+    4. Finds the shortest cycle through each import that is part of a cycle
     5. Suggests fixes based on usage patterns
 
     Example:
@@ -77,6 +74,7 @@ class CircularDependencyDetector:
         self.file_map: dict[str, str] = {}  # module -> file path
         self.import_map: dict[str, list[ImportStatement]] = {}  # module -> imports
         self.graph: nx.DiGraph = nx.DiGraph()
+        self.edges: dict[tuple[str, str], ImportEdge] = {}
         self.cycles: list[list[str]] = []
 
     def analyze(self) -> list[CircularDependency]:
@@ -90,17 +88,17 @@ class CircularDependencyDetector:
         if self.verbose:
             self.console.print(f"\n[bold]Analyzing project:[/bold] {self.root_path}")
 
-        # Step 1: Scan directory for Python files
-        self._scan_directory()
+        # Step 1: Parse the Python files
+        index = self._scan_directory()
 
         # Step 2: Build dependency graph
-        self._build_dependency_graph()
+        self._build_dependency_graph(index)
 
         # Step 3: Find cycles
-        self._find_cycles()
+        self.cycles = find_shortest_cycles(self.graph)
 
         # Step 4: Analyze cycles and generate suggestions
-        circular_deps = self._analyze_cycles()
+        circular_deps = self._analyze_cycles(index)
 
         elapsed = time.time() - start_time
 
@@ -114,129 +112,56 @@ class CircularDependencyDetector:
 
         return circular_deps
 
-    def _scan_directory(self) -> None:
-        """Scan directory tree and extract imports from all Python files."""
-        python_files = find_python_files(str(self.root_path))
-
+    def _scan_directory(self) -> ProjectIndex:
+        """Parse all Python files of the project."""
+        index = ProjectIndex(str(self.root_path))
+        self.file_map = {
+            index.get_module_name(path): path
+            for path in [*sorted(index.errors), *index.modules]  # These win
+        }
+        self.import_map = {
+            module.name: module.imports for module in index.modules.values()
+        }
         if self.verbose:
-            with Progress(
-                SpinnerColumn(),
-                TextColumn("[progress.description]{task.description}"),
-                console=self.console,
-            ) as progress:
-                task = progress.add_task(
-                    f"Scanning {len(python_files)} Python files...",
-                    total=len(python_files),
-                )
+            for error in index.errors.values():
+                self.console.print(f"[yellow]Warning: {escape(error)}[/yellow]")
+        return index
 
-                for file_path in python_files:
-                    self._process_file(file_path)
-                    progress.advance(task)
-        else:
-            for file_path in python_files:
-                self._process_file(file_path)
+    def _build_dependency_graph(self, index: ProjectIndex) -> None:
+        """Build directed graph of the imports that run when a module is loaded."""
+        self.graph = nx.DiGraph()
+        self.graph.add_nodes_from(self.file_map)
+        self.edges = {
+            (module.name, target.name): ImportEdge(module, target, statements)
+            for module in index.modules.values()
+            for target, statements in index.get_dependencies(
+                module, at_load=True
+            ).items()
+        }
+        self.graph.add_edges_from(self.edges)
 
-    def _process_file(self, file_path: str) -> None:
-        """Process a single Python file to extract imports.
-
-        Args:
-            file_path: Path to the Python file
-        """
-        try:
-            # Get module path
-            module_name = module_path_from_file(file_path, str(self.root_path))
-
-            if not module_name:
-                return
-
-            # Store file mapping
-            self.file_map[module_name] = file_path
-
-            # Extract imports
-            imports = extract_imports(file_path)
-            self.import_map[module_name] = imports
-
-        except (SyntaxError, ValueError) as e:
-            if self.verbose:
-                self.console.print(
-                    f"[yellow]Warning: Could not parse {file_path}: {e}[/yellow]"
-                )
-
-    def _build_dependency_graph(self) -> None:
-        """Build directed graph of module dependencies."""
-        # Add all modules as nodes
-        for module in self.file_map.keys():
-            self.graph.add_node(module)
-
-        # Add edges for imports
-        for module, imports in self.import_map.items():
-            for import_stmt in imports:
-                imported_module = self._resolve_import(import_stmt.module, module)
-
-                # Only add edge if the imported module is in our project
-                if imported_module and imported_module in self.file_map:
-                    self.graph.add_edge(
-                        module, imported_module, import_stmt=import_stmt
-                    )
-
-    def _resolve_import(self, import_module: str, current_module: str) -> str | None:
-        """Resolve an import to a module in our project.
-
-        Args:
-            import_module: The imported module name
-            current_module: The module doing the importing
-
-        Returns:
-            Resolved module name if it's in our project, None otherwise
-        """
-        # Check for exact match
-        if import_module in self.file_map:
-            return import_module
-
-        # Check if it's a submodule import (e.g., 'foo.bar' importing 'foo')
-        parts = import_module.split(".")
-        for i in range(len(parts), 0, -1):
-            partial = ".".join(parts[:i])
-            if partial in self.file_map:
-                return partial
-
-        return None
-
-    def _find_cycles(self) -> None:
-        """Find all cycles in the dependency graph."""
-        try:
-            # NetworkX's simple_cycles finds all elementary cycles
-            self.cycles = list(nx.simple_cycles(self.graph))
-        except Exception as e:
-            if self.verbose:
-                self.console.print(f"[red]Error finding cycles: {e}[/red]")
-            self.cycles = []
-
-    def _analyze_cycles(self) -> list[CircularDependency]:
+    def _analyze_cycles(self, index: ProjectIndex) -> list[CircularDependency]:
         """Analyze detected cycles and generate fix suggestions.
 
         Returns:
             List of CircularDependency objects with suggestions
         """
         circular_deps: list[CircularDependency] = []
+        suggester = FixSuggester(index)
 
         for cycle in self.cycles:
             # Close the cycle for display (add first element at end)
             closed_cycle = cycle + [cycle[0]]
 
-            # Extract import statements in the cycle
-            import_chain = self._extract_import_chain(closed_cycle)
-
-            # Analyze and get fix suggestion
-            suggestion = analyze_cycle(closed_cycle, self.import_map)
+            edges = [self.edges[pair] for pair in pairwise(closed_cycle)]
 
             # Determine severity based on cycle length
             severity = self._determine_severity(len(cycle))
 
             circular_dep = CircularDependency(
                 cycle=closed_cycle,
-                import_chain=import_chain,
-                suggestion=suggestion,
+                import_chain=[edge.statements[0] for edge in edges],
+                suggestion=suggester.suggest(edges),
                 severity=severity,
             )
 
@@ -247,31 +172,6 @@ class CircularDependencyDetector:
         circular_deps.sort(key=lambda x: (severity_order[x.severity], len(x.cycle)))
 
         return circular_deps
-
-    def _extract_import_chain(self, cycle: list[str]) -> list[ImportStatement]:
-        """Extract the import statements forming a cycle.
-
-        Args:
-            cycle: List of modules in the cycle
-
-        Returns:
-            List of ImportStatement objects
-        """
-        import_chain: list[ImportStatement] = []
-
-        for i in range(len(cycle) - 1):
-            current = cycle[i]
-            next_module = cycle[i + 1]
-
-            # Find import from current to next
-            if current in self.import_map:
-                for import_stmt in self.import_map[current]:
-                    resolved = self._resolve_import(import_stmt.module, current)
-                    if resolved == next_module:
-                        import_chain.append(import_stmt)
-                        break
-
-        return import_chain
 
     def _determine_severity(self, cycle_length: int) -> str:
         """Determine severity based on cycle length.
@@ -329,9 +229,7 @@ class CircularDependencyDetector:
                 lines.append("\nExample fix:")
                 lines.append(cycle.suggestion.code_example)
 
-            # Add break point suggestion
-            break_point = suggest_best_break_point(cycle.cycle, self.import_map)
-            lines.append(f"\n{break_point}")
+            lines.append(f"\n{cycle.suggestion.break_point}")
             lines.append("")
 
         lines.append("=" * 80)
@@ -388,11 +286,11 @@ class CircularDependencyDetector:
                 self.console.print("\n  [bold]Example fix:[/bold]")
                 # Indent the example
                 for line in cycle.suggestion.code_example.split("\n"):
-                    self.console.print(f"    [dim]{line}[/dim]")
+                    self.console.print(f"    [dim]{escape(line)}[/dim]")
 
-            # Break point suggestion
-            break_point = suggest_best_break_point(cycle.cycle, self.import_map)
-            self.console.print(f"\n  [yellow]{break_point}[/yellow]")
+            self.console.print(
+                f"\n  [yellow]{escape(cycle.suggestion.break_point)}[/yellow]"
+            )
             self.console.print("")
 
     def get_statistics(self) -> dict[str, Any]:

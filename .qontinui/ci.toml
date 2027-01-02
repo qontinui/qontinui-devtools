@@ -1,0 +1,61 @@
+# CI manifest: what this repository needs beside it, and the checks that can run on a
+# machine of the fleet instead of on GitHub. `POST /agents/allocate` reads the
+# [[siblings]] when it makes a worktree, and the runner reads the whole file
+# (qontinui-runner, src-tauri/src/ci_node/manifest.rs).
+#
+# The steps mirror the `Static checks` job of .github/workflows/ci.yml, and the type check of
+# its `tests` job. Change both in the same pull request.
+#
+# The suite of the `tests` job is not mirrored. It needs system packages installed with apt,
+# and `xvfb-run`, without which importing the package fails. A manifest can ask for
+# neither, and must not run `sudo` on the machine of a user.
+#
+# Python 3.12 or newer must be on PATH: the runner does not provide it.
+
+version = 1
+
+# pyproject.toml: `qontinui = {path = "../qontinui"}`.
+# `default-branch` for all three, because ci.yml clones each at its current main.
+[[siblings]]
+repo = "qontinui/qontinui"
+pin = "default-branch"
+
+# pyproject.toml: `qontinui-schemas = {path = "../qontinui-schemas"}`.
+[[siblings]]
+repo = "qontinui/qontinui-schemas"
+pin = "default-branch"
+
+# Needed by qontinui, which depends on `../multistate`.
+[[siblings]]
+repo = "qontinui/multistate"
+pin = "default-branch"
+
+# At least 2.4 (requires-poetry in pyproject.toml). The release that ci.yml installs.
+[[tools]]
+name = "poetry"
+version = "2.5.3"
+
+# `Static checks` installs only ruff, with pip. That would change the Python of the host,
+# so here ruff comes from the lock file, in a virtualenv of Poetry.
+[[steps]]
+name = "install"
+command = ["poetry", "install", "--no-interaction", "--no-ansi"]
+timeout_secs = 7200
+
+# Must follow the install, which can tear the files of cv2/ when it runs in parallel.
+# Why: the docstring of the script.
+[[steps]]
+name = "enforce-package-owners"
+command = ["poetry", "run", "python", "../qontinui/scripts/enforce_package_owners.py", "--lock", "poetry.lock"]
+
+[[steps]]
+name = "lint"
+command = ["poetry", "run", "ruff", "check", "python/", "scripts/"]
+
+[[steps]]
+name = "compile"
+command = ["poetry", "run", "python", "-m", "compileall", "-q", "python/", "scripts/"]
+
+[[steps]]
+name = "types"
+command = ["poetry", "run", "mypy"]

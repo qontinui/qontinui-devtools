@@ -12,10 +12,21 @@ from qontinui_devtools.runtime import (
     EventTrace,
     EventTracer,
     analyze_latencies,
+    compare_traces,
     detect_anomalies,
     export_chrome_trace,
     find_bottleneck,
+    generate_latency_report,
 )
+
+
+def make_trace(event_id: str, names: str, factor: float = 1) -> EventTrace:
+    """Make a completed trace whose stages take 1, 2, 3, ... seconds times the factor."""
+    trace = EventTrace(event_id=event_id, event_type="click", created_at=0.0)
+    for number, name in enumerate(names):
+        trace.add_checkpoint(name, timestamp=factor * number * (number + 1) / 2)
+    trace.completed = True
+    return trace
 
 
 class TestEventTrace:
@@ -125,8 +136,26 @@ class TestEventTrace:
 
         assert "frontend_emit -> tauri_receive" in latencies
         assert "tauri_receive -> python_receive" in latencies
-        assert latencies["frontend_emit -> tauri_receive"] >= 0.01
-        assert latencies["tauri_receive -> python_receive"] >= 0.02
+        assert latencies["frontend_emit -> tauri_receive"][0] >= 0.01
+        assert latencies["tauri_receive -> python_receive"][0] >= 0.02
+
+    def test_latency_of_checkpoints_that_occur_twice(self) -> None:
+        trace = make_trace("evt", "abacab")
+        assert trace.get_latency("a", "b") == 1
+        assert trace.get_latency("b", "a") == 2
+        assert trace.get_latency("a", "a") == 3
+        assert trace.get_latency("c", "b") == 9
+        with pytest.raises(ValueError, match="must come after"):
+            trace.get_latency("c", "c")
+
+    def test_stage_latencies_of_a_stage_that_occurs_twice(self) -> None:
+        trace = make_trace("evt", "abacab")
+        assert trace.get_stage_latencies() == {
+            "a -> b": [1, 5],
+            "b -> a": [2],
+            "a -> c": [3],
+            "c -> a": [4],
+        }
 
 
 class TestEventTracer:
@@ -317,9 +346,9 @@ class TestEventTracer:
             trace = tracer.start_trace(event_id, "click")
             trace.add_checkpoint("emit", timestamp=100.0)
             trace.add_checkpoint("receive", timestamp=100.0 + latency)
-        trace = tracer.get_trace("evt_done")
-        assert trace is not None
-        trace.completed = True
+        done = tracer.get_trace("evt_done")
+        assert done is not None
+        done.completed = True
 
         flow = tracer.analyze_flow()
 
@@ -440,6 +469,32 @@ class TestLatencyAnalyzer:
         bottleneck = find_bottleneck(traces)
 
         assert "tauri_receive -> python_receive" in bottleneck
+
+    def test_every_latency_of_a_repeated_stage_counts(self) -> None:
+        trace = make_trace("evt", "abacab")
+        flow = EventTracer.from_traces([trace]).analyze_flow()
+        assert flow.stage_latencies["a -> b"] == 3
+        assert flow.bottleneck_stage == "c -> a"
+
+        stage = analyze_latencies([trace])["a -> b"]
+        assert (stage["count"], stage["min"], stage["max"]) == (2, 1, 5)
+
+        half = make_trace("half", "abacab", factor=0.5)
+        assert compare_traces(trace, half)["a -> b"] == {
+            "trace1": 6,
+            "trace2": 3,
+            "diff": -3,
+            "diff_pct": -50,
+        }
+
+    def test_slow_pass_through_a_repeated_stage_is_an_anomaly(self) -> None:
+        # a -> b takes 1 s and 4 s, and 1 s in each of the others
+        slow = make_trace("slow", "ab")
+        for name, timestamp in (("a", 1.0), ("b", 5.0), ("a", 5.0), ("b", 6.0)):
+            slow.add_checkpoint(name, timestamp=timestamp)
+        traces = [slow, *(make_trace(f"evt_{i}", "ab") for i in range(5))]
+        assert [(a[0], a[2]) for a in detect_anomalies(traces)] == [("slow", "a -> b")]
+        assert "Latency: 4000.00ms (2.9x average)" in generate_latency_report(traces)
 
     def test_detect_anomalies(self) -> None:
         """Test anomaly detection."""

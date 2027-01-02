@@ -115,7 +115,7 @@ git remote add upstream https://github.com/qontinui/qontinui-devtools.git
 
 ```bash
 # Install all dependencies including dev tools
-poetry install --with dev --all-extras
+poetry install --with dev
 poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 
 # Install pre-commit hooks

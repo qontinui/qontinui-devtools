@@ -136,7 +136,7 @@ generator.generate(report_data, "analysis_report.html")
 qontinui-devtools import check /path/to/project
 
 # Trace imports in real-time
-qontinui-devtools import trace /path/to/project
+qontinui-devtools import trace mypackage.mymodule
 ```
 
 #### Concurrency Analysis
