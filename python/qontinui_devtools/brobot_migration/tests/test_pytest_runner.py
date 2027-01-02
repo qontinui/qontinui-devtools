@@ -530,3 +530,15 @@ test_other.py::test_function3 PASSED
 
         assert results.failed_tests == 1
         assert "exit code 4" in (results.individual_results[0].error_message or "")
+
+    def test_files_of_the_same_name_both_run(self, tmp_path: Path) -> None:
+        """Test that equal file names in two directories do not stop the run."""
+        for directory, body in (("a", "pass"), ("b", "assert False")):
+            (tmp_path / directory).mkdir()
+            (tmp_path / directory / "test_user.py").write_text(
+                f"def test_user():\n    {body}\n"
+            )
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.passed_tests, results.failed_tests) == (1, 1)

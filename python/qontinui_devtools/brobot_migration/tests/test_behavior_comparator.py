@@ -105,12 +105,20 @@ class TestBehaviorComparator:
     def test_compare_outputs_similar_strings(self) -> None:
         """Test comparing very similar strings."""
         output1 = "Test completed with 95% accuracy"
-        output2 = "Test completed with 94% accuracy"
+        output2 = "Test completed with 95% accuracy."
 
         result = self.comparator.compare_outputs(output1, output2)
 
         # Should be similar enough to match
         assert result is True
+
+    def test_compare_outputs_different_numbers(self) -> None:
+        """Test that similar text does not hide a different number."""
+        compare = self.comparator.compare_outputs
+
+        assert not compare("Total computed sum: 15", "Total computed sum: 16")
+        assert not compare("Total computed sum: 15", "Total computed sum: -15")
+        assert compare("Total computed sum: 15", "Total computed sum: 15.0")
 
     @patch("subprocess.run")
     def test_execute_python_test_success(self, mock_run: Any) -> None:

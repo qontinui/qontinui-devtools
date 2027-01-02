@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 
@@ -416,9 +417,20 @@ class BehaviorComparatorImpl(BehaviorComparator):
         except (ValueError, SyntaxError):
             pass
 
+        # A different number is a different result, however similar the text
+        if self._extract_numbers(output1) != self._extract_numbers(output2):
+            return False
+
         # Fuzzy string comparison for similar outputs
         similarity = difflib.SequenceMatcher(None, output1, output2).ratio()
         return similarity > 0.9  # 90% similarity threshold
+
+    def _extract_numbers(self, output: str) -> list[Decimal]:
+        """Get the numbers of an output; 1, 1.0 and 1e0 are the same."""
+        return [
+            Decimal(number)
+            for number in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", output)
+        ]
 
     def _compare_error_messages(self, error1: str, error2: str) -> float:
         """Compare error messages and return similarity score."""

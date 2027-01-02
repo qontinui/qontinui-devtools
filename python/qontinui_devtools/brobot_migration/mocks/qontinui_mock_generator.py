@@ -493,7 +493,7 @@ action_simulator = ActionSimulator()"""
             ),
             (
                 rf"\bverify\(\s*(\w+)\s*\)\s*\.(\w+)\({args}\)",
-                r"\1.\2.assert_called_with(\3)",
+                r"\1.\2.assert_called_once_with(\3)",
             ),
             (
                 r"\bverify\(\s*(\w+)\s*,\s*times\((\w+)\)\s*\)\s*\.(\w+)\(\s*\)",
@@ -526,7 +526,7 @@ action_simulator = ActionSimulator()"""
     def _map_assertion_behaviors(self, mock_usage: MockUsage) -> dict[str, str]:
         """Map Brobot assertion patterns to Qontinui equivalents."""
         assertion_mapping = {
-            "verify(mock).method()": "mock.method.assert_called()",
+            "verify(mock).method()": "mock.method.assert_called_once_with()",
             "verify(mock, times(n)).method()": "assert mock.method.call_count == n",
             "verifyNoMoreInteractions(mock)": "mock.assert_no_more_calls()",
             "when(mock.method()).thenReturn(value)": "mock.method.return_value = value",

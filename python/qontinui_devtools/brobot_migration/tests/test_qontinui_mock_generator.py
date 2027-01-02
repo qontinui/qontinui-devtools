@@ -220,7 +220,7 @@ class TestQontinuiMockGenerator:
         qontinui_setup = self.generator._map_setup_behavior(brobot_setup)
 
         assert ".return_value =" in qontinui_setup
-        assert ".assert_called_with(" in qontinui_setup
+        assert ".assert_called_once_with(" in qontinui_setup
         assert "Mockito." not in qontinui_setup
 
     def test_generate_element_mocks(self) -> None:
@@ -352,7 +352,8 @@ class TestQontinuiMockGenerator:
         assert isinstance(assertion_mapping, dict)
         assert "verify(mock).method()" in assertion_mapping
         assert (
-            assertion_mapping["verify(mock).method()"] == "mock.method.assert_called()"
+            assertion_mapping["verify(mock).method()"]
+            == "mock.method.assert_called_once_with()"
         )
         assert "when(mock.method()).thenReturn(value)" in assertion_mapping
 

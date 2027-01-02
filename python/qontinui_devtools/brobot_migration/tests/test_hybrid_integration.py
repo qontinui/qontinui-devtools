@@ -160,8 +160,7 @@ class TestHybridTranslationIntegration:
         errors = self.utility_translator.validate_generated_file(result)
 
         # Should have no validation errors for a properly generated file
-        assert isinstance(errors, list)
-        # Note: Some errors might be expected for minimal test cases
+        assert errors == []
 
     def test_method_level_translation(self) -> None:
         """Test method-level translation functionality."""

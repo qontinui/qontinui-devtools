@@ -40,6 +40,7 @@ class PytestRunner(TestRunner):
             "-v",  # Verbose output
             "--tb=short",  # Short traceback format
             "--no-header",  # No pytest header
+            "--import-mode=importlib",  # Two directories can hold files of one name
             "-rfE",  # Name failures and errors whatever the verbosity
         ]
 
