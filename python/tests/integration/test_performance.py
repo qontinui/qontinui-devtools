@@ -125,8 +125,8 @@ class TestEventTracerPerformance:
 
         def trace(tracer: EventTracer) -> None:
             number = next(event)
-            tracer.start_trace(number, "event")
-            tracer.complete_trace(number)
+            tracer.start_trace(str(number), "event")
+            tracer.complete_trace(str(number))
 
         empty = EventTracer()
         full = EventTracer()
@@ -147,8 +147,8 @@ class TestEventTracerPerformance:
         tracer = EventTracer(max_traces=1000)
         memory = MemoryProfiler(enable_tracemalloc=False)
         for number in range(10_000):
-            tracer.start_trace(number, "event", {"index": number, "data": "x" * 100})
-            tracer.complete_trace(number)
+            tracer.start_trace(str(number), "event", {"index": number, "data": "x" * 100})
+            tracer.complete_trace(str(number))
 
         # The newest remain
         assert [t.event_id for t in tracer.get_all_traces()] == [
@@ -217,12 +217,12 @@ class TestStressTests:
         """Test the analysis of 10,000 events, before and after the trace file."""
         tracer = EventTracer()
         for number in range(10_000):
-            trace = tracer.start_trace(number, "stress")
+            trace = tracer.start_trace(str(number), "stress")
             # Given latencies of 0 to 99 times 1/128 s, which a float holds exactly
             began = trace.checkpoints[0].timestamp
             trace.add_checkpoint("handled", began + (number % 100) / 128)
             if number % 10:
-                tracer.complete_trace(number)
+                tracer.complete_trace(str(number))
 
         path = str(temp_test_dir / "events.json")
         save_traces(tracer.get_all_traces(), path)
@@ -353,8 +353,8 @@ class TestMemoryLeakDetection:
 
         def fill_and_clear() -> None:
             for number in range(1000):
-                tracer.start_trace(number, "event", {"index": number})
-                tracer.complete_trace(number)
+                tracer.start_trace(str(number), "event", {"index": number})
+                tracer.complete_trace(str(number))
             assert tracer.analyze_flow().completed_events == 1000
             tracer.clear()
 

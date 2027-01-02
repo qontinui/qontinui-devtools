@@ -416,12 +416,12 @@ class TestAsyncConcurrency:
         tracer = EventTracer()
 
         async def trace(number: int, all_running: asyncio.Barrier) -> None:
-            tracer.start_trace(number, "async")
+            tracer.start_trace(str(number), "async")
             for step in range(10):
                 result = quick_action._process_iteration(number + step)
-                tracer.checkpoint(number, result["type"], {"step": step})
+                tracer.checkpoint(str(number), result["type"], {"step": step})
                 await all_running.wait()
-            tracer.complete_trace(number)
+            tracer.complete_trace(str(number))
 
         async def run() -> None:
             all_running = asyncio.Barrier(5)
