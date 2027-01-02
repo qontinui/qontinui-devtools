@@ -1,7 +1,5 @@
 """Cross-language ID type consistency checker.
 
-from typing import Any, Any
-
 Detects type mismatches for ID fields across TypeScript, Rust, and Python codebases.
 Common issues detected:
 - TypeScript using `number` for UUID fields (should be `string`)

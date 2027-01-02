@@ -1,7 +1,5 @@
 """CLI entry point for config validator.
 
-from typing import Any, Any
-
 Usage:
     python -m qontinui_devtools.config_validator [OPTIONS] <config_file.json> [<config_file2.json> ...]
 

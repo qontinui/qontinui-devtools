@@ -1,7 +1,5 @@
 """Single Responsibility Principle (SRP) Analyzer.
 
-from typing import Any, Any
-
 This module analyzes Python classes to detect SRP violations by identifying
 classes with multiple distinct responsibilities through semantic analysis
 of method names and clustering.
