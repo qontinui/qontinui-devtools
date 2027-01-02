@@ -1569,8 +1569,8 @@ def test_names_bound_in_the_header_of_a_nested_scope_are_local(
     """Test ``:=`` in what a nested scope evaluates in the function around it."""
     path = temp_dir / "header.py"
     path.write_text(
-        "from Crypto.Cipher import DES\ndef f(x):\n"
-        + textwrap.indent(f"{header}\nDES.new(1)\n", "    ")
+        "from Crypto.Cipher import DES\ndef f(x):\n    DES.new(1)\n"
+        + textwrap.indent(header, "    ")
     )
 
     assert analyzer.analyze_file(str(path)) == []
