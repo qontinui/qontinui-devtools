@@ -70,40 +70,43 @@ class TestFindReferenceChains:
     """Test reference chain finding."""
 
     def test_simple_reference_chain(self) -> None:
-        """Test finding simple reference chains."""
-        obj = {"key": "value"}
+        """Test finding the class that holds an object."""
 
-        chains = find_reference_chains(obj, max_depth=3, max_chains=5)
+        class Holder:
+            held = {"key": "value"}
 
-        assert isinstance(chains, list)
-        # Should find at least one chain
-        assert len(chains) >= 0
+        chains = find_reference_chains(Holder.held, max_depth=3, max_chains=5)
+
+        # The object, the namespace of the class, and the class
+        assert ["dict", "dict", "type"] in chains
 
     def test_nested_reference_chain(self) -> None:
-        """Test finding nested reference chains."""
+        """Test finding what holds an object through another one."""
         inner = {"inner": "data"}
+
+        class Holder:
+            held = [inner]
 
         chains = find_reference_chains(inner, max_depth=5)
 
-        assert isinstance(chains, list)
+        assert ["dict", "list", "dict", "type"] in chains
 
     def test_max_depth_limit(self) -> None:
         """Test max depth limiting."""
-        obj = {"data": "value"}
 
-        chains = find_reference_chains(obj, max_depth=1)
+        class Holder:
+            held = {"data": "value"}
 
-        assert isinstance(chains, list)
-        # All chains should respect max_depth
-        assert all(len(chain) <= 2 for chain in chains)  # +1 for the object itself
+        assert ["dict", "dict", "type"] in find_reference_chains(Holder.held, max_depth=2)
+        assert find_reference_chains(Holder.held, max_depth=1) == []
 
     def test_max_chains_limit(self) -> None:
         """Test max chains limiting."""
-        obj = [1, 2, 3, 4, 5]
+        held = [1, 2, 3, 4, 5]
+        holders = [type(f"Holder{i}", (), {"held": held}) for i in range(5)]
 
-        chains = find_reference_chains(obj, max_chains=3)
-
-        assert len(chains) <= 3
+        assert len(find_reference_chains(held, max_depth=2, max_chains=3)) == 3
+        assert len(find_reference_chains(held, max_depth=2)) >= len(holders)
 
 
 class TestFindLeakedObjects:

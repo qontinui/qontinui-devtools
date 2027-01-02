@@ -20,7 +20,7 @@ from array import array
 from collections import Counter, defaultdict
 from contextlib import suppress
 from dataclasses import dataclass, field
-from itertools import chain, filterfalse, islice
+from itertools import chain, filterfalse, islice, pairwise
 from typing import Any
 
 from .reentrant import ReentrantEvent, interrupts_a_tool, is_held_here
@@ -535,7 +535,10 @@ class MemoryProfiler:
     ) -> tuple[bool, float, float]:
         """Analyze if samples show steady growth.
 
-        Uses simple linear regression to detect growth trend.
+        Growth is steady if it follows a straight line, or if it is faster than the
+        threshold in more than 70 % of the intervals between samples and of the time.
+        The line misses growth that is sampled unevenly: a few samples in quick
+        succession outweigh a long interval.
 
         Args:
             samples: List of (timestamp, count) tuples
@@ -576,9 +579,22 @@ class MemoryProfiler:
         r_squared = 1.0 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
 
         # Check if growth is significant
-        is_growing = slope > threshold and r_squared > 0.7
+        if slope > threshold and r_squared > 0.7:
+            return True, slope, r_squared
 
-        return is_growing, slope, r_squared
+        duration = times[-1]
+        rate = (counts[-1] - counts[0]) / duration if duration > 0 else 0.0
+        growing = [
+            t2 - t1
+            for (t1, c1), (t2, c2) in pairwise(zip(times, counts, strict=True))
+            if c2 - c1 > threshold * (t2 - t1)
+        ]
+        if rate > threshold:
+            share = min(len(growing) / (n - 1), sum(growing) / duration)
+            if share > 0.7:
+                return True, rate, share
+
+        return False, slope, r_squared
 
     def _estimate_size_increase(self, obj_type: str, count_increase: int) -> float:
         """Estimate memory size increase for object type.

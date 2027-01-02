@@ -387,6 +387,48 @@ class TestMemoryProfiler:
         assert not is_growing
         assert abs(rate) < 1.0
 
+    @pytest.mark.parametrize(
+        "samples",
+        [
+            [(0, 0), (0.1, 1000), (0.2, 2000), (0.3, 3000), (60, 4000)],
+            [(0, 0), (0.1, 1000), (0.2, 2000), (30, 2500), (60, 3000)],
+            [(0, 0), (0.1, 1000), (0.2, 2000), (0.3, 2000), (30, 2500), (60, 3000)],
+        ],
+        ids=["one long", "two long", "one without growth"],
+    )
+    def test_analyze_growth_with_uneven_intervals(
+        self, samples: list[tuple[float, int]]
+    ) -> None:
+        profiler = MemoryProfiler(enable_tracemalloc=False)
+        is_growing, rate, confidence = profiler._analyze_growth(samples, threshold=10)
+        assert is_growing
+        assert rate == pytest.approx(samples[-1][1] / samples[-1][0])
+        assert confidence >= 0.8
+
+    @pytest.mark.parametrize(
+        "samples",
+        [
+            [(0, 0), (0.1, 1000), (0.2, 2000), (0.3, 3000), (60, 3000)],
+            [(0, 0), (1, 4000), (2, 4000), (3, 4000), (4, 4000), (5, 4000)],
+            [(0, 0), (10, 2000), (20, 0), (30, 2000), (40, 1000)],
+            [(0, 0), (0.1, 5000), (0.2, 0), (0.3, 5000), (0.4, 0), (60, 2000)],
+            [(0, 0), (10, 90), (20, 180), (30, 270), (40, 360)],
+        ],
+        ids=[
+            "burst, then flat",
+            "warm-up",
+            "saw-tooth",
+            "saw-tooth, then growth",
+            "below the threshold",
+        ],
+    )
+    def test_analyze_growth_of_other_series(
+        self, samples: list[tuple[float, int]]
+    ) -> None:
+        profiler = MemoryProfiler(enable_tracemalloc=False)
+        samples = [(float(t), count) for t, count in samples]
+        assert not profiler._analyze_growth(samples, threshold=10)[0]
+
     def test_analyze_growth_noisy_data(self) -> None:
         """Test growth analysis with noisy data."""
         profiler = MemoryProfiler(enable_tracemalloc=False)

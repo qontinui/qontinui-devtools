@@ -86,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. Before, it stopped it for the whole process, and the next snapshot of another
   profiler failed.
 - `MemoryProfiler` does not report its own `tracemalloc` snapshots as a leak of tuples.
+- `MemoryProfiler.detect_leaks()` finds steady growth between snapshots that are unevenly
+  spaced.
 
 ## [1.1.0] - 2025-10-28
 
