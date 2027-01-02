@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..cli_commands.base_command import BaseCommand, CommandResult
 from ..cli_utils.config_loader import ConfigLoader
-from ..config import TestMigrationConfig
+from ..core.models import MigrationConfig
 
 
 class ConfigCommand(BaseCommand):
@@ -49,8 +49,8 @@ class ConfigCommand(BaseCommand):
         """Create a new configuration file."""
         try:
             # Create default configuration
-            config = TestMigrationConfig.create_default_config(
-                [], Path("tests/migrated")
+            config = MigrationConfig(
+                source_directories=[], target_directory=Path("tests/migrated")
             )
 
             # Convert to dictionary for serialization
@@ -58,10 +58,7 @@ class ConfigCommand(BaseCommand):
                 "source_directories": [str(d) for d in config.source_directories],
                 "target_directory": str(config.target_directory),
                 "preserve_structure": config.preserve_structure,
-                "enable_mock_migration": config.enable_mock_migration,
                 "diagnostic_level": config.diagnostic_level,
-                "parallel_execution": config.parallel_execution,
-                "comparison_mode": config.comparison_mode,
                 "java_test_patterns": config.java_test_patterns,
                 "exclude_patterns": config.exclude_patterns,
             }

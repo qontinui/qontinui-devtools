@@ -47,10 +47,7 @@ class ConfigLoader:
             source_directories=[Path(d) for d in config_data["source_directories"]],
             target_directory=Path(config_data["target_directory"]),
             preserve_structure=config_data.get("preserve_structure", True),
-            enable_mock_migration=config_data.get("enable_mock_migration", True),
             diagnostic_level=config_data.get("diagnostic_level", "detailed"),
-            parallel_execution=config_data.get("parallel_execution", True),
-            comparison_mode=config_data.get("comparison_mode", "behavioral"),
             java_test_patterns=config_data.get(
                 "java_test_patterns", DEFAULT_JAVA_TEST_PATTERNS
             ),
@@ -69,14 +66,11 @@ class ConfigLoader:
             source_directories=source_dirs,
             target_directory=target_dir,
             preserve_structure=getattr(args, "preserve_structure", True),
-            enable_mock_migration=getattr(args, "enable_mocks", True),
             diagnostic_level=(
                 "detailed"
                 if args.verbose > 1
                 else "normal" if args.verbose > 0 else "minimal"
             ),
-            parallel_execution=getattr(args, "parallel", True),
-            comparison_mode="behavioral",
         )
 
     @staticmethod
@@ -101,9 +95,7 @@ class ConfigLoader:
                 "source_directories",
                 "target_directory",
                 "preserve_structure",
-                "enable_mock_migration",
                 "diagnostic_level",
-                "parallel_execution",
             ]
 
             missing_fields = [

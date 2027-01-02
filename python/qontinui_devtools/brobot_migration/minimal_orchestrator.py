@@ -6,7 +6,6 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
-from .config import TestMigrationConfig
 from .core.models import MigrationConfig, TestFile, TestResult, TestResults
 from .discovery.scanner import BrobotTestScanner
 from .execution.pytest_runner import PytestRunner
@@ -19,8 +18,8 @@ class MinimalMigrationOrchestrator:
 
     def __init__(self, config: MigrationConfig | None = None) -> None:
         """Initialize the minimal orchestrator."""
-        self.config = config or TestMigrationConfig.create_default_config(
-            [], Path("tests/migrated")
+        self.config = config or MigrationConfig(
+            source_directories=[], target_directory=Path("tests/migrated")
         )
         self.logger = self._setup_logging()
 
@@ -59,7 +58,6 @@ class MinimalMigrationOrchestrator:
             self.runner.configure_test_environment(
                 {
                     "verbose": self.config.diagnostic_level == "detailed",
-                    "parallel": self.config.parallel_execution,
                     "capture_output": True,
                 }
             )

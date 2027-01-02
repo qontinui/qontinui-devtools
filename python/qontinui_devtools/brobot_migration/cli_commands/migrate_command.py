@@ -42,34 +42,6 @@ class MigrateCommand(BaseCommand):
         )
 
         parser.add_argument(
-            "--enable-mocks",
-            action="store_true",
-            default=True,
-            help="Enable mock migration (default: True)",
-        )
-
-        parser.add_argument(
-            "--no-mocks",
-            action="store_false",
-            dest="enable_mocks",
-            help="Disable mock migration",
-        )
-
-        parser.add_argument(
-            "--parallel",
-            action="store_true",
-            default=True,
-            help="Enable parallel execution (default: True)",
-        )
-
-        parser.add_argument(
-            "--no-parallel",
-            action="store_false",
-            dest="parallel",
-            help="Disable parallel execution",
-        )
-
-        parser.add_argument(
             "--dry-run",
             action="store_true",
             help="Show what would be migrated without actually doing it",

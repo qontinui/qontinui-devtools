@@ -31,7 +31,6 @@ public class SampleTest {
             source_directories=[source_dir],
             target_directory=target_dir,
             preserve_structure=False,
-            parallel_execution=False,
         )
     )
     assert orchestrator.get_migration_progress()["execution_status"] == "pending"

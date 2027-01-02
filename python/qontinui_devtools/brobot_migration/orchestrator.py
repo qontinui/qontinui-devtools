@@ -7,7 +7,6 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from .config import TestMigrationConfig
 from .core.interfaces import MigrationOrchestrator
 from .core.models import (
     FailureType,
@@ -50,8 +49,8 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
         Args:
             config: Migration configuration (uses default if None)
         """
-        self.config = config or TestMigrationConfig.create_default_config(
-            [], Path("tests/migrated")
+        self.config = config or MigrationConfig(
+            source_directories=[], target_directory=Path("tests/migrated")
         )
         self.logger = self._setup_logging()
 
@@ -338,7 +337,6 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
             self.runner.configure_test_environment(
                 {
                     "verbose": self.config.diagnostic_level == "detailed",
-                    "parallel": self.config.parallel_execution,
                     "capture_output": True,
                     "collect_coverage": True,
                 }

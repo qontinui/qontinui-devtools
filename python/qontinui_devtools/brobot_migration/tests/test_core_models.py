@@ -155,16 +155,12 @@ class TestMigrationConfig:
             source_directories=[Path("java/tests")],
             target_directory=Path("python/tests"),
             preserve_structure=True,
-            enable_mock_migration=True,
         )
 
         assert config.source_directories == [Path("java/tests")]
         assert config.target_directory == Path("python/tests")
         assert config.preserve_structure is True
-        assert config.enable_mock_migration is True
         assert config.diagnostic_level == "detailed"
-        assert config.parallel_execution is True
-        assert config.comparison_mode == "behavioral"
 
     def test_migration_config_defaults(self) -> None:
         """Test migration configuration with defaults."""

@@ -36,10 +36,7 @@ class TestMigrationOrchestratorTests:
             source_directories=[source_dir],
             target_directory=target_dir,
             preserve_structure=True,
-            enable_mock_migration=True,
             diagnostic_level="detailed",
-            parallel_execution=False,  # Disable for testing
-            comparison_mode="behavioral",
         )
 
     @pytest.fixture
@@ -96,7 +93,6 @@ public class SampleTest {
 
         assert orchestrator.config is not None
         assert orchestrator.config.preserve_structure is True
-        assert orchestrator.config.enable_mock_migration is True
 
     @patch("qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
     @patch("qontinui_devtools.brobot_migration.orchestrator.TestClassifier")
@@ -501,9 +497,7 @@ public class SimpleTest {
                 source_directories=[source_dir],
                 target_directory=target_dir,
                 preserve_structure=False,
-                enable_mock_migration=True,
                 diagnostic_level="detailed",
-                parallel_execution=False,
             )
 
             yield source_dir, target_dir, config
