@@ -235,7 +235,8 @@ def find_python_files(root_path: str) -> list[str]:
             "dist",
         }
 
-        if any(skip_dir in path.parts for skip_dir in skip_dirs):
+        # Only what is below the root counts, not the directory it lives in
+        if any(skip_dir in path.relative_to(root).parts for skip_dir in skip_dirs):
             continue
 
         python_files.append(str(path))

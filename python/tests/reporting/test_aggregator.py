@@ -272,6 +272,37 @@ def world() -> None:
             recommendations = aggregator._create_recommendations_section()
             assert "No major issues found" not in recommendations.content
 
+    def test_environment_directories_are_not_analyzed(self) -> None:
+        """Third-party files in a virtual environment are not the project's."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # A project that itself lives below a "venv" directory is still read
+            project = Path(tmp_dir) / "venv" / "project"
+            (project / ".venv" / "lib").mkdir(parents=True)
+            (project / ".venv" / "lib" / "broken.py").write_text("def broken(:\n")
+            (project / "app.py").write_text("x = 1\n")
+
+            aggregator = ReportAggregator(str(project), verbose=False)
+            aggregator.run_all_analyses()
+
+            assert aggregator.results["concurrency"]["parse_errors"] == {}
+            assert aggregator.results["quality"]["total_files"] == 1
+
+    def test_circular_import_is_reported(self) -> None:
+        """A real cycle reaches the report, wherever the project lives."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            project = Path(tmp_dir) / "venv" / "test_project"
+            project.mkdir(parents=True)
+            (project / "a.py").write_text("import b\n")
+            (project / "b.py").write_text("import a\n")
+
+            aggregator = ReportAggregator(str(project), verbose=False)
+            report_data = aggregator.run_all_analyses()
+
+            section = next(s for s in report_data.sections if s.id == "imports")
+            assert section.metrics["circular_dependencies"] == 1
+            assert "a → b" in section.content or "b → a" in section.content
+            assert aggregator.results["quality"]["total_files"] == 2
+
     def test_create_concurrency_section_with_issues(self) -> None:
         """Test creating concurrency section with race conditions."""
         with tempfile.TemporaryDirectory() as tmpdir:
