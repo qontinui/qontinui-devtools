@@ -268,12 +268,11 @@ class TestFixSuggester:
         detector = CircularDependencyDetector(str(fixtures_path), verbose=False)
         cycles = detector.analyze()
 
-        # Check that suggestions include code examples
-        for cycle in cycles:
-            if cycle.suggestion.fix_type == "type_checking":
-                code_example = cycle.suggestion.code_example or ""
-                assert "TYPE_CHECKING" in code_example
-                assert "from typing import TYPE_CHECKING" in code_example
+        # The fixture's modules import classes from each other
+        assert [c.suggestion.fix_type for c in cycles] == ["type_checking"]
+        code_example = cycles[0].suggestion.code_example or ""
+        assert "from typing import TYPE_CHECKING" in code_example
+        assert "if TYPE_CHECKING:" in code_example
 
     def test_lazy_import_suggestion(self) -> None:
         """Test that lazy import suggestions include proper examples."""
@@ -291,18 +290,17 @@ class TestFixSuggester:
                     or "function" in cycle.suggestion.description.lower()
                 )
 
-    def test_restructure_suggestion(self) -> None:
+    def test_restructure_suggestion(self, tmp_path: Path) -> None:
         """Test that restructure suggestions provide guidance."""
-        fixtures_path = Path(__file__).parent.parent / "fixtures" / "circular"
+        # No classes are imported, so that TYPE_CHECKING would not help
+        (tmp_path / "first.py").write_text("from second import run\n")
+        (tmp_path / "second.py").write_text("from first import stop\n")
 
-        detector = CircularDependencyDetector(str(fixtures_path), verbose=False)
+        detector = CircularDependencyDetector(str(tmp_path), verbose=False)
         cycles = detector.analyze()
 
-        # Check that restructure suggestions provide actionable advice
-        for cycle in cycles:
-            if cycle.suggestion.fix_type == "restructure":
-                assert cycle.suggestion.description
-                assert len(cycle.suggestion.description) > 50  # Should be detailed
+        assert [c.suggestion.fix_type for c in cycles] == ["restructure"]
+        assert "common module" in cycles[0].suggestion.description
 
 
 class TestIntegration:

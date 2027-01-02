@@ -59,13 +59,13 @@ def get_instance(key):
 
     def test_detect_protected_state(self, tmp_path: Path) -> None:
         """Test that properly locked state is not flagged."""
+        # Class variables, because the detector does not record instance attributes
         test_code = """
 import threading
 
 class Cache:
-    def __init__(self):
-        self._data = {}
-        self._lock = threading.Lock()
+    _data = {}
+    _lock = threading.Lock()
 
     def set(self, key, value):
         with self._lock:
@@ -77,11 +77,8 @@ class Cache:
         detector = RaceConditionDetector(tmp_path, exclude_patterns=[])
         races = detector.analyze()
 
-        # Should not detect race (or only low severity)
-        data_races = [r for r in races if r.shared_state.name == "_data"]
-        if data_races:
-            # If detected, should be low severity
-            assert data_races[0].severity == "low"
+        assert "_data" in [state.name for state in detector.shared_states]
+        assert [r for r in races if r.shared_state.name == "_data"] == []
 
     def test_immutable_types_ignored(self, tmp_path: Path) -> None:
         """Test that immutable types are not flagged."""
@@ -231,9 +228,8 @@ class ThreadSafe:
 import threading
 
 class SafeCounter:
-    def __init__(self):
-        self._count = 0
-        self._lock = threading.Lock()
+    _count = 0
+    _lock = threading.Lock()
 
     def increment(self):
         with self._lock:
@@ -245,9 +241,8 @@ class SafeCounter:
         detector = RaceConditionDetector(tmp_path, exclude_patterns=[])
         races = detector.analyze()
 
-        # Should have no critical races (all accesses protected)
-        critical_races = [r for r in races if r.severity == "critical"]
-        assert len(critical_races) == 0
+        assert "_count" in [state.name for state in detector.shared_states]
+        assert [r for r in races if r.shared_state.name == "_count"] == []
 
 
 class TestHeuristics:
@@ -458,7 +453,7 @@ class TestExclusions:
 
     def test_exclude_test_files(self, tmp_path: Path) -> None:
         """Test that test files can be excluded."""
-        test_file = tmp_path / "example.py"
+        test_file = tmp_path / "test_example.py"
         test_file.write_text("""
 class TestCache:
     _data = {}
