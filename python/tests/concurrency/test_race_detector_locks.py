@@ -793,6 +793,7 @@ def test_mutations_are_writes(tmp_path: Path, statement: str) -> None:
         "return _data.get(key)",  # Reads only
         "_data = {}\n_data[key] = 1",  # A local variable of the same name
         "_lock_event.clear()",  # Thread-safe by itself
+        "if _lock_event.is_set():\n    _lock_event.clear()",
         "return [_data for _data in key]",
     ],
 )
