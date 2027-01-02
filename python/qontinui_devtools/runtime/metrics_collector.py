@@ -9,7 +9,10 @@ import queue
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psutil
@@ -18,6 +21,28 @@ logger = logging.getLogger(__name__)
 
 # Seconds that stop() waits for the thread
 _STOP_LIMIT = 5.0
+
+# psutil finds the children of a process by reading every process of the system, which
+# takes 0.5 s of CPU if there are 10,000. Linux can list them.
+_LISTS_CHILDREN = any(Path("/proc/self/task").glob("*/children"))
+
+
+def _count_descendants(pid: int, cancelled: Callable[[], bool]) -> int:
+    """Count the children of a process, their children, and so on. Linux only.
+
+    Reads a file per thread, and may wait for the other threads of this process at each.
+    Stops early, with a number that is too low, when ``cancelled()`` is true.
+    """
+    children: list[str] = []
+    with suppress(OSError):  # The process has ended. Listing its threads fails too.
+        for listing in Path(f"/proc/{pid}/task").glob("*/children"):
+            if cancelled():
+                break
+            with suppress(OSError):  # The thread has ended
+                children += listing.read_text().split()
+    return len(children) + sum(
+        _count_descendants(int(child), cancelled) for child in children
+    )
 
 
 @dataclass
@@ -141,7 +166,7 @@ class MetricsCollector:
             self._running = True
 
     def stop(self) -> None:
-        """Stop collecting metrics and wait for the sample in progress, if any.
+        """Stop collecting metrics and wait for its thread, which drops a sample in progress.
 
         Gives up after 5 s with a warning, because a signal handler may have interrupted
         a thread that holds a lock which the sample needs. The collector's thread then
@@ -149,7 +174,7 @@ class MetricsCollector:
         run beside it.
 
         Any number of threads may call this. In the thread of the collector, which cannot
-        wait for itself, it returns at once, and the thread ends after its sample.
+        wait for itself, it returns at once, and the thread ends soon after.
         """
         with self._state_lock:
             self._running = False
@@ -169,6 +194,8 @@ class MetricsCollector:
         while not stop_requested.is_set():
             try:
                 metrics = self.get_latest_metrics()
+                if stop_requested.is_set():  # The sample may be incomplete
+                    break
 
                 # Add to queue for consumers
                 try:
@@ -216,7 +243,7 @@ class MetricsCollector:
 
         # Get process count (children)
         try:
-            process_count = len(self._process.children(recursive=True)) + 1
+            process_count = self._count_processes()
         except Exception:
             process_count = 1
 
@@ -228,6 +255,18 @@ class MetricsCollector:
             thread_count=thread_count,
             process_count=process_count,
         )
+
+    def _is_ending(self) -> bool:
+        """Whether this is the thread of the collector and stop() waits for it."""
+        return (
+            self._stop_requested.is_set() and threading.current_thread() is self._thread
+        )
+
+    def _count_processes(self) -> int:
+        """Count this process and its descendants."""
+        if _LISTS_CHILDREN:
+            return 1 + _count_descendants(self._process.pid, self._is_ending)
+        return 1 + len(self._process.children(recursive=True))
 
     def collect_action_metrics(self) -> ActionMetrics:
         """Collect action execution metrics.
