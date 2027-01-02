@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `aggregate_stacks()` and `get_hot_paths()` of the flame graphs take samples as
   `(seconds, stack)` and report seconds, not numbers of samples.
 - `profile action --flame-graph` draws a flame graph of the actions, as SVG or for
-  speedscope.
+  speedscope, and prints the call paths that took the most time.
 
 ### Changed
 
