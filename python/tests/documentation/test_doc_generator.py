@@ -1,8 +1,4 @@
 """
-from typing import Any
-
-from typing import Any
-
 Tests for documentation generator.
 """
 
@@ -483,7 +479,7 @@ class TestASTDocExtractor:
         """Test extracting module docstring."""
         source = '''"""Module docstring."""
 
-def foo() -> None:
+def foo():
     pass
 '''
 
@@ -569,17 +565,17 @@ class Calculator:
         source = '''
 class MyClass:
     @property
-    def value(self) -> Any:
+    def value(self):
         """A property."""
         return self._value
 
     @staticmethod
-    def static_method() -> None:
+    def static_method():
         """A static method."""
         pass
 
     @classmethod
-    def class_method(cls) -> None:
+    def class_method(cls):
         """A class method."""
         pass
 '''
@@ -659,7 +655,7 @@ def foo(x: int) -> int:
             # Create test files
             (Path(tmpdir) / "module1.py").write_text('''"""Module 1."""
 
-def func1() -> None:
+def func1():
     """Function 1."""
     pass
 ''')
@@ -683,11 +679,11 @@ class MyClass:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
             f.write('''"""Test module."""
 
-def public_func() -> None:
+def public_func():
     """Public function."""
     pass
 
-def _private_func() -> None:
+def _private_func():
     """Private function."""
     pass
 ''')
@@ -708,11 +704,11 @@ def _private_func() -> None:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
             f.write('''"""Test module."""
 
-def public_func() -> None:
+def public_func():
     """Public function."""
     pass
 
-def _private_func() -> None:
+def _private_func():
     """Private function."""
     pass
 ''')
@@ -1025,7 +1021,7 @@ def multiply(x: int, y: int) -> int:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
             f.write('''"""Module with NumPy docstrings."""
 
-def calculate(x, y) -> Any:
+def calculate(x, y):
     """
     Calculate something.
 

@@ -125,17 +125,17 @@ class TestAstMetrics:
         """Test finding shared attributes between methods."""
         source = """
 class TestClass:
-    def __init__(self) -> None:
+    def __init__(self):
         self.x = 0
         self.y = 0
 
-    def method1(self) -> Any:
+    def method1(self):
         return self.x + self.y
 
-    def method2(self) -> Any:
+    def method2(self):
         return self.x * 2
 
-    def method3(self) -> Any:
+    def method3(self):
         return 42
 """
         tree = ast.parse(source)
@@ -368,7 +368,7 @@ class TestGodClassDetector:
         # Class with only one method
         source_one_method = """
 class OneMethod:
-    def method1(self) -> Any:
+    def method1(self):
         return 42
 """
         tree = ast.parse(source_one_method)
@@ -379,16 +379,16 @@ class OneMethod:
         # Class with highly cohesive methods
         source_cohesive = """
 class Cohesive:
-    def __init__(self) -> None:
+    def __init__(self):
         self.x = 0
 
-    def method1(self) -> Any:
+    def method1(self):
         return self.x + 1
 
-    def method2(self) -> Any:
+    def method2(self):
         return self.x * 2
 
-    def method3(self) -> None:
+    def method3(self):
         self.x += 1
 """
         tree = ast.parse(source_cohesive)
@@ -400,18 +400,18 @@ class Cohesive:
         """Test counting different method types."""
         source = """
 class MixedMethods:
-    def instance_method(self) -> None:
+    def instance_method(self):
         pass
 
     @classmethod
-    def class_method(cls) -> None:
+    def class_method(cls):
         pass
 
     @staticmethod
-    def static_method() -> None:
+    def static_method():
         pass
 
-    def _private_method(self) -> None:
+    def _private_method(self):
         pass
 """
         tree = ast.parse(source)

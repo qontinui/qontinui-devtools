@@ -25,13 +25,13 @@ def sample_python_code(tmp_path: Path) -> Path:
     # Create module_a.py
     module_a = """
 class ClassA:
-    def method_a(self) -> Any:
+    def method_a(self):
         return "A"
 
-    def method_b(self) -> Any:
+    def method_b(self):
         return self.method_a()
 
-def function_a() -> Any:
+def function_a():
     return "function_a"
 """
     (pkg / "module_a.py").write_text(module_a)
@@ -41,13 +41,13 @@ def function_a() -> Any:
 from .module_a import ClassA
 
 class ClassB(ClassA):
-    def method_c(self) -> Any:
+    def method_c(self):
         return "B"
 
-    def method_d(self) -> Any:
+    def method_d(self):
         return self.method_c()
 
-def function_b() -> Any:
+def function_b():
     from .module_a import function_a
     return function_a()
 """
@@ -59,10 +59,10 @@ from .module_b import ClassB
 import json
 
 class ClassC:
-    def __init__(self) -> None:
+    def __init__(self):
         self.b = ClassB()
 
-    def method_e(self) -> Any:
+    def method_e(self):
         return json.dumps({"value": "C"})
 """
     (pkg / "module_c.py").write_text(module_c)

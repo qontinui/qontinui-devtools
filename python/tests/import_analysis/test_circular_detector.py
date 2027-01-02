@@ -68,7 +68,7 @@ from os.path import *
         test_file = tmp_path / "test_module.py"
         test_file.write_text("""import os
 
-def foo() -> None:
+def foo():
     pass
 
 from pathlib import Path

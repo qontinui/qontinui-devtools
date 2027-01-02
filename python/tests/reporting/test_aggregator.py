@@ -42,11 +42,11 @@ class TestReportAggregator:
             # Create some Python files (NOT test files, as those are excluded)
             file1 = Path(tmpdir) / "module1.py"
             file1.write_text("""
-def hello() -> None:
+def hello():
     pass
 
 class MyClass:
-    def method1(self) -> None:
+    def method1(self):
         pass
 """)
 
@@ -54,7 +54,7 @@ class MyClass:
             file2.write_text("""
 import os
 
-def world() -> None:
+def world():
     pass
 """)
 
@@ -381,7 +381,7 @@ class TestReportAggregatorIntegration:
             (src_dir / "main.py").write_text("""
 import helper
 
-def main() -> None:
+def main():
     helper.do_something()
 
 if __name__ == "__main__":
@@ -395,7 +395,7 @@ import threading
 counter = 0
 lock = threading.Lock()
 
-def do_something() -> None:
+def do_something():
     global counter
     with lock:
         counter += 1

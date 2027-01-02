@@ -124,7 +124,7 @@ class TestTypeInferenceEngine:
         """Test inference when function has no return statements."""
         engine = TypeInferenceEngine()
         code = """
-def func() -> None:
+def func():
     x = 1
     """
         tree = ast.parse(code)
@@ -139,7 +139,7 @@ def func() -> None:
         """Test inference when function returns None."""
         engine = TypeInferenceEngine()
         code = """
-def func() -> None:
+def func():
     return None
     """
         tree = ast.parse(code)
@@ -153,7 +153,7 @@ def func() -> None:
         """Test inference when function returns a constant."""
         engine = TypeInferenceEngine()
         code = """
-def func() -> Any:
+def func():
     return 42
     """
         tree = ast.parse(code)
@@ -167,7 +167,7 @@ def func() -> Any:
         """Test inference when function returns multiple types."""
         engine = TypeInferenceEngine()
         code = """
-def func(x) -> Any:
+def func(x):
     if x:
         return 42
     return "hello"
@@ -183,7 +183,7 @@ def func(x) -> Any:
         """Test inference when function returns value or None."""
         engine = TypeInferenceEngine()
         code = """
-def func(x) -> Any:
+def func(x):
     if x:
         return 42
     return None
@@ -345,7 +345,7 @@ def add(x: int, y: int) -> int:
     def test_visit_untyped_function(self) -> None:
         """Test visiting an untyped function."""
         code = """
-def add(x, y) -> Any:
+def add(x, y):
     return x + y
 """
         tree = ast.parse(code)
@@ -380,7 +380,7 @@ def add(x: int, y) -> int:
     def test_visit_function_with_defaults(self) -> None:
         """Test visiting function with default values."""
         code = """
-def greet(name: str, greeting="Hello") -> Any:
+def greet(name: str, greeting="Hello"):
     return f"{greeting}, {name}"
 """
         tree = ast.parse(code)
@@ -430,10 +430,10 @@ async def fetch(url: str) -> str:
         """Test that special methods are skipped."""
         code = """
 class MyClass:
-    def __init__(self, x) -> None:
+    def __init__(self, x):
         self.x = x
 
-    def __str__(self) -> Any:
+    def __str__(self):
         return str(self.x)
 """
         tree = ast.parse(code)
@@ -513,10 +513,10 @@ def greet(name: str) -> str:
     def test_analyze_file_untyped(self, tmp_path: Path) -> None:
         """Test analyzing an untyped file."""
         code = """
-def add(x, y) -> Any:
+def add(x, y):
     return x + y
 
-def greet(name) -> Any:
+def greet(name):
     return f"Hello, {name}"
 """
         file_path = tmp_path / "test.py"
@@ -555,7 +555,7 @@ def typed_func(x: int) -> int:
 
         file2 = tmp_path / "module2.py"
         file2.write_text("""
-def untyped_func(x, y) -> Any:
+def untyped_func(x, y):
     return x + y
 """)
 
@@ -683,7 +683,7 @@ def add(x: int, y: int) -> int:
     '''Add two numbers.'''
     return x + y
 
-def multiply(x, y) -> Any:
+def multiply(x, y):
     '''Multiply two numbers (untyped).'''
     return x * y
 """)
@@ -693,7 +693,7 @@ def upper(s: str) -> str:
     '''Convert to uppercase.'''
     return s.upper()
 
-def reverse(s) -> Any:
+def reverse(s):
     '''Reverse string (untyped).'''
     return s[::-1]
 """)
@@ -720,7 +720,7 @@ def reverse(s) -> Any:
     def test_inference_suggestions(self, tmp_path: Path) -> None:
         """Test that inference provides useful suggestions."""
         code = """
-def process(count=10, name="default", items=[], enabled=True) -> Any:
+def process(count=10, name="default", items=[], enabled=True):
     return count + len(items)
 """
         file_path = tmp_path / "test.py"
@@ -766,13 +766,13 @@ def convert(items: list[Any]) -> dict[str, Any]:
     def test_complex_return_inference(self, tmp_path: Path) -> None:
         """Test inference for complex return types."""
         code = """
-def get_value(use_int) -> Any:
+def get_value(use_int):
     if use_int:
         return 42
     else:
         return "hello"
 
-def maybe_value(exists) -> Any:
+def maybe_value(exists):
     if exists:
         return [1, 2, 3]
     return None

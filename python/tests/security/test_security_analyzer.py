@@ -36,7 +36,7 @@ def test_sql_injection_string_concatenation(
     code = """
 import sqlite3
 
-def get_user(user_id) -> Any:
+def get_user(user_id):
     conn = sqlite3.connect('db.sqlite')
     cursor = conn.cursor()
     query = "SELECT * FROM users WHERE id = " + user_id
@@ -61,7 +61,7 @@ def test_sql_injection_fstring(analyzer: SecurityAnalyzer, temp_dir: Path) -> No
     code = """
 import sqlite3
 
-def get_user(username) -> Any:
+def get_user(username):
     conn = sqlite3.connect('db.sqlite')
     cursor = conn.cursor()
     cursor.execute(f"SELECT * FROM users WHERE name = '{username}'")
@@ -82,7 +82,7 @@ def test_sql_injection_format(analyzer: SecurityAnalyzer, temp_dir: Path) -> Non
     code = """
 import sqlite3
 
-def get_user(email) -> Any:
+def get_user(email):
     conn = sqlite3.connect('db.sqlite')
     cursor = conn.cursor()
     query = "SELECT * FROM users WHERE email = '{}'".format(email)
@@ -105,7 +105,7 @@ def test_sql_safe_parameterized_query(
     code = """
 import sqlite3
 
-def get_user(user_id) -> Any:
+def get_user(user_id):
     conn = sqlite3.connect('db.sqlite')
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
@@ -125,7 +125,7 @@ def test_sql_static_query(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import sqlite3
 
-def get_all_users() -> Any:
+def get_all_users():
     conn = sqlite3.connect('db.sqlite')
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM users")
@@ -150,7 +150,7 @@ def test_command_injection_os_system(
     code = """
 import os
 
-def backup_file(filename) -> None:
+def backup_file(filename):
     os.system("cp " + filename + " /backup/")
 """
     file_path = temp_dir / "cmd_os_system.py"
@@ -172,7 +172,7 @@ def test_command_injection_subprocess_shell_true(
     code = """
 import subprocess
 
-def ping_host(host) -> None:
+def ping_host(host):
     subprocess.run(f"ping -c 1 {host}", shell=True)
 """
     file_path = temp_dir / "cmd_shell_true.py"
@@ -193,7 +193,7 @@ def test_command_injection_subprocess_list_dynamic(
     code = """
 import subprocess
 
-def run_command(arg) -> None:
+def run_command(arg):
     subprocess.run(["ls", "-l", arg])
 """
     file_path = temp_dir / "cmd_list_dynamic.py"
@@ -214,7 +214,7 @@ def test_command_safe_subprocess(analyzer: SecurityAnalyzer, temp_dir: Path) -> 
     code = """
 import subprocess
 
-def list_directory() -> None:
+def list_directory():
     subprocess.run(["ls", "-l", "/home"])
 """
     file_path = temp_dir / "cmd_safe.py"
@@ -233,7 +233,7 @@ def test_command_subprocess_shell_false(
     code = """
 import subprocess
 
-def git_status() -> None:
+def git_status():
     subprocess.run(["git", "status"], shell=False)
 """
     file_path = temp_dir / "cmd_safe_shell_false.py"
@@ -251,7 +251,7 @@ def git_status() -> None:
 def test_path_traversal_open(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     """Test detection of path traversal via open()."""
     code = """
-def read_file(filename) -> Any:
+def read_file(filename):
     with open("/data/" + filename, "r") as f:
         return f.read()
 """
@@ -272,7 +272,7 @@ def test_path_traversal_os_remove(analyzer: SecurityAnalyzer, temp_dir: Path) ->
     code = """
 import os
 
-def delete_file(filename) -> None:
+def delete_file(filename):
     os.remove(f"/tmp/{filename}")
 """
     file_path = temp_dir / "path_remove.py"
@@ -287,7 +287,7 @@ def delete_file(filename) -> None:
 def test_path_safe_static(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     """Test that static paths are not flagged."""
     code = """
-def read_config() -> Any:
+def read_config():
     with open("/etc/config.ini", "r") as f:
         return f.read()
 """
@@ -398,7 +398,7 @@ def test_insecure_deserialization_pickle(
     code = """
 import pickle
 
-def load_data(data) -> Any:
+def load_data(data):
     return pickle.loads(data)
 """
     file_path = temp_dir / "deser_pickle.py"
@@ -422,7 +422,7 @@ def test_insecure_deserialization_yaml(
     code = """
 import yaml
 
-def load_config(config_str) -> Any:
+def load_config(config_str):
     return yaml.load(config_str)
 """
     file_path = temp_dir / "deser_yaml.py"
@@ -442,7 +442,7 @@ def test_insecure_deserialization_eval(
 ) -> None:
     """Test detection of eval with user input."""
     code = """
-def calculate(expression) -> Any:
+def calculate(expression):
     return eval(expression)
 """
     file_path = temp_dir / "deser_eval.py"
@@ -462,7 +462,7 @@ def test_insecure_deserialization_exec(
 ) -> None:
     """Test detection of exec with user input."""
     code = """
-def run_code(code_str) -> None:
+def run_code(code_str):
     exec(code_str)
 """
     file_path = temp_dir / "deser_exec.py"
@@ -481,7 +481,7 @@ def test_safe_yaml_safeloader(analyzer: SecurityAnalyzer, temp_dir: Path) -> Non
     code = """
 import yaml
 
-def load_config(config_str) -> Any:
+def load_config(config_str):
     return yaml.safe_load(config_str)
 """
     file_path = temp_dir / "deser_safe_yaml.py"
@@ -502,7 +502,7 @@ def test_safe_yaml_explicit_safeloader(
     code = """
 import yaml
 
-def load_config(config_str) -> Any:
+def load_config(config_str):
     return yaml.load(config_str, Loader=yaml.SafeLoader)
 """
     file_path = temp_dir / "deser_safe_yaml2.py"
@@ -524,7 +524,7 @@ def test_weak_crypto_md5(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import hashlib
 
-def hash_password(password) -> Any:
+def hash_password(password):
     return hashlib.md5(password.encode()).hexdigest()
 """
     file_path = temp_dir / "crypto_md5.py"
@@ -544,7 +544,7 @@ def test_weak_crypto_sha1(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import hashlib
 
-def hash_data(data) -> Any:
+def hash_data(data):
     return hashlib.sha1(data.encode()).hexdigest()
 """
     file_path = temp_dir / "crypto_sha1.py"
@@ -579,7 +579,7 @@ def test_safe_crypto_sha256(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import hashlib
 
-def hash_data(data) -> Any:
+def hash_data(data):
     return hashlib.sha256(data.encode()).hexdigest()
 """
     file_path = temp_dir / "crypto_safe.py"
@@ -639,7 +639,7 @@ def test_ssrf_requests_get(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import requests
 
-def fetch_url(url) -> Any:
+def fetch_url(url):
     response = requests.get(url)
     return response.text
 """
@@ -660,7 +660,7 @@ def test_ssrf_urllib(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import urllib.request
 
-def fetch_data(url) -> Any:
+def fetch_data(url):
     response = urllib.request.urlopen(url)
     return response.read()
 """
@@ -678,7 +678,7 @@ def test_ssrf_fstring_url(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import requests
 
-def get_user_profile(user_id) -> Any:
+def get_user_profile(user_id):
     url = f"https://api.example.com/users/{user_id}"
     return requests.get(url).json()
 """
@@ -696,7 +696,7 @@ def test_safe_ssrf_static_url(analyzer: SecurityAnalyzer, temp_dir: Path) -> Non
     code = """
 import requests
 
-def get_api_status() -> Any:
+def get_api_status():
     response = requests.get("https://api.example.com/status")
     return response.json()
 """
@@ -717,7 +717,7 @@ def test_xxe_etree_parse(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 import xml.etree.ElementTree as ET
 
-def parse_xml(xml_file) -> Any:
+def parse_xml(xml_file):
     tree = ET.parse(xml_file)
     return tree.getroot()
 """
@@ -738,7 +738,7 @@ def test_xxe_etree_fromstring(analyzer: SecurityAnalyzer, temp_dir: Path) -> Non
     code = """
 import xml.etree.ElementTree as ET
 
-def parse_xml_string(xml_str) -> Any:
+def parse_xml_string(xml_str):
     root = ET.fromstring(xml_str)
     return root
 """
@@ -756,7 +756,7 @@ def test_xxe_lxml(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
     code = """
 from lxml import etree
 
-def parse_xml(xml_str) -> Any:
+def parse_xml(xml_str):
     root = etree.fromstring(xml_str)
     return root
 """
@@ -774,7 +774,7 @@ def test_safe_xxe_lxml_secure(analyzer: SecurityAnalyzer, temp_dir: Path) -> Non
     code = """
 from lxml import etree
 
-def parse_xml(xml_str) -> Any:
+def parse_xml(xml_str):
     parser = etree.XMLParser(resolve_entities=False)
     root = etree.fromstring(xml_str, parser=parser)
     return root
@@ -868,7 +868,7 @@ password = "SuperSecret123!"
 """)
 
     (temp_dir / "safe.py").write_text("""
-def hello() -> None:
+def hello():
     print("Hello, world!")
 """)
 
@@ -1114,7 +1114,7 @@ import hashlib
 password = "SuperSecret123!"
 api_key = "sk_live_1234567890abcdefghij"
 
-def unsafe_function(user_input, data) -> None:
+def unsafe_function(user_input, data):
     os.system("ls " + user_input)
     pickle.loads(data)
     hashlib.md5(b"data")
@@ -1198,7 +1198,7 @@ def test_code_snippet_extraction(analyzer: SecurityAnalyzer, temp_dir: Path) -> 
     (temp_dir / "vuln.py").write_text("""
 import os
 
-def unsafe_function(user_input) -> None:
+def unsafe_function(user_input):
     os.system("ls " + user_input)
 """)
 

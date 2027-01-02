@@ -311,12 +311,12 @@ def public_function(x: int, y: str) -> bool:
     '''Public function.'''
     return True
 
-def _private_function() -> None:
+def _private_function():
     pass
 
 class PublicClass:
     '''Public class.'''
-    def method1(self) -> None:
+    def method1(self):
         pass
 """)
 
@@ -421,10 +421,10 @@ class TestRegressionDetector:
         baseline_dir = tmp_path / "baseline"
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
-def function_to_remove() -> None:
+def function_to_remove():
     pass
 
-def function_to_keep() -> None:
+def function_to_keep():
     pass
 """)
 
@@ -432,7 +432,7 @@ def function_to_keep() -> None:
         current_dir = tmp_path / "current"
         current_dir.mkdir()
         (current_dir / "test.py").write_text("""
-def function_to_keep() -> None:
+def function_to_keep():
     pass
 """)
 
@@ -453,7 +453,7 @@ def function_to_keep() -> None:
         baseline_dir = tmp_path / "baseline"
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
-def test_func(x: int) -> None:
+def test_func(x: int):
     pass
 """)
 
@@ -461,7 +461,7 @@ def test_func(x: int) -> None:
         current_dir = tmp_path / "current"
         current_dir.mkdir()
         (current_dir / "test.py").write_text("""
-def test_func(x: int, y: str) -> None:
+def test_func(x: int, y: str):
     pass
 """)
 
@@ -509,7 +509,7 @@ def test_func() -> str:
         baseline_dir = tmp_path / "baseline"
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
-def test_func() -> None:
+def test_func():
     pass
 """)
 
@@ -679,14 +679,14 @@ async def test_func():
         baseline_dir = tmp_path / "baseline"
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
-def test_func(x: int) -> None:
+def test_func(x: int):
     pass
 """)
 
         current_dir = tmp_path / "current"
         current_dir.mkdir()
         (current_dir / "test.py").write_text("""
-def test_func(x: int, y: str = "default") -> None:
+def test_func(x: int, y: str = "default"):
     pass
 """)
 
@@ -705,7 +705,7 @@ def test_func(x: int, y: str = "default") -> None:
         baseline_dir = tmp_path / "baseline"
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
-def test_func(x: int, y: str = "default") -> None:
+def test_func(x: int, y: str = "default"):
     '''Docstring.'''
     pass
 """)
@@ -714,7 +714,7 @@ def test_func(x: int, y: str = "default") -> None:
         current_dir = tmp_path / "current"
         current_dir.mkdir()
         (current_dir / "test.py").write_text("""
-def test_func(x: int, y: str = "default") -> None:
+def test_func(x: int, y: str = "default"):
     '''Updated docstring.'''
     pass
 """)
@@ -733,7 +733,7 @@ def test_func(x: int, y: str = "default") -> None:
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
 class MyClass:
-    def method1(self) -> None:
+    def method1(self):
         pass
 """)
 
@@ -756,7 +756,7 @@ class MyClass:
         baseline_dir = tmp_path / "baseline"
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
-def test_func(x: int, y: str) -> None:
+def test_func(x: int, y: str):
     pass
 """)
 
@@ -764,7 +764,7 @@ def test_func(x: int, y: str) -> None:
         current_dir = tmp_path / "current"
         current_dir.mkdir()
         (current_dir / "test.py").write_text("""
-def test_func(y: str, x: int) -> None:
+def test_func(y: str, x: int):
     pass
 """)
 
@@ -815,13 +815,13 @@ def test_func(y: str, x: int) -> None:
         baseline_dir = tmp_path / "baseline"
         baseline_dir.mkdir()
         (baseline_dir / "test.py").write_text("""
-def removed_func() -> None:
+def removed_func():
     pass
 
 def changed_func(x: int) -> str:
     return str(x)
 
-def kept_func() -> None:
+def kept_func():
     pass
 """)
 
@@ -831,10 +831,10 @@ def kept_func() -> None:
 def changed_func(x: int, y: int) -> int:
     return x + y
 
-def kept_func() -> None:
+def kept_func():
     pass
 
-def new_func() -> None:
+def new_func():
     pass
 """)
 
