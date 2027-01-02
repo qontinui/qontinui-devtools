@@ -80,6 +80,7 @@ curl -sSL https://install.python-poetry.org | python3 -
 
 # Install dependencies
 poetry install --with dev
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 
 # Activate virtual environment
 eval $(poetry env activate)

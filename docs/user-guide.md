@@ -44,6 +44,7 @@ for repo in qontinui-devtools qontinui qontinui-schemas multistate; do
 done
 cd qontinui-devtools
 poetry install
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 eval $(poetry env activate)
 ```
 

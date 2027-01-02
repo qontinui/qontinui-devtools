@@ -62,9 +62,11 @@ cd qontinui-devtools
 ```bash
 # Install all dependencies including dev dependencies
 poetry install
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 
 # Install with optional dependencies (e.g., memray for memory profiling)
 poetry install --extras all
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 ```
 
 ### 3. Activate Virtual Environment
@@ -550,6 +552,7 @@ poetry publish -r testpypi
 ```bash
 # Solution: Reinstall in editable mode
 poetry install
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 ```
 
 ### Issue: Test Failures
@@ -574,6 +577,7 @@ rm -rf .mypy_cache
 # Solution: Update lock file
 poetry lock
 poetry install
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 ```
 
 `poetry lock` skips releases published in the last 14 days. `poetry.toml` explains
