@@ -124,7 +124,7 @@ class TestFullMonitoringWorkflow:
         modules = ("main", "actions", "actions.action_a", "actions.action_b")
         for name in (*modules, "utils", "utils.helper"):
             # Restores what was there, and removes what the project imports
-            monkeypatch.setitem(sys.modules, name, None)  # type: ignore[arg-type]
+            monkeypatch.setitem(sys.modules, name, None)
             del sys.modules[name]
 
         memory.start()
