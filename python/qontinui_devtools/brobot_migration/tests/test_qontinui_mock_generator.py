@@ -4,6 +4,7 @@ Unit tests for QontinuiMockGenerator.
 
 import inspect
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 
@@ -222,7 +223,9 @@ class TestQontinuiMockGenerator:
         qontinui_setup = self.generator._map_setup_behavior(brobot_setup)
 
         assert ".return_value =" in qontinui_setup
-        assert ".assert_called_once_with(" in qontinui_setup
+        assert "assert mock.performAction.call_args_list.count(call()) == 1" in (
+            qontinui_setup
+        )
         assert "Mockito." not in qontinui_setup
 
     def test_generate_element_mocks(self) -> None:
@@ -355,7 +358,7 @@ class TestQontinuiMockGenerator:
         assert "verify(mock).method()" in assertion_mapping
         assert (
             assertion_mapping["verify(mock).method()"]
-            == "mock.method.assert_called_once_with()"
+            == "assert mock.method.call_args_list.count(call()) == 1"
         )
         assert "when(mock.method()).thenReturn(value)" in assertion_mapping
 
@@ -380,7 +383,16 @@ class TestQontinuiMockGenerator:
         for setup in (
             "when(s.get(1)).thenReturn(a);",
             "when(s.get()).thenReturn(a).thenReturn(b);",
-            "verify(s, times(2)).go(a);",
+            "verify(s).go(any());",
+            "verify(s).go(eq(1), anyString());",
+            "verify(s).go(ArgumentMatchers.<User>any());",
+            "verify(s).go((List<User>) any());",
+            "verify(s).go(org.mockito.ArgumentMatchers.any());",
+            "verify(s).go(/* id */ any());",
+            "verify(s, times(2)).go(captor.capture());",
+            "verify(s).go(1, this.captor.capture());",
+            "verify(s, never()).go(1);",
+            "inOrder.verify(s).go(1);",
         ):
             assert self.generator._map_setup_behavior(setup) == setup
         assert (
@@ -389,8 +401,30 @@ class TestQontinuiMockGenerator:
         )
         assert (
             self.generator._map_setup_behavior("verify(s, times(2)).go();")
-            == "assert s.go.call_count == 2;"
+            == "assert s.go.call_args_list.count(call()) == 2;"
         )
+
+    def test_verify_counts_the_calls_with_its_arguments(self) -> None:
+        """Test that the checks pass and fail as in Mockito."""
+        imports = self.generator._generate_imports(
+            MockUsage(mock_type="brobot_programmatic_mock", mock_class="BrobotMock")
+        )
+        checks = self.generator._map_setup_behavior(
+            'Mockito.verify(m).go(1); org.mockito.Mockito.verify(m).go("a(b", f(2, 3));'
+            "verify(m, times(2)).go(4); verify(m, times(0)).go(5);"
+        )
+
+        def check(*calls: tuple[Any, ...]) -> None:
+            mock = Mock()
+            for arguments in calls:
+                mock.go(*arguments)
+            exec(f"{imports}\n{checks}", {"m": mock, "f": lambda a, b: a + b})
+
+        correct: list[tuple[Any, ...]] = [(1,), ("a(b", 5), (4,), (4,), (7,)]
+        check(*correct)
+        for wrong in (correct[1:], [*correct, (1,)], correct[:3], [*correct, (5,)]):
+            with pytest.raises(AssertionError):
+                check(*wrong)
 
     @pytest.mark.parametrize(
         "mock_type",

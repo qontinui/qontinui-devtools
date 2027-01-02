@@ -11,6 +11,16 @@ from ..core.java_literals import convert_java_literals
 from ..core.models import GuiModel, MockUsage
 from ..translation.assertion_converter import STRING_LITERAL, split_top_level
 
+# Mockito calls that stand for a set of arguments, not for a value, and comments, which
+# can hide one
+_ARGUMENT_MATCHER = re.compile(
+    r"(?:\([^()]*\)\s*)?(?:[\w.]*Matchers\s*\.\s*)?(?:<[^()]*>\s*)?"
+    r"(?:any\w*|eq|same|refEq|isA|isNull|isNotNull|notNull|nullable|matches|contains"
+    r"|startsWith|endsWith|\w+That|not|and|or|gt|geq|lt|leq|cmpEq|aryEq|find)\s*\("
+    r"|.*(?:\.\s*capture\s*\(\s*\)|//|/\*)",
+    re.DOTALL,
+)
+
 
 class QontinuiMockGenerator(MockGenerator):
     """
@@ -161,7 +171,7 @@ class GuiSimulator:
         """Generate necessary import statements."""
         imports = [
             "from typing import Any",
-            "from unittest.mock import Mock, MagicMock, patch",
+            "from unittest.mock import Mock, MagicMock, call, patch",
         ]
         mock_type = mock_usage.mock_type
 
@@ -463,13 +473,22 @@ action_simulator = ActionSimulator()"""
 
             return replace
 
+        def count_calls(match: re.Match[str]) -> str:
+            mock, times, method, arguments = match.groups()
+            values, _ = split_top_level(arguments, ",")
+            if any(_ARGUMENT_MATCHER.match(value) for value in values):
+                return match.group()
+            # Mockito ignores the calls with other arguments
+            calls = f"{mock}.{method}.call_args_list.count(call({arguments}))"
+            return f"assert {calls} == {times or 1}"
+
         # The text between balanced parentheses, one level of nesting deep
         args = r"([^()]*(?:\([^()]*\)[^()]*)*)"
         # A Python mock has one behavior for all arguments, so a stub for certain
         # arguments stays unconverted, as does a chain of several behaviors
         when = r"\bwhen\(\s*([\w.]+)\((?:\s*any\w*\(\)\s*,?)*\s*\)\s*\)"
         replacements: list[tuple[str, str | Callable[[re.Match[str]], str]]] = [
-            (r"\bMockito\.", ""),
+            (r"\b(?:org\.mockito\.)?Mockito\.", ""),
             (r"\bnew\s+(?=\w)", ""),
             (r"\bmock\(\s*(\w+)\.class\s*\)", r"Mock(spec=\1)"),
             (
@@ -481,12 +500,9 @@ action_simulator = ActionSimulator()"""
                 set_behavior("side_effect"),
             ),
             (
-                rf"\bverify\(\s*(\w+)\s*\)\s*\.(\w+)\({args}\)",
-                r"\1.\2.assert_called_once_with(\3)",
-            ),
-            (
-                r"\bverify\(\s*(\w+)\s*,\s*times\((\w+)\)\s*\)\s*\.(\w+)\(\s*\)",
-                r"assert \1.\3.call_count == \2",
+                r"(?<![\w.])verify\(\s*(\w+)\s*(?:,\s*times\(\s*(\w+)\s*\)\s*)?\)"
+                rf"\s*\.(\w+)\({args}\)",
+                count_calls,
             ),
         ]
 
@@ -515,8 +531,8 @@ action_simulator = ActionSimulator()"""
     def _map_assertion_behaviors(self, mock_usage: MockUsage) -> dict[str, str]:
         """Map Brobot assertion patterns to Qontinui equivalents."""
         assertion_mapping = {
-            "verify(mock).method()": "mock.method.assert_called_once_with()",
-            "verify(mock, times(n)).method()": "assert mock.method.call_count == n",
+            "verify(mock).method()": "assert mock.method.call_args_list.count(call()) == 1",
+            "verify(mock, times(n)).method()": "assert mock.method.call_args_list.count(call()) == n",
             "verifyNoMoreInteractions(mock)": "assert len(mock.mock_calls) == expected_call_count",
             "when(mock.method()).thenReturn(value)": "mock.method.return_value = value",
             "when(mock.method()).thenThrow(exception)": "mock.method.side_effect = exception",
