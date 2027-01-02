@@ -12,7 +12,7 @@ import threading
 import time
 import tracemalloc
 from collections.abc import Callable
-from types import FrameType
+from types import FrameType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -253,6 +253,70 @@ def test_metrics_can_be_read_at_any_line_of_reading_them(samples: int) -> None:
         assert sorted(read, key=str) == expected[: len(read)]
 
     interrupt_everywhere(check, at_least=2)
+
+
+@pytest.mark.timeout(300)
+def test_actions_can_be_recorded_at_any_line_of_the_same(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+    clock = SimpleNamespace(time=time.time, monotonic=lambda: now)
+    monkeypatch.setattr(collector_module, "time", clock)
+
+    def check(arm: Arm) -> None:
+        nonlocal now
+        now = 0.0
+        collector = MetricsCollector()
+        for _ in range(3):
+            collector.record_action("old", 1.0)
+            now += 1
+        now = 61.0  # The first two are older than a minute
+
+        def handler() -> None:
+            nonlocal now
+            now += 1
+            collector.record_action("click", 1.0)
+            assert collector.collect_action_metrics().actions_per_minute >= 1
+
+        arm(handler)
+        collector.collect_action_metrics()
+        collector.record_action("click", 1.0)
+        collector.record_action("click", 1.0)
+        metrics = collector.collect_action_metrics()
+        interrupted = now > 61
+        if interrupted:  # Perhaps in the middle of that
+            metrics = collector.collect_action_metrics()
+        assert metrics.total_actions == 5 + interrupted
+        assert metrics.actions_per_minute == 2 + interrupted + (now == 61)
+        assert metrics.avg_duration == 1.0
+
+    interrupt_everywhere(check, at_least=15)
+
+
+@pytest.mark.timeout(300)
+def test_sample_has_all_or_none_of_the_actions_recorded_at_any_line_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = SimpleNamespace(time=time.time, monotonic=lambda: 0.0)
+    monkeypatch.setattr(collector_module, "time", clock)
+    samples: set[tuple[float, float, float]] = set()
+
+    def check(arm: Arm) -> None:
+        collector = MetricsCollector()
+        collector.record_action("click", 1.0)
+
+        def handler() -> None:
+            for _ in range(3):
+                collector.record_action("click", 9.0, success=False)
+
+        arm(handler)
+        metrics = collector.collect_action_metrics()
+        sample = metrics.actions_per_minute, metrics.avg_duration, metrics.success_rate
+        assert sample in {(1, 1.0, 100.0), (4, 7.0, 25.0)}
+        samples.add(sample)
+
+    interrupt_everywhere(check, at_least=8)
+    assert len(samples) == 2
 
 
 def test_unread_metrics_are_limited_to_the_latest(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -28,6 +28,9 @@ _STOP_LIMIT = 5.0
 # Samples that are kept for get_metrics_from_queue(). The oldest are dropped.
 _MAX_SAMPLES = 1000
 
+# Seconds that the rates and averages of actions cover
+_WINDOW_SECONDS = 60
+
 # psutil finds the children of a process by reading every process of the system, which
 # takes 0.5 s of CPU if there are 10,000. Linux can list them.
 _LISTS_CHILDREN = any(Path("/proc/self/task").glob("*/children"))
@@ -94,9 +97,9 @@ class _Second:
     """The actions that ended within one second."""
 
     number: int  # Of the second, on the monotonic clock
-    actions: int = 0
-    failures: int = 0
-    duration: float = 0.0  # Of all these actions together
+    # The actions, the failed ones, and the duration of all together. Replaced as a whole,
+    # because a signal handler may record an action while they are read.
+    totals: tuple[int, int, float] = (0, 0, 0.0)
 
 
 class MetricsCollector:
@@ -145,7 +148,8 @@ class MetricsCollector:
         self._process = psutil.Process()
 
         # Action tracking
-        self._recent_actions: deque[_Second] = deque()  # Those of the last minute
+        # One entry for each second in which actions ended
+        self._recent_actions: deque[_Second] = deque(maxlen=_WINDOW_SECONDS)
         self._total_actions = 0
         self._failed_actions = 0
         self._current_action: str | None = None
@@ -295,13 +299,16 @@ class MetricsCollector:
             ActionMetrics with current action statistics
         """
         with self._action_lock:
-            self._forget_old_actions()
-            actions = sum(s.actions for s in self._recent_actions)
+            # Copies, because a signal handler may record an action meanwhile
+            seconds = list(self._recent_actions)
+            oldest = int(time.monotonic()) - _WINDOW_SECONDS + 1
+            recent = [s.totals for s in seconds if s.number >= oldest]
+            actions = sum(number for number, _, _ in recent)
             avg_duration = 0.0
             success_rate = 100.0
             if actions:
-                avg_duration = sum(s.duration for s in self._recent_actions) / actions
-                failures = sum(s.failures for s in self._recent_actions)
+                avg_duration = sum(duration for _, _, duration in recent) / actions
+                failures = sum(failed for _, failed, _ in recent)
                 success_rate = (actions - failures) / actions * 100.0
 
             return ActionMetrics(
@@ -388,20 +395,13 @@ class MetricsCollector:
             self._total_actions += 1
             if not success:
                 self._failed_actions += 1
-            now = self._forget_old_actions()
+            now = int(time.monotonic())
             if not self._recent_actions or self._recent_actions[-1].number != now:
                 self._recent_actions.append(_Second(now))
             second = self._recent_actions[-1]
-            second.actions += 1
-            second.failures += not success
-            second.duration += duration
-
-    def _forget_old_actions(self) -> int:
-        """Drop all but the last 60 seconds. Returns the number of the current second."""
-        now = int(time.monotonic())
-        while self._recent_actions and self._recent_actions[0].number <= now - 60:
-            self._recent_actions.popleft()
-        return now
+            # Without a call in between, at which a handler could record an action too
+            actions, failures, total = second.totals
+            second.totals = actions + 1, failures + (not success), total + duration
 
     def set_current_action(self, name: str | None) -> None:
         """Set the currently executing action.
