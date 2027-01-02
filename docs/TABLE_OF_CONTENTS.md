@@ -260,7 +260,6 @@ Guidelines for contributors.
 7. Documentation
    - Documentation Standards
    - Writing Documentation
-   - Building Documentation
 
 8. Pull Request Process
    - Before Submitting

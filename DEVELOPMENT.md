@@ -479,18 +479,6 @@ def benchmark_function() -> None:
 
 ## Documentation
 
-### Building Documentation
-
-```bash
-# Generate API docs (if using Sphinx)
-cd docs
-poetry run sphinx-build -b html . _build
-
-# Or use mkdocs (if configured)
-poetry run mkdocs build
-poetry run mkdocs serve  # Local preview
-```
-
 ### Writing Documentation
 
 - Use Markdown for all documentation
