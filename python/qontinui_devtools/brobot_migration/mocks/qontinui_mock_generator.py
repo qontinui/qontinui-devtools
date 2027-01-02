@@ -134,6 +134,11 @@ class GuiSimulator:
         """
         simulation_code_parts: list[Any] = []
 
+        simulation_code_parts.append(
+            "from typing import Any\nfrom unittest.mock import Mock\n"
+            "from qontinui.state_management.models import Element"
+        )
+
         # Add state simulation class
         simulation_code_parts.append(self.state_simulation_templates["basic_state"])
         simulation_code_parts.append(self.state_simulation_templates["gui_simulation"])
@@ -171,9 +176,6 @@ class GuiSimulator:
                 "from qontinui.persistence.state_manager import StateManager"
             )
 
-        if mock_type != "brobot_annotation_mock":
-            imports.append("from qontinui.actions import ActionResult")
-
         return "\n".join(imports)
 
     def _generate_annotation_mock(self, mock_usage: MockUsage) -> str:
@@ -206,7 +208,7 @@ def {field_name}():
 {variable_name}.configure_mock(**{{
     'is_active.return_value': True,
     'get_elements.return_value': [],
-    'perform_action.return_value': Mock(spec=ActionResult, success=True)
+    'perform_action.return_value': Mock(success=True)
 }})"""
 
     def _generate_state_mock(self, mock_usage: MockUsage) -> str:
@@ -226,7 +228,7 @@ def mock_get_element(element_name) -> Any:
         element_mock = Mock(spec=Element)
         element_mock.name = element_name
         element_mock.is_visible = Mock(return_value=True)
-        element_mock.click = Mock(return_value=Mock(spec=ActionResult, success=True))
+        element_mock.click = Mock(return_value=Mock(success=True))
         {variable_name}.elements[element_name] = element_mock
     return {variable_name}.elements[element_name]
 
@@ -261,7 +263,7 @@ class GuiModelMock:
         if behavior:
             action_mock.side_effect = behavior
         else:
-            action_mock.return_value = Mock(spec=ActionResult, success=True)
+            action_mock.return_value = Mock(success=True)
         self.actions[name] = action_mock
         return action_mock
 
@@ -270,7 +272,7 @@ class GuiModelMock:
         action = self.actions.get(action_name)
         if element and action:
             return action(**kwargs)
-        return Mock(spec=ActionResult, success=False, error="Element or action not found")
+        return Mock(success=False, error="Element or action not found")
 
 gui_model_mock = GuiModelMock()"""
 
@@ -303,7 +305,7 @@ def qontinui_test_environment() -> Any:
         def setup_gui_simulation(self) -> None:
             \"\"\"Setup GUI simulation without actual GUI components.\"\"\"
             self.gui_simulator.is_active = True
-            self.gui_simulator.simulate_action = Mock(return_value=Mock(spec=ActionResult, success=True))
+            self.gui_simulator.simulate_action = Mock(return_value=Mock(success=True))
 
         def cleanup(self) -> None:
             \"\"\"Cleanup test environment.\"\"\"
@@ -325,7 +327,7 @@ def qontinui_test_environment() -> Any:
 mock_object = Mock(name="{qontinui_class}")
 mock_object.configure_mock(**{{
     'is_active.return_value': True,
-    'perform_action.return_value': Mock(spec=ActionResult, success=True)
+    'perform_action.return_value': Mock(success=True)
 }})"""
 
     def _generate_state_setup(self, gui_model: GuiModel) -> str:
@@ -365,7 +367,7 @@ mock_state = MockState("{gui_model.model_name}")"""
             # Add action methods to element
             for action in gui_model.actions:
                 qontinui_action = self.action_mapping.get(action, action)
-                element_code += f"\n{element_name}_mock.{qontinui_action} = Mock(return_value=Mock(spec=ActionResult, success=True))"
+                element_code += f"\n{element_name}_mock.{qontinui_action} = Mock(return_value=Mock(success=True))"
 
         return element_code
 
@@ -383,7 +385,6 @@ class ActionSimulator:
     def simulate_action(self, action_name, element_name=None, **kwargs) -> Any:
         qontinui_action = self._map_action(action_name)
         result = Mock(
-            spec=ActionResult,
             success=True,
             action=qontinui_action,
             element=element_name,
@@ -516,7 +517,7 @@ action_simulator = ActionSimulator()"""
         assertion_mapping = {
             "verify(mock).method()": "mock.method.assert_called_once_with()",
             "verify(mock, times(n)).method()": "assert mock.method.call_count == n",
-            "verifyNoMoreInteractions(mock)": "mock.assert_no_more_calls()",
+            "verifyNoMoreInteractions(mock)": "assert len(mock.mock_calls) == expected_call_count",
             "when(mock.method()).thenReturn(value)": "mock.method.return_value = value",
             "when(mock.method()).thenThrow(exception)": "mock.method.side_effect = exception",
         }
@@ -541,6 +542,13 @@ action_simulator = ActionSimulator()"""
         Returns:
             Python code for integration test setup
         """
+        imports = """from typing import Any
+from unittest.mock import Mock
+
+import pytest
+from qontinui.persistence.state_manager import StateManager
+"""
+
         setup_code = """
 # Integration test setup with multiple Qontinui mocks
 @pytest.fixture(scope="function")
@@ -586,4 +594,6 @@ def integrated_mock_environment() -> Any:
     yield env
     # Cleanup if needed"""
 
-        return setup_code
+        return "\n".join(
+            [imports, self.state_simulation_templates["gui_simulation"], setup_code]
+        )

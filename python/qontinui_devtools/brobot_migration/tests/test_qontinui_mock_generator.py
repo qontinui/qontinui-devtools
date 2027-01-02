@@ -2,6 +2,7 @@
 Unit tests for QontinuiMockGenerator.
 """
 
+import inspect
 from typing import Any, cast
 
 import pytest
@@ -409,8 +410,8 @@ class TestQontinuiMockGenerator:
             configuration={"elements": {"button": {}}, "actions": ["click"]},
         )
 
-        if mock_type != "brobot_annotation_mock":
-            pytest.importorskip("qontinui.actions")
+        if mock_type in ["brobot_state_mock", "brobot_gui_model", "brobot_test_environment"]:
+            pytest.importorskip("qontinui")
 
         code = self.generator.create_equivalent_mock(mock_usage)
         namespace: dict[str, Any] = {}
@@ -422,3 +423,36 @@ class TestQontinuiMockGenerator:
             model = namespace["gui_model_mock"]
             assert model.simulate_interaction("button", "click").success
             assert not model.simulate_interaction("missing", "click").success
+
+        if mock_type == "brobot_annotation_mock":
+            assert fixture_body(namespace["mock_object"])().is_active()
+        if mock_type == "brobot_test_environment":
+            env = next(fixture_body(namespace["qontinui_test_environment"])())
+            assert env.gui_simulator.simulate_action().success
+
+    def test_generated_state_simulation_runs(self) -> None:
+        pytest.importorskip("qontinui")
+        model = GuiModel(model_name="Login", elements={"button": {}}, actions=["click"])
+        namespace: dict[str, Any] = {}
+
+        exec(self.generator.preserve_state_simulation(model), namespace)
+
+        assert namespace["button_mock"].click().success
+        assert namespace["action_simulator"].simulate_action("click").success
+
+    def test_generated_integration_setup_runs(self) -> None:
+        pytest.importorskip("qontinui")
+        usage = MockUsage(mock_type="brobot_state_mock", mock_class="StateObject")
+        namespace: dict[str, Any] = {}
+
+        exec(self.generator.generate_integration_test_setup([usage]), namespace)
+
+        env = next(fixture_body(namespace["integrated_mock_environment"])())
+        assert env.get_mock("mock_0_stateobject") is not None
+        assert env.simulate_workflow([{"action_name": "click"}])
+
+
+def fixture_body(fixture: Any) -> Any:
+    """The function a generated pytest fixture decorates."""
+    wrapped = getattr(fixture, "__pytest_wrapped__", None)
+    return wrapped.obj if wrapped else inspect.unwrap(fixture)
