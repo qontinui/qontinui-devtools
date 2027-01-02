@@ -22,7 +22,7 @@ A comprehensive guide to using Qontinui DevTools for analyzing, debugging, and t
 
 ### Prerequisites
 
-- Python 3.11 or higher
+- Python 3.12 or higher
 - pip or Poetry package manager
 - (Optional) Graphviz for visualization features
 

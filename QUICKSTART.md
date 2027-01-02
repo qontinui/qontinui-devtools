@@ -284,7 +284,7 @@ pip install -e .
 poetry run qontinui-devtools --help
 
 # Or activate environment
-poetry shell
+eval $(poetry env activate)
 qontinui-devtools --help
 ```
 
