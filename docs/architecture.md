@@ -1,921 +1,198 @@
-# Architecture Documentation
+# Architecture
 
-Deep dive into how Qontinui DevTools works internally, design decisions, and extension points.
+How Qontinui DevTools is built, and how to add to it. What the commands do is in the
+[user guide](user-guide.md), and the Python API is in the [API reference](api-reference.md).
 
 ## Table of Contents
 
 1. [Overview](#overview)
-2. [Import Analysis Architecture](#import-analysis-architecture)
-3. [Concurrency Analysis Architecture](#concurrency-analysis-architecture)
-4. [Performance Profiling Architecture](#performance-profiling-architecture)
-5. [Mock HAL Architecture](#mock-hal-architecture)
-6. [CLI Architecture](#cli-architecture)
-7. [Extension Points](#extension-points)
+2. [Import Analysis](#import-analysis)
+3. [Concurrency Analysis](#concurrency-analysis)
+4. [Runtime Tools](#runtime-tools)
+5. [Mock HAL](#mock-hal)
+6. [Reports](#reports)
+7. [Adding an Analyzer](#adding-an-analyzer)
 8. [Design Decisions](#design-decisions)
-9. [Performance Considerations](#performance-considerations)
 
 ---
 
 ## Overview
 
-Qontinui DevTools is built with a modular architecture that separates concerns and allows for independent development and testing of each component.
+The package is a command line over independent parts. There is no common base class, no
+registry and no plugin mechanism. Each part is a subpackage whose classes can be used
+without the command line. All paths here are below `python/qontinui_devtools/`.
 
-### System Architecture
+| Path | Main classes | Commands |
+|---|---|---|
+| `import_analysis/` | `CircularDependencyDetector`, `ImportTracer` | `import check`, `import trace` |
+| `concurrency/` | `RaceConditionDetector`, `RaceConditionTester` | `concurrency`, `test` |
+| `architecture/` | `GodClassDetector`, `SRPAnalyzer`, `CouplingCohesionAnalyzer`, `DependencyGraphVisualizer` | `architecture`, `import graph` |
+| `code_quality/` | `DeadCodeDetector` | `quality` |
+| `security/` | `SecurityAnalyzer` | `security` |
+| `documentation/` | `DocumentationGenerator` | `docs` |
+| `regression/` | `RegressionDetector` | `regression` |
+| `type_analysis/` | `TypeAnalyzer` | `types` |
+| `dependencies/` | `DependencyHealthChecker` | `deps` |
+| `config_validator/` | `ConfigValidator` | `validate` |
+| `typescript_analysis/`, `rust_analysis/`, `cross_language/` | One class for each check | `ts`, `rust`, `cross-lang` |
+| `runtime/` | `ActionProfiler`, `MemoryProfiler`, `EventTracer`, `DashboardServer` | `profile`, `trace`, `dashboard` |
+| `testing/` | `MockHAL` | None |
+| `reporting/` | `ReportAggregator`, `HTMLReportGenerator` | `analyze` |
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                         CLI Layer                           │
-│                    (Click + Rich UI)                        │
-└────────────┬────────────────────────────────────────────────┘
-             │
-             ├─────────────┬────────────────┬──────────────┐
-             │             │                │              │
-       ┌─────▼──────┐ ┌───▼────┐  ┌───────▼─────┐  ┌─────▼──────┐
-       │   Import   │ │Concur- │  │  Profiling  │  │  Mock HAL  │
-       │  Analysis  │ │ rency  │  │             │  │            │
-       └─────┬──────┘ └───┬────┘  └──────┬──────┘  └─────┬──────┘
-             │            │               │               │
-       ┌─────▼────────────▼───────────────▼───────────────▼──────┐
-       │                    Core Utilities                        │
-       │         (Logging, File Utils, Graph Utils)              │
-       └────────────────────────────────────────────────────────┘
-```
+The commands are [Click](https://click.palletsprojects.com) functions in `devtools_cli.py`,
+and those of `profile` and `trace` in `runtime_commands.py`. They print with
+[Rich](https://rich.readthedocs.io). Some commands are announced but not implemented. They
+print "This feature is coming soon!".
 
-### Component Interaction
-
-```
-User Command
-    │
-    ▼
-CLI Parser (Click)
-    │
-    ▼
-Analyzer Factory
-    │
-    ├──► CircularDependencyDetector
-    │        │
-    │        ├──► AST Parser
-    │        ├──► Dependency Graph Builder
-    │        └──► Cycle Detector (Johnson's Algorithm)
-    │
-    ├──► RaceConditionDetector
-    │        │
-    │        ├──► AST Analyzer
-    │        ├──► Thread Safety Checker
-    │        └──► Pattern Matcher
-    │
-    └──► Reporter
-             │
-             ├──► Text Reporter
-             ├──► JSON Reporter
-             └──► HTML Reporter
-```
+`cli/` is another program, `qontinui`, which runs workflows.
 
 ---
 
-## Import Analysis Architecture
+## Import Analysis
 
-### Components
+`CircularDependencyDetector` parses the Python files of a project with `ast`, builds a
+directed graph of their imports with NetworkX, and finds the shortest cycle through each
+import. It does not run the code, and leaves out imports that do not run when a module is
+loaded. Each cycle gets a suggestion from `import_analysis/fix_suggester.py`.
 
-#### 1. Static Analyzer
+`ImportTracer` records imports while the code runs. An `ImportHook` in `sys.meta_path` sees
+each module that is loaded, and a replacement of `builtins.__import__` sees the import
+statements that close a cycle. It sees only what is imported during the run.
 
-Uses Python's AST (Abstract Syntax Tree) to parse import statements.
-
-**Implementation:**
-
-```python
-class ImportAnalyzer:
-    """Analyzes Python files for import statements."""
-
-    def analyze_file(self, file_path: str) -> list[ImportStatement]:
-        """Extract all imports from a Python file."""
-        with open(file_path) as f:
-            tree = ast.parse(f.read(), filename=file_path)
-
-        visitor = ImportVisitor()
-        visitor.visit(tree)
-        return visitor.imports
-
-class ImportVisitor(ast.NodeVisitor):
-    """AST visitor for import statements."""
-
-    def visit_Import(self, node: ast.Import) -> None:
-        """Handle 'import x' statements."""
-        for alias in node.names:
-            self.imports.append(ImportStatement(
-                module=alias.name,
-                line_number=node.lineno,
-                type='import'
-            ))
-
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        """Handle 'from x import y' statements."""
-        self.imports.append(ImportStatement(
-            module=node.module,
-            line_number=node.lineno,
-            type='from'
-        ))
-```
-
-**Why AST?**
-- Accurate: No false positives from comments or strings
-- Fast: Native Python parsing
-- Complete: Captures all import types (import, from, as)
-
-#### 2. Dependency Graph Builder
-
-Builds a directed graph of module dependencies using NetworkX.
-
-**Data Structure:**
-
-```python
-# Each node represents a module
-nodes = {'module_a', 'module_b', 'module_c'}
-
-# Each edge represents an import
-edges = [
-    ('module_a', 'module_b'),  # module_a imports module_b
-    ('module_b', 'module_c'),
-    ('module_c', 'module_a'),  # Creates a cycle!
-]
-
-graph = nx.DiGraph()
-graph.add_nodes_from(nodes)
-graph.add_edges_from(edges)
-```
-
-**Why NetworkX?**
-- Battle-tested graph algorithms
-- Efficient cycle detection
-- Easy visualization with Graphviz
-- Rich analysis capabilities
-
-#### 3. Cycle Detector
-
-Uses Johnson's algorithm to find all elementary cycles efficiently.
-
-**Algorithm:**
-
-```python
-def find_cycles(graph: nx.DiGraph) -> list[list[str]]:
-    """Find all elementary cycles in the graph.
-
-    Uses Johnson's algorithm:
-    - Time complexity: O((n + e)(c + 1))
-    - Space complexity: O(n + e)
-
-    where:
-    - n = number of nodes
-    - e = number of edges
-    - c = number of cycles
-    """
-    cycles = list(nx.simple_cycles(graph))
-    return cycles
-```
-
-**Why Johnson's Algorithm?**
-- Finds ALL cycles (not just one)
-- Efficient for large graphs
-- Guaranteed to terminate
-- Returns minimal cycles only
-
-#### 4. Runtime Import Tracer
-
-Hooks into Python's import system to track imports as they happen.
-
-**Implementation:**
-
-```python
-class ImportTracer:
-    """Runtime import tracer using import hooks."""
-
-    def __enter__(self):
-        """Install import hook."""
-        self.original_import = builtins.__import__
-        builtins.__import__ = self._traced_import
-        return self
-
-    def __exit__(self, *args):
-        """Remove import hook."""
-        builtins.__import__ = self.original_import
-
-    def _traced_import(self, name, *args, **kwargs):
-        """Traced import function."""
-        # Record the import event
-        self.events.append(ImportEvent(
-            importer=self._get_caller_module(),
-            imported=name,
-            timestamp=time.time()
-        ))
-
-        # Call original import
-        return self.original_import(name, *args, **kwargs)
-```
-
-**How It Works:**
-
-```
-Application Import
-       │
-       ▼
-builtins.__import__() ──► Our _traced_import()
-       │                          │
-       │                          ├──► Record event
-       │                          │
-       │                          └──► Call original import
-       │
-       ▼
-Module Loaded
-```
-
-**Trade-offs:**
-- ✅ Accurate runtime behavior
-- ✅ Catches dynamic imports
-- ❌ Performance overhead
-- ❌ May miss lazy imports
-
-### Module Resolution
-
-**Algorithm:**
-
-```python
-def resolve_module(import_name: str, current_file: Path) -> Path | None:
-    """Resolve import name to file path.
-
-    Resolution order:
-    1. Relative imports (., ..)
-    2. Package imports (same directory)
-    3. Installed packages (site-packages)
-    4. Standard library
-    """
-    # Try relative import
-    if import_name.startswith('.'):
-        return resolve_relative(import_name, current_file)
-
-    # Try package import
-    package_path = find_package_file(import_name, current_file.parent)
-    if package_path:
-        return package_path
-
-    # Check if it's installed
-    try:
-        spec = importlib.util.find_spec(import_name)
-        return Path(spec.origin) if spec else None
-    except (ImportError, ValueError):
-        return None
-```
-
-### Visualization Pipeline
-
-```
-Dependency Graph
-      │
-      ▼
-Graphviz DOT Format
-      │
-      ├──► Layout Engine (dot)
-      │
-      ▼
-Rendered Image (PNG/SVG/PDF)
-```
-
-**Graphviz DOT Generation:**
-
-```python
-def generate_dot(graph: nx.DiGraph) -> str:
-    """Generate Graphviz DOT representation."""
-    dot = graphviz.Digraph(comment='Module Dependencies')
-
-    # Configure appearance
-    dot.attr(rankdir='LR')  # Left to right
-    dot.attr('node', shape='box', style='rounded')
-
-    # Add nodes with colors
-    for node in graph.nodes():
-        color = 'red' if is_in_cycle(node) else 'lightblue'
-        dot.node(node, fillcolor=color, style='filled')
-
-    # Add edges
-    for source, target in graph.edges():
-        style = 'bold' if is_cycle_edge(source, target) else 'solid'
-        dot.edge(source, target, style=style)
-
-    return dot.source
-```
+`import_analysis/visualizer.py` draws the graph of `import trace` with Graphviz. That of
+`import graph` comes from `DependencyGraphVisualizer`, as for `architecture graph`.
 
 ---
 
-## Concurrency Analysis Architecture
+## Concurrency Analysis
 
-### Components
+`RaceConditionDetector` analyzes one file at a time:
 
-#### 1. Static Analyzer
+1. `ConcurrencyVisitor` in `concurrency/ast_analyzer.py` walks the syntax tree. It records
+   each access to shared state as a `StateAccess`, with the locks that are held there.
+2. `concurrency/heuristics.py` leaves out what is likely safe, such as constants and queues,
+   and looks for patterns, such as a check that is followed by a write.
+3. `calculate_severity()` rates what is left. Two writes without a lock are critical, and so
+   is one that something reads. A single write without a lock is high. Several reads without
+   a lock beside writes with one are medium. Everything else is low.
 
-Analyzes code for thread-safety issues using AST and pattern matching.
+The docstring of `RaceConditionDetector` lists what it cannot see.
 
-**Detection Patterns:**
-
-```python
-UNSAFE_PATTERNS = [
-    # Pattern 1: Unprotected shared state
-    {
-        'pattern': 'self.{var} = {value}',
-        'context': 'class method',
-        'check': 'no lock acquisition before assignment'
-    },
-
-    # Pattern 2: Read-modify-write
-    {
-        'pattern': 'self.{var} += {value}',
-        'context': 'class method',
-        'check': 'no atomic operation or lock'
-    },
-
-    # Pattern 3: Inconsistent locking
-    {
-        'pattern': 'access to {var}',
-        'context': 'multiple methods',
-        'check': 'some methods lock, some don\'t'
-    }
-]
-```
-
-**Analysis Flow:**
-
-```
-Python File
-    │
-    ▼
-AST Parser
-    │
-    ▼
-Class Analyzer
-    │
-    ├──► Find shared state (class/instance variables)
-    │
-    ├──► Find all access points
-    │
-    ├──► Detect thread-related code (threading, asyncio)
-    │
-    └──► Check synchronization patterns
-         │
-         ▼
-    Race Condition Report
-```
-
-#### 2. Thread Safety Checker
-
-```python
-class ThreadSafetyChecker:
-    """Checks if shared state is properly synchronized."""
-
-    def check_state(self, state: SharedState) -> list[RaceCondition]:
-        """Analyze a shared state variable."""
-        races = []
-
-        # Find all access points
-        accesses = self.find_accesses(state)
-
-        # Check if any are writes
-        writes = [a for a in accesses if a.is_write]
-        reads = [a for a in accesses if a.is_read]
-
-        if not writes:
-            return []  # Read-only is safe
-
-        # Check each write
-        for write in writes:
-            if not self.is_protected(write):
-                races.append(RaceCondition(
-                    shared_state=state,
-                    access_point=write,
-                    severity=self.calculate_severity(write)
-                ))
-
-        # Check for inconsistent locking
-        if self.has_inconsistent_locking(accesses):
-            races.append(RaceCondition(
-                shared_state=state,
-                severity='high',
-                description='Inconsistent lock usage'
-            ))
-
-        return races
-
-    def is_protected(self, access: AccessPoint) -> bool:
-        """Check if access is protected by synchronization."""
-        # Check for lock acquisition
-        if self.has_lock_before(access):
-            return True
-
-        # Check for atomic operation
-        if self.is_atomic(access):
-            return True
-
-        # Check for single-threaded context
-        if not self.is_multithreaded_context(access):
-            return True
-
-        return False
-```
-
-#### 3. Lock Analysis
-
-Tracks lock acquisition and release to detect deadlocks.
-
-**Lock Graph:**
-
-```python
-# Nodes: Locks
-# Edges: Acquisition order
-
-lock_graph = nx.DiGraph()
-lock_graph.add_edge('lock_a', 'lock_b')  # lock_a acquired before lock_b
-lock_graph.add_edge('lock_b', 'lock_c')
-lock_graph.add_edge('lock_c', 'lock_a')  # Cycle = potential deadlock!
-```
-
-**Deadlock Detection:**
-
-```python
-def detect_deadlocks(lock_graph: nx.DiGraph) -> list[Deadlock]:
-    """Find potential deadlock scenarios.
-
-    A cycle in the lock graph indicates a potential deadlock:
-    Thread 1: acquire(A) -> acquire(B)
-    Thread 2: acquire(B) -> acquire(A)
-    """
-    cycles = list(nx.simple_cycles(lock_graph))
-
-    return [
-        Deadlock(
-            locks=cycle,
-            severity='critical',
-            description=f'Potential deadlock: {" -> ".join(cycle)}'
-        )
-        for cycle in cycles
-    ]
-```
-
-#### 4. Dynamic Tester
-
-Tests functions concurrently to detect actual race conditions.
-
-**Testing Strategy:**
-
-```python
-class RaceConditionTester:
-    """Dynamic race condition testing."""
-
-    def test_function(self, func: Callable) -> TestResult:
-        """Test function for races by concurrent execution.
-
-        Strategy:
-        1. Create shared state
-        2. Launch multiple threads
-        3. Each thread executes function many times
-        4. Check for data corruption
-        """
-        # Shared state for testing
-        state = {'counter': 0, 'errors': []}
-
-        def worker():
-            for _ in range(self.iterations):
-                try:
-                    func(state)
-                except Exception as e:
-                    state['errors'].append(str(e))
-
-        # Launch threads
-        threads = [
-            threading.Thread(target=worker)
-            for _ in range(self.threads)
-        ]
-
-        start_time = time.time()
-
-        for t in threads:
-            t.start()
-
-        for t in threads:
-            t.join(timeout=self.timeout)
-
-        duration = time.time() - start_time
-
-        # Analyze results
-        expected = self.threads * self.iterations
-        actual = state['counter']
-
-        return TestResult(
-            total_iterations=expected,
-            successful=actual,
-            failed=expected - actual,
-            race_detected=(actual != expected or state['errors']),
-            failure_details=state['errors'],
-            duration=duration
-        )
-```
-
-### Severity Calculation
-
-```python
-def calculate_severity(race: RaceCondition) -> str:
-    """Calculate severity of a race condition.
-
-    Factors:
-    1. Type of access (read/write/both)
-    2. Frequency of access
-    3. Data criticality
-    4. Existing protections
-    """
-    score = 0
-
-    # Write access is more critical
-    if race.has_writes:
-        score += 3
-
-    # High-frequency access is more likely to cause issues
-    if race.access_frequency > 10:
-        score += 2
-
-    # Critical data (money, security, etc.)
-    if race.is_critical_data:
-        score += 3
-
-    # No existing protection
-    if not race.has_any_protection:
-        score += 2
-
-    # Map score to severity
-    if score >= 8:
-        return 'critical'
-    elif score >= 6:
-        return 'high'
-    elif score >= 4:
-        return 'medium'
-    else:
-        return 'low'
-```
+`RaceConditionTester` runs a function in many threads at once. An exception counts as a
+race. With `track_state=True` it also reports conflicts that a `SharedStateTracker` records.
 
 ---
 
-## Performance Profiling Architecture
+## Runtime Tools
 
-### CPU Profiling
+`ActionProfiler`, `MemoryProfiler` and `EventTracer` record what happens in the process that
+they run in.
 
-Uses `py-spy` for sampling-based profiling without code modification.
+The `profile` and `trace` commands run the script in a child process, through
+`runtime/script_child.py`. There it runs as the main program, and Python ends it as usual.
+What was recorded is saved by the last exit handler, and the command reads it from a
+temporary file. `profile cpu` does not use these classes. It has py-spy sample the process.
 
-**Architecture:**
+- **Actions:** the profiler measures the time, CPU time and memory of each action. The
+  `StackSampler` in `runtime/stack_sampler.py` samples the stacks for flame graphs.
+- **Memory:** a snapshot counts the objects of each type with the garbage collector, and
+  reads `tracemalloc` if that is enabled. A type leaks if its count grows steadily.
+- **Events:** the tracer keeps the time of each checkpoint of an event.
+  `runtime/latency_analyzer.py` finds slow stages and events.
+- **Dashboard:** `DashboardServer` serves a page with aiohttp and sends it the figures of a
+  `MetricsCollector` over a WebSocket.
 
-```
-Target Process
-      │
-      ▼
-py-spy (external process)
-      │
-      ├──► Sample stack trace (100 Hz)
-      │
-      ├──► Aggregate samples
-      │
-      └──► Generate flame graph
-            │
-            ▼
-      SVG Visualization
-```
-
-**Why py-spy?**
-- ✅ No code modification required
-- ✅ Low overhead (~3-5%)
-- ✅ Works on running processes
-- ✅ Beautiful flame graphs
-- ❌ Sampling (not deterministic)
-
-### Memory Profiling
-
-Uses `memray` for detailed memory tracking.
-
-**Tracking:**
-
-```
-Memory Allocation
-       │
-       ▼
-memray intercepts malloc/free
-       │
-       ├──► Record allocation size
-       ├──► Capture stack trace
-       └──► Track lifetime
-             │
-             ▼
-       Memory Timeline
-```
-
-**Features:**
-- Track allocations by file/function
-- Detect memory leaks
-- Show allocation timeline
-- Generate reports
+A signal handler or a finalizer may call these tools while they work. Their locks are
+therefore reentrant. A `stop()` that interrupts a call to `MemoryProfiler` or
+`MetricsCollector` must not wait for their threads either, because these may need what that
+call holds. `interrupts_a_tool()` in `runtime/reentrant.py` tells from the stack whether that
+is so. The same file has an event that such code can use.
 
 ---
 
-## Mock HAL Architecture
+## Mock HAL
 
-### Design Goals
-
-1. **Transparency**: Drop-in replacement for real HAL
-2. **Determinism**: Reproducible test results
-3. **Recording**: Capture interactions for replay
-4. **Simulation**: Realistic timing and errors
-
-### Architecture
-
-```
-┌─────────────────────────────────────────────┐
-│           Application Code                  │
-└──────────────┬──────────────────────────────┘
-               │
-               │ HAL Interface
-               │
-     ┌─────────▼──────────┐
-     │    HAL Adapter     │  (Switches between real/mock)
-     └─────────┬──────────┘
-               │
-         ┌─────┴──────┐
-         │            │
-    ┌────▼───┐   ┌───▼────┐
-    │ Real   │   │  Mock  │
-    │  HAL   │   │  HAL   │
-    └────────┘   └───┬────┘
-                     │
-              ┌──────┴───────┐
-              │              │
-         ┌────▼────┐   ┌────▼─────┐
-         │ Virtual │   │ Recorder │
-         │ Screen  │   │          │
-         └─────────┘   └──────────┘
-```
-
-### Virtual Screen
-
-Simulates screen using NumPy arrays:
-
-```python
-class VirtualScreen:
-    """Virtual screen implementation."""
-
-    def __init__(self, width: int, height: int):
-        # RGB image buffer
-        self.buffer = np.zeros((height, width, 3), dtype=np.uint8)
-        self.width = width
-        self.height = height
-
-    def draw_pixel(self, x: int, y: int, color: tuple[int, int, int]):
-        """Draw a single pixel."""
-        if 0 <= x < self.width and 0 <= y < self.height:
-            self.buffer[y, x] = color
-
-    def capture(self) -> np.ndarray:
-        """Capture current screen state."""
-        return self.buffer.copy()
-```
-
-### Event Simulation
-
-```python
-class EventSimulator:
-    """Simulates user input events."""
-
-    def simulate_click(self, x: int, y: int, button: str):
-        """Simulate mouse click with realistic timing."""
-        # Mouse move (if needed)
-        if self.current_position != (x, y):
-            self._simulate_mouse_move(x, y)
-            time.sleep(0.01)  # Realistic movement time
-
-        # Button down
-        self._send_event(MouseDownEvent(x, y, button))
-        time.sleep(0.05)  # Typical click duration
-
-        # Button up
-        self._send_event(MouseUpEvent(x, y, button))
-```
-
-### Recording Format
-
-```python
-@dataclass
-class HALEvent:
-    """Represents a recorded HAL event."""
-    timestamp: float
-    event_type: str  # 'click', 'type', 'wait', etc.
-    parameters: dict[str, Any]
-    screen_state: bytes | None  # Optional screenshot
-
-# Example recording
-recording = [
-    HALEvent(0.0, 'click', {'x': 100, 'y': 200, 'button': 'left'}, None),
-    HALEvent(0.5, 'type', {'text': 'Hello'}, None),
-    HALEvent(1.0, 'capture', {}, screen_bytes),
-]
-```
+`MockHAL` holds a mock of these interfaces of `qontinui.hal.interfaces`: `MockInputController`,
+`MockScreenCapture`, `MockPatternMatcher`, `MockOCREngine` and `MockPlatformSpecific`. They
+neither read the screen nor move the mouse. Each can be slow, and some can fail at a given
+rate. `MockHALBuilder` sets them up. `testing/fixtures.py` has fixtures for pytest.
 
 ---
 
-## CLI Architecture
+## Reports
 
-### Command Structure
-
-Built with Click's command groups:
-
-```python
-@click.group()
-def main():
-    """Root command."""
-    pass
-
-@main.group()
-def import_cmd():
-    """Import commands."""
-    pass
-
-@import_cmd.command('check')
-def check_imports():
-    """Check imports command."""
-    pass
-
-# Results in: qontinui-devtools import check
-```
-
-### Rich Output
-
-Uses Rich library for beautiful console output:
-
-```python
-from rich.console import Console
-from rich.table import Table
-
-console = Console()
-
-# Tables
-table = Table(title="Analysis Results")
-table.add_column("Check", style="cyan")
-table.add_column("Status", style="bold")
-console.print(table)
-
-# Panels
-console.print(Panel(
-    "Error message",
-    title="Error",
-    border_style="red"
-))
-
-# Progress bars
-with console.status("Analyzing..."):
-    # Long operation
-    pass
-```
+`ReportAggregator` runs the analyses of imports, architecture, code quality and concurrency
+for the `analyze` command. It turns each result into a `ReportSection`, and collects them in
+a `ReportData`. `HTMLReportGenerator` writes that as a page, with the template
+inside `reporting/html_reporter.py`. An analysis that fails does not stop the others.
 
 ---
 
-## Extension Points
+## Adding an Analyzer
 
-### Custom Analyzers
+1. Write a class that takes a path and returns its findings as dataclasses. Put it in the
+   subpackage that fits, or in a new one, and export it there in `__init__.py`.
 
-```python
-from qontinui_devtools.core import BaseAnalyzer
+   ```python
+   import ast
+   from dataclasses import dataclass
+   from pathlib import Path
 
-class CustomAnalyzer(BaseAnalyzer):
-    """Custom analyzer implementation."""
 
-    def analyze(self, path: str) -> list[Issue]:
-        """Implement custom analysis logic."""
-        issues = []
+   @dataclass
+   class BareExcept:
+       """An `except:` that also catches Ctrl+C."""
 
-        # Your analysis code here
+       file_path: str
+       line_number: int
 
-        return issues
 
-    def get_name(self) -> str:
-        return "custom"
+   class BareExceptDetector:
+       """Finds `except:` without an exception type."""
 
-# Register analyzer
-from qontinui_devtools.registry import register_analyzer
-register_analyzer('custom', CustomAnalyzer)
+       def __init__(self, root_path: str) -> None:
+           self.root_path = Path(root_path)
 
-# Use it
-qontinui-devtools analyze ./src --analyzers custom
-```
+       def analyze(self) -> list[BareExcept]:
+           """Return the findings of all Python files below the root."""
+           return [
+               BareExcept(str(path), node.lineno)
+               for path in sorted(self.root_path.rglob("*.py"))
+               for node in ast.walk(ast.parse(path.read_bytes()))
+               if isinstance(node, ast.ExceptHandler) and node.type is None
+           ]
+   ```
 
-### Custom Reporters
+2. Add a command to `devtools_cli.py`, in the group that fits. The other commands import
+   their analyzer inside the function, which keeps the command line independent of it.
 
-```python
-from qontinui_devtools.reporting import BaseReporter
+   ```python
+   import click
 
-class CustomReporter(BaseReporter):
-    """Custom report format."""
+   from qontinui_devtools.devtools_cli import console, quality
 
-    def generate(self, results: AnalysisResults) -> str:
-        """Generate custom report."""
-        # Your report generation code
-        return report_content
 
-# Register reporter
-from qontinui_devtools.registry import register_reporter
-register_reporter('custom', CustomReporter)
+   @quality.command("bare-except")
+   @click.argument("path", type=click.Path(exists=True))
+   def check_bare_except(path: str) -> None:
+       """Find `except:` without an exception type."""
+       for found in BareExceptDetector(path).analyze():
+           console.print(f"{found.file_path}:{found.line_number}")
+   ```
 
-# Use it
-qontinui-devtools analyze ./src --format custom
-```
+3. To include it in `analyze`, add a method to `ReportAggregator` that runs it, call that in
+   `run_all_analyses()`, and add a method that creates its `ReportSection`.
+
+4. Add tests below `python/tests/`, and describe the command in the user guide.
 
 ---
 
 ## Design Decisions
 
-### Why Static Analysis First?
-
-**Rationale:**
-- Fast feedback (seconds vs minutes)
-- No execution required
-- Can analyze any code
-- Finds structural issues
-
-**Trade-offs:**
-- May have false positives
-- Can't catch runtime-only issues
-- Limited by static analysis limitations
-
-### Why NetworkX for Graphs?
-
-**Alternatives Considered:**
-- Custom graph implementation
-- igraph
-- graph-tool
-
-**Decision:**
-- NetworkX wins on usability
-- Rich algorithm library
-- Good Python integration
-- Acceptable performance for our use case
-
-### Why AST over Regex?
-
-**AST Advantages:**
-- Accurate parsing
-- Handles all syntax
-- Extracts context
-- No false positives from strings/comments
-
-**Regex Issues:**
-- Fragile
-- Can't handle complex syntax
-- Many false positives
-- Hard to maintain
-
----
-
-## Performance Considerations
-
-### Caching Strategy
-
-```python
-@lru_cache(maxsize=1000)
-def resolve_module(import_name: str, base_path: str) -> str | None:
-    """Cached module resolution."""
-    # Expensive operation cached
-    pass
-```
-
-### Parallel Processing
-
-```python
-from concurrent.futures import ProcessPoolExecutor
-
-def analyze_files_parallel(files: list[str]) -> list[Result]:
-    """Analyze files in parallel."""
-    with ProcessPoolExecutor() as executor:
-        results = list(executor.map(analyze_file, files))
-    return results
-```
-
-### Memory Management
-
-```python
-def analyze_large_codebase(path: str) -> Results:
-    """Analyze large codebase efficiently."""
-    # Process files in batches
-    for batch in chunk_files(find_files(path), batch_size=100):
-        # Process batch
-        results = analyze_batch(batch)
-
-        # Yield results incrementally
-        yield from results
-
-        # Clear memory
-        gc.collect()
-```
-
----
-
-**Version:** 0.1.0
-**Last Updated:** 2025-10-28
-**License:** AGPL-3.0-or-later
+- **Analysis without running the code:** it is fast, needs no setup and covers code that a
+  test does not reach. It cannot see what is decided at run time, and may report what is no
+  problem. The runtime tools complement it.
+- **Syntax trees, not regular expressions:** `ast` handles all of Python, and comments and
+  strings cause no findings.
+- **NetworkX for graphs:** it has the algorithms, and is fast enough for the size of a
+  project.

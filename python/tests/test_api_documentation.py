@@ -1,24 +1,30 @@
-"""Tests that what the documentation says about the Python API is true."""
+"""Tests that what the documentation says about the API and the commands is true."""
 
 import ast
 import inspect
 import re
+import shlex
 import sys
 import textwrap
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
+import click
 import pytest
 import qontinui_devtools
+from click.testing import CliRunner
 from qontinui_devtools import concurrency, import_analysis, runtime
+from qontinui_devtools.devtools_cli import main, quality
 from qontinui_devtools.import_analysis import circular_detector
 
 DOCS = Path(__file__).parents[2] / "docs"
 REFERENCE = (DOCS / "api-reference.md").read_text()
 GUIDE = (DOCS / "user-guide.md").read_text()
+ARCHITECTURE = (DOCS / "architecture.md").read_text()
+PACKAGE = Path(qontinui_devtools.__file__).parent
 MODULES = (qontinui_devtools, import_analysis, circular_detector, concurrency, runtime)
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -134,24 +140,70 @@ def test_every_name_in_the_text_of_the_reference_exists() -> None:
     code = re.findall(r"`([^`\n]+)`", re.sub(r"(?ms)^```.*?^```$", "", REFERENCE))
     names = {name for part in code for name in re.findall(r"[A-Za-z_]\w+", part)}
     assert len(names) > 50
-    package = Path(qontinui_devtools.__file__).parent
-    source_code = "\n".join(path.read_text() for path in package.rglob("*.py"))
+    source_code = "\n".join(path.read_text() for path in PACKAGE.rglob("*.py"))
     assert names - {*re.findall(r"\w+", source_code)} == set()
 
 
-def examples() -> list[Any]:
-    """Get the Python code of the reference, and of the parts of the guide on the API."""
-    parts = [("reference", REFERENCE)]
-    for heading in ("## Performance Profiling", "### API Usage"):
-        body = GUIDE.split(f"\n{heading}\n")[1]
-        level = heading.split()[0]
-        parts.append(("guide", re.split(rf"(?m)^#{{2,{len(level)}}} ", body)[0]))
+def documented_commands() -> list[Any]:
+    """Get the arguments of each command line in the documentation."""
     found = []
-    for document, text in parts:
+    for document, text in (("guide", GUIDE), ("architecture", ARCHITECTURE)):
+        lines = re.sub(r'"command": "(.*)"', r"\1", text.replace("\\\n", " "))
+        for line in re.findall(r"(?m)(?:^ *|`)qontinui-devtools ([^`\n]+)", lines):
+            # Without what the shell does with the output
+            arguments = shlex.split(re.split(r" 2>| \|", line)[0], comments=True)
+            found.append(pytest.param(arguments, id=f"{document}-{' '.join(arguments)}"))
+    return found
+
+
+@pytest.mark.parametrize("arguments", documented_commands())
+def test_documented_command(arguments: list[str]) -> None:
+    command: click.Command = main
+    rest = [*arguments]
+    while isinstance(command, click.Group) and not rest[0].startswith("-"):
+        assert rest[0] in command.commands
+        command = command.commands[rest.pop(0)]
+    # Checks the options and what they take, but not whether files exist
+    command.make_parser(click.Context(command)).parse_args(rest)
+    assert command.callback is not None
+    assert "coming soon" not in inspect.getsource(command.callback)
+
+
+def test_names_in_the_architecture_exist() -> None:
+    prose = re.sub(r"(?ms)^ *```.*?^ *```$", "", ARCHITECTURE)
+    names = set(re.findall(r"`([A-Z]\w+|\w+\(\))`", prose))
+    paths = set(re.findall(r"`([\w/]+(?:/|\.py))`", prose)) - {"__init__.py"}
+    assert len(names) > 20 and len(paths) > 20
+    source = "\n".join(path.read_text() for path in PACKAGE.rglob("*.py"))
+    for name in names:
+        assert re.search(rf"(?:class|def) {name.rstrip('()')}\b", source), name
+    for path in paths:
+        assert (PACKAGE / path).exists() or (DOCS.parent / path).exists(), path
+
+
+def test_analyzer_of_the_architecture_can_be_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(quality, "commands", {**quality.commands})
+    blocks = re.findall(r"(?ms)^ *```python\n(.*?)^ *```$", ARCHITECTURE)
+    scope: dict[str, Any] = {"__name__": "example"}
+    monkeypatch.setitem(sys.modules, "example", ModuleType("example"))
+    for block in blocks:
+        exec(compile(textwrap.dedent(block), "example", "exec"), scope)
+    (tmp_path / "bare.py").write_text("try:\n    pass\nexcept:\n    pass\n")
+    (tmp_path / "typed.py").write_text("try:\n    pass\nexcept OSError:\n    pass\n")
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["quality", "bare-except", "."])
+    assert (result.exit_code, result.output) == (0, "bare.py:3\n")
+
+
+def examples() -> list[Any]:
+    """Get the Python code of the reference and the guide."""
+    found = []
+    for document, text in (("reference", REFERENCE), ("guide", GUIDE)):
         for match in re.finditer(r"(?ms)^```python\n(.*?)^```$", text):
             if not match[1].startswith("@dataclass"):
-                headings = re.findall(r"(?m)^### (.+)$", text[: match.start()])
-                name = headings[-1] if headings else "API Usage"
+                name = re.findall(r"(?m)^##+ (.+)$", text[: match.start()])[-1]
                 found.append(pytest.param(match[1], id=f"{document}-{name}"))
     return found
 
