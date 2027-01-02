@@ -1,8 +1,10 @@
 """Shared fixtures for integration tests."""
 
-import time
-from collections.abc import Callable
+import gc
+import importlib.util
+from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -29,9 +31,13 @@ from typing import Any, Dict, Optional
 
 
 class SampleAction:
-    '''Sample action for testing runtime monitoring.'''
+    '''Sample action for testing runtime monitoring.
 
-    def __init__(self):
+    With sleeps=False it does the same operations without taking time.
+    '''
+
+    def __init__(self, sleeps: bool = True):
+        self._sleep = time.sleep if sleeps else lambda seconds: None
         self.hal = None
         self.state = {}
         self.counter = 0
@@ -44,7 +50,7 @@ class SampleAction:
             # Simulate HAL operations
             result = self._process_iteration(i)
             results.append(result)
-            time.sleep(0.01)  # Simulate work
+            self._sleep(0.01)  # Simulate work
 
         return {
             'iterations': iterations,
@@ -66,17 +72,17 @@ class SampleAction:
 
     def _screen_capture(self) -> Dict[str, Any]:
         '''Simulate screen capture.'''
-        time.sleep(0.005)
+        self._sleep(0.005)
         return {'type': 'screen_capture', 'size': (1920, 1080)}
 
     def _pattern_match(self) -> Dict[str, Any]:
         '''Simulate pattern matching.'''
-        time.sleep(0.008)
+        self._sleep(0.008)
         return {'type': 'pattern_match', 'confidence': 0.95}
 
     def _input_action(self) -> Dict[str, Any]:
         '''Simulate input action.'''
-        time.sleep(0.003)
+        self._sleep(0.003)
         return {'type': 'input', 'action': 'click'}
 
     def execute_with_error(self) -> None:
@@ -218,6 +224,88 @@ def setup():
     return project_dir
 
 
+# Runs under the commands "profile action" and "trace events". The durations are given,
+# so that the reports do not depend on the machine.
+WORKFLOW = """
+import sys
+
+from qontinui_devtools.runtime import get_profiler, get_tracer
+from sample_action import SampleAction
+
+SECONDS = {"screen_capture": 0.5, "pattern_match": 1.5, "input": 0.25}
+
+action = SampleAction(sleeps=False)
+for number in range(int(sys.argv[1])):
+    name = f"operation_{number}"
+    trace = get_tracer().start_trace(name, "operation")
+    with get_profiler().profile_action("operation", name) as profile:
+        kind = action._process_iteration(number)["type"]
+        profile.phases[kind] = SECONDS[kind]
+    trace.add_checkpoint(kind, trace.checkpoints[0].timestamp + SECONDS[kind])
+    get_tracer().complete_trace(name)
+"""
+
+
+@pytest.fixture
+def sample_workflow(sample_qontinui_action: Path) -> Path:
+    """Create a script that records the operations of the sample action.
+
+    Its argument is the number of operations.
+    """
+    script = sample_qontinui_action.with_name("workflow.py")
+    script.write_text(WORKFLOW)
+    return script
+
+
+@pytest.fixture
+def sample_module(sample_qontinui_action: Path) -> ModuleType:
+    """Import the module of the sample actions."""
+    spec = importlib.util.spec_from_file_location(
+        "sample_action", sample_qontinui_action
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def sample_action_instance(sample_module: ModuleType) -> Any:
+    """Create an instance of the sample action, which sleeps to simulate work."""
+    return sample_module.SampleAction()
+
+
+@pytest.fixture
+def quick_action(sample_module: ModuleType) -> Any:
+    """Create an instance of the sample action that does not sleep."""
+    return sample_module.SampleAction(sleeps=False)
+
+
+@pytest.fixture
+def memory_intensive_action(sample_module: ModuleType) -> Any:
+    """Create an instance of the memory intensive action."""
+    return sample_module.MemoryIntensiveAction()
+
+
+@pytest.fixture
+def concurrent_action(sample_module: ModuleType) -> Any:
+    """Create an instance of the concurrent action."""
+    return sample_module.ConcurrentAction()
+
+
+@pytest.fixture
+def light_heap() -> Iterator[None]:
+    """Hide the objects that exist before the test from the memory profiler.
+
+    A snapshot walks over every object. In a process that ran many tests these are
+    millions, and a snapshot takes seconds. The objects of the test are all counted.
+    """
+    gc.collect()
+    gc.freeze()
+    yield
+    gc.unfreeze()
+
+
 @pytest.fixture
 def profiler_config() -> dict[str, Any]:
     """Default configuration for profiler."""
@@ -269,61 +357,6 @@ def dashboard_config() -> dict[str, Any]:
 
 
 @pytest.fixture
-def sample_action_instance(sample_qontinui_action: Path) -> Any:
-    """Create an instance of the sample action."""
-    # Import the action dynamically
-    import importlib.util
-    import sys
-
-    spec = importlib.util.spec_from_file_location(
-        "sample_action", sample_qontinui_action
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError("Failed to load sample_action module")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["sample_action"] = module
-    spec.loader.exec_module(module)
-
-    return module.SampleAction()
-
-
-@pytest.fixture
-def memory_intensive_action(sample_qontinui_action: Path) -> Any:
-    """Create an instance of the memory intensive action."""
-    import importlib.util
-    import sys
-
-    spec = importlib.util.spec_from_file_location(
-        "sample_action", sample_qontinui_action
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError("Failed to load sample_action module")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["sample_action_mem"] = module
-    spec.loader.exec_module(module)
-
-    return module.MemoryIntensiveAction()
-
-
-@pytest.fixture
-def concurrent_action(sample_qontinui_action: Path) -> Any:
-    """Create an instance of the concurrent action."""
-    import importlib.util
-    import sys
-
-    spec = importlib.util.spec_from_file_location(
-        "sample_action", sample_qontinui_action
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError("Failed to load sample_action module")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["sample_action_concurrent"] = module
-    spec.loader.exec_module(module)
-
-    return module.ConcurrentAction()
-
-
-@pytest.fixture
 def performance_thresholds() -> dict[str, float]:
     """Performance thresholds for integration tests."""
     return {
@@ -343,31 +376,3 @@ def stress_test_config() -> dict[str, int]:
         "num_actions": 50,
         "duration_seconds": 10,
     }
-
-
-def measure_overhead(func: Callable, *args: Any, **kwargs: Any) -> dict[str, float]:
-    """Measure execution overhead of a function.
-
-    Returns:
-        Dictionary with timing information including overhead percentage.
-    """
-    # Measure baseline without instrumentation
-    baseline_times: list[Any] = []
-    for _ in range(5):
-        start = time.perf_counter()
-        func(*args, **kwargs)
-        baseline_times.append(time.perf_counter() - start)
-
-    baseline_avg = sum(baseline_times) / len(baseline_times)
-
-    return {
-        "baseline_ms": baseline_avg * 1000,
-        "min_ms": min(baseline_times) * 1000,
-        "max_ms": max(baseline_times) * 1000,
-    }
-
-
-@pytest.fixture
-def overhead_measurer() -> Any:
-    """Fixture that provides overhead measurement utility."""
-    return measure_overhead
