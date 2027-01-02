@@ -1283,8 +1283,10 @@ def scan_security(path: str, output: str | None, format: str, severity: str) -> 
             console.print(
                 f"[{color}]• {vuln.type.value.replace('_', ' ').title()}[/{color}]"
             )
-            console.print(f"  {vuln.file_path}:{vuln.line_number}")
-            console.print(f"  {vuln.description}\n")
+            location = f"  {vuln.file_path}:{vuln.line_number}"
+            location = location.encode("utf-8", "backslashreplace").decode("utf-8")
+            console.print(location, markup=False, highlight=False)
+            console.print(f"  {vuln.description}\n", markup=False)
     elif report.errors:
         console.print("No security issues detected in the files that were analyzed.")
     else:
@@ -1332,18 +1334,18 @@ def _generate_security_report(
             "errors": report.errors,
         }
 
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8", errors="backslashreplace") as f:
             json.dump(report_data, f, indent=2)
 
     elif format == "html":
         # Generate HTML report
         html = _generate_html_report(report, vulnerabilities)
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8", errors="backslashreplace") as f:
             f.write(html)
 
     else:
         # Generate text report
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8", errors="backslashreplace") as f:
             f.write(str(report))
             f.write("\n\n")
             for vuln in vulnerabilities:
@@ -1368,6 +1370,7 @@ def _generate_html_report(report: Any, vulnerabilities: list[Any]) -> str:
     <!DOCTYPE html>
     <html>
     <head>
+        <meta charset="utf-8">
         <title>Security Analysis Report</title>
         <style>
             body {{ font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }}

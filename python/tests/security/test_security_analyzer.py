@@ -5,7 +5,9 @@ Tests cover all vulnerability types with both positive and negative cases,
 false positive handling, severity classification, and remediation suggestions.
 """
 
+import os
 import tempfile
+import textwrap
 from collections.abc import Generator
 from pathlib import Path
 
@@ -1549,3 +1551,69 @@ def test_file_is_read_in_its_declared_encoding(
 
     assert report.errors == []
     assert len(report.vulnerabilities) == 1
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "def g(a=[(DES := y) for y in x]): pass",
+        "def g(a=(DES := x)): pass",
+        "@[(DES := y) for y in x][0]\ndef g(): pass",
+        "class C((DES := x)): pass",
+        "g = lambda a=(DES := x): a",
+    ],
+)
+def test_names_bound_in_the_header_of_a_nested_scope_are_local(
+    analyzer: SecurityAnalyzer, temp_dir: Path, header: str
+) -> None:
+    """Test ``:=`` in what a nested scope evaluates in the function around it."""
+    path = temp_dir / "header.py"
+    path.write_text(
+        "from Crypto.Cipher import DES\ndef f(x):\n"
+        + textwrap.indent(f"{header}\nDES.new(1)\n", "    ")
+    )
+
+    assert analyzer.analyze_file(str(path)) == []
+
+
+def test_report_of_a_single_file(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
+    """Test that a file given in place of a directory is scanned."""
+    (temp_dir / "one.py").write_text("import hashlib\nhashlib.md5(b'x')\n")
+
+    report = analyzer.analyze_directory(str(temp_dir / "one.py"))
+
+    assert report.total_files_scanned == 1
+    assert len(report.vulnerabilities) == 1
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions"
+)
+def test_report_lists_directories_that_cannot_be_read(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that an unreadable directory does not read as a clean one."""
+    locked = temp_dir / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        report = analyzer.analyze_directory(str(temp_dir))
+    finally:
+        locked.chmod(0o700)
+
+    assert len(report.errors) == 1
+    assert "locked" in report.errors[0]
+    assert "locked" in str(report)
+
+
+def test_snippet_shows_the_flagged_line(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that only newlines count as ends of lines."""
+    (temp_dir / "next_line.py").write_bytes(
+        b"# coding: latin-1\n# a\x85b\x85c\x85d\nimport hashlib\nhashlib.md5(b'x')\n"
+    )
+
+    vulns = analyzer.analyze_file(str(temp_dir / "next_line.py"))
+
+    assert "hashlib.md5" in vulns[0].code_snippet

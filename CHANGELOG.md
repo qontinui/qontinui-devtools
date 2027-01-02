@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `security scan` names the files it could not read or parse, and lists them in the report.
   Before, a broken file read as a clean one and counted as scanned.
+- `security scan` of a single file scans it. Before, it scanned nothing and reported no issues.
+- `security scan` names the directories it could not read, instead of skipping them.
 - `security scan` reads a file in the encoding it declares. Before, it skipped files with a
   byte order mark or an encoding that isn't UTF-8.
 - `security scan` follows Python's scopes in comprehensions: it reports a weak cipher created

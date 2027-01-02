@@ -7,6 +7,7 @@ hardcoded secrets, insecure deserialization, weak cryptography, SSRF, and XXE.
 """
 
 import ast
+import os
 import re
 import time
 import tokenize
@@ -92,6 +93,7 @@ WEAK_CIPHER_STRINGS = {
 }
 
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+NESTED_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
 
 def find_comprehension_bindings(node: ast.AST) -> set[str]:
@@ -140,13 +142,23 @@ def find_local_names(tree: ast.AST) -> set[int]:
                     imported.update(part.names)
                 elif isinstance(part, ast.alias):
                     imported.add((part.asname or part.name).split(".")[0])
-                if isinstance(part, COMPREHENSIONS):
-                    bound.update(find_comprehension_bindings(part))
                 if isinstance(
                     part, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
                 ):
                     bound.add(part.name)
-                elif not isinstance(part, (ast.Lambda, *COMPREHENSIONS)):
+                if isinstance(part, COMPREHENSIONS):
+                    bound.update(find_comprehension_bindings(part))
+                elif isinstance(part, NESTED_SCOPES):
+                    # Decorators, defaults and base classes belong to this scope
+                    body_of_part: list[ast.AST] = (
+                        [*part.body] if isinstance(part.body, list) else [part.body]
+                    )
+                    own.extend(
+                        child
+                        for child in ast.iter_child_nodes(part)
+                        if child not in body_of_part
+                    )
+                else:
                     own.extend(ast.iter_child_nodes(part))
             inner = (hidden | bound) - imported
         elif isinstance(node, COMPREHENSIONS):
@@ -319,7 +331,8 @@ class SecurityAnalyzer:
         # Reads the file in the encoding it declares, as Python does
         with tokenize.open(file_path) as f:
             source = f.read()
-        self.current_source_lines = source.splitlines()
+        # Only at newlines, as the line numbers of the syntax tree count them
+        self.current_source_lines = source.removesuffix("\n").split("\n")
 
         tree = ast.parse(source, filename=file_path)
 
@@ -342,7 +355,7 @@ class SecurityAnalyzer:
         Analyze all Python files in a directory.
 
         Args:
-            directory: Path to directory
+            directory: Path to a directory, or to a single file
             recursive: Whether to analyze subdirectories
 
         Returns:
@@ -353,13 +366,7 @@ class SecurityAnalyzer:
         files_scanned = 0
         errors: list[str] = []
 
-        directory_path = Path(directory)
-
-        # Find all Python files
-        if recursive:
-            python_files = list(directory_path.rglob("*.py"))
-        else:
-            python_files = list(directory_path.glob("*.py"))
+        python_files = self._find_python_files(directory, recursive, errors)
 
         # Filter out excluded patterns
         python_files = [f for f in python_files if not self._is_excluded(str(f))]
@@ -371,7 +378,7 @@ class SecurityAnalyzer:
                 all_vulnerabilities.extend(vulns)
                 files_scanned += 1
             except Exception as e:
-                errors.append(f"{file_path}: {str(e)}")
+                errors.append(self._printable(f"{file_path}: {e}"))
 
         # Count vulnerabilities by severity
         severity_counts = {
@@ -398,6 +405,28 @@ class SecurityAnalyzer:
             scan_duration=scan_duration,
             errors=errors,
         )
+
+    def _find_python_files(
+        self, path: str, recursive: bool, errors: list[str]
+    ) -> list[Path]:
+        """Find the files to scan, adding unreadable directories to ``errors``."""
+        if Path(path).is_file():
+            return [Path(path)]
+
+        def note(error: OSError) -> None:
+            errors.append(self._printable(f"{error.filename}: {error.strerror}"))
+
+        found: list[Path] = []
+        for directory, subdirectories, names in os.walk(path, onerror=note):
+            found.extend(Path(directory, n) for n in names if n.endswith(".py"))
+            if not recursive:
+                subdirectories.clear()
+        return found
+
+    @staticmethod
+    def _printable(text: str) -> str:
+        """Escape what a file name holds that is not valid UTF-8."""
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
     def _is_excluded(self, file_path: str) -> bool:
         """Check if file matches any exclude pattern."""
