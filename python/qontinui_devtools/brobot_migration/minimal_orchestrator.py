@@ -25,7 +25,7 @@ class MinimalMigrationOrchestrator:
         self.logger = self._setup_logging()
 
         # Initialize basic components
-        self.scanner = BrobotTestScanner()
+        self.scanner = BrobotTestScanner(self.config)
         self.runner = PytestRunner()
 
         # Migration state

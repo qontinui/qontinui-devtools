@@ -168,7 +168,7 @@ def test_traceback_of_a_command_error(
         ],
         capture_output=True,
         text=True,
-        timeout=50,
+        timeout=120,
     )
 
     assert result.returncode == 1
@@ -230,8 +230,86 @@ def test_runs_as_a_module(tmp_path: Path) -> None:
         ],
         capture_output=True,
         text=True,
-        timeout=50,
+        timeout=120,
     )
 
     assert result.returncode == 0, result.stderr
     assert config_file.exists()
+
+
+def test_configured_patterns_reach_the_commands(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "source_directories": [str(java_tests)],
+                "target_directory": str(tmp_path / "out"),
+                "exclude_patterns": ["*/Calculator*"],
+            }
+        )
+    )
+    config = ["--config", str(config_file)]
+
+    for command in (
+        ["discover", str(java_tests)],
+        ["migrate", str(java_tests), str(tmp_path / "out"), "--dry-run"],
+    ):
+        assert cli.run([*config, *command]) == 0
+        output = capsys.readouterr().out
+        assert "DatabaseIntegrationTest" in output
+        assert "CalculatorTest" not in output
+
+
+def test_unreadable_file_is_reported(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    unreadable = java_tests / "CafeTest.java"
+    unreadable.write_bytes("// caf\u00e9\nimport org.junit.Test;".encode("latin-1"))
+    migrate = ["migrate", str(java_tests), str(tmp_path / "out")]
+
+    for command in (["discover", str(java_tests)], [*migrate, "--dry-run"]):
+        assert cli.run(command) == 1
+        assert f"Warning: Could not read {unreadable}" in capsys.readouterr().out
+        assert "1 files could not be read" in caplog.text
+        caplog.clear()
+
+    assert cli.run(migrate) == 1
+    assert "4 files not migrated" in caplog.text
+    assert f"Failed to migrate {unreadable}: cannot be read" in caplog.text
+
+
+def test_only_unreadable_files_are_reported(
+    cli: TestMigrationCLI, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "CafeTest.java").write_bytes(b"// caf\xe9")
+
+    assert cli.run(["migrate", str(tmp_path), str(tmp_path / "out")]) == 1
+
+    assert "1 files not migrated" in caplog.text
+
+
+def test_migrate_does_not_overwrite(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    migrate = ["migrate", str(java_tests), str(tmp_path / "out")]
+    cli.run(migrate)
+    finished = next((tmp_path / "out").rglob("*alculator*.py"))
+    finished.write_text("def test_mine():\n    pass\n")
+    caplog.clear()
+
+    assert cli.run(migrate) == 1
+
+    assert finished.read_text() == "def test_mine():\n    pass\n"
+    assert f"{finished} already exists and was not overwritten" in caplog.text

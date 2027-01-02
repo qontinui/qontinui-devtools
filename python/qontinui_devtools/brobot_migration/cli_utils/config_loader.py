@@ -4,7 +4,11 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
-from ..core.models import MigrationConfig
+from ..core.models import (
+    DEFAULT_EXCLUDE_PATTERNS,
+    DEFAULT_JAVA_TEST_PATTERNS,
+    MigrationConfig,
+)
 
 
 class ConfigLoader:
@@ -48,9 +52,11 @@ class ConfigLoader:
             parallel_execution=config_data.get("parallel_execution", True),
             comparison_mode=config_data.get("comparison_mode", "behavioral"),
             java_test_patterns=config_data.get(
-                "java_test_patterns", ["*Test.java", "*Tests.java"]
+                "java_test_patterns", DEFAULT_JAVA_TEST_PATTERNS
             ),
-            exclude_patterns=config_data.get("exclude_patterns", []),
+            exclude_patterns=config_data.get(
+                "exclude_patterns", DEFAULT_EXCLUDE_PATTERNS
+            ),
         )
 
     @staticmethod

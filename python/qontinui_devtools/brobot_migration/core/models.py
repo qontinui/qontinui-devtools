@@ -165,6 +165,10 @@ class TestResults:
     individual_results: list[TestResult] = field(default_factory=list)
 
 
+DEFAULT_JAVA_TEST_PATTERNS = ["*Test.java", "*Tests.java", "Test*.java"]
+DEFAULT_EXCLUDE_PATTERNS = ["*/target/*", "*/build/*", "*/.git/*", "*/node_modules/*"]
+
+
 @dataclass
 class MigrationConfig:
     """Configuration for the migration process."""
@@ -177,6 +181,6 @@ class MigrationConfig:
     parallel_execution: bool = True
     comparison_mode: str = "behavioral"  # "behavioral", "output", "both"
     java_test_patterns: list[str] = field(
-        default_factory=lambda: ["*Test.java", "*Tests.java"]
+        default_factory=DEFAULT_JAVA_TEST_PATTERNS.copy
     )
-    exclude_patterns: list[str] = field(default_factory=list)
+    exclude_patterns: list[str] = field(default_factory=DEFAULT_EXCLUDE_PATTERNS.copy)

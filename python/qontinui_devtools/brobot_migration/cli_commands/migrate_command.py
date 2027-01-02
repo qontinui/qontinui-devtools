@@ -158,6 +158,10 @@ class MigrateCommand(BaseCommand):
                     print(f"    Mock usage: {len(test_file.mock_usage)} mocks")
                 print()
 
+            if unreadable := len(orchestrator.scanner.unreadable_files):
+                return CommandResult(
+                    exit_code=1, message=f"{unreadable} files could not be read"
+                )
             return CommandResult(exit_code=0 if discovered_tests else 1)
 
         except Exception as e:

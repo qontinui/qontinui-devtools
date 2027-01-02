@@ -172,8 +172,8 @@ class TestMigrationConfig:
             source_directories=[Path("src")], target_directory=Path("tests")
         )
 
-        assert config.java_test_patterns == ["*Test.java", "*Tests.java"]
-        assert config.exclude_patterns == []
+        assert config.java_test_patterns == ["*Test.java", "*Tests.java", "Test*.java"]
+        assert "*/target/*" in config.exclude_patterns
 
 
 class TestEnums:

@@ -65,6 +65,10 @@ class DiscoverCommand(BaseCommand):
                 )
                 print(f"\nResults saved to: {args.output_file}")
 
+            if unreadable := len(orchestrator.scanner.unreadable_files):
+                return CommandResult(
+                    exit_code=1, message=f"{unreadable} files could not be read"
+                )
             return CommandResult(exit_code=0)
 
         except Exception as e:

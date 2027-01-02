@@ -4,8 +4,9 @@ Unit tests for BrobotTestScanner.
 
 import tempfile
 from pathlib import Path
+from typing import Any
 
-from ..core.models import TestFile, TestType
+from ..core.models import MigrationConfig, TestFile, TestType
 from ..discovery.scanner import BrobotTestScanner
 
 
@@ -25,8 +26,12 @@ class TestBrobotTestScanner:
 
     def test_scanner_initialization(self) -> None:
         """Test scanner initializes with correct default patterns."""
-        assert self.scanner.java_test_patterns == ["*Test.java", "*Tests.java"]
-        assert "**/target/**" in self.scanner.exclude_patterns
+        assert self.scanner.java_test_patterns == [
+            "*Test.java",
+            "*Tests.java",
+            "Test*.java",
+        ]
+        assert "*/target/*" in self.scanner.exclude_patterns
         assert "org.junit.Test" in self.scanner.junit_imports
 
     def test_scan_nonexistent_directory(self) -> None:
@@ -446,3 +451,25 @@ public class ExampleTest {
             "unit": TestType.UNIT,
             "integration": TestType.INTEGRATION,
         }
+
+    def test_configured_patterns_are_used(self, tmp_path: Path) -> None:
+        """Test that the configuration decides which files are read."""
+        for name in ("a/UserTest.java", "b/UserTest.java", "b/TestOrder.java"):
+            (tmp_path / name).parent.mkdir(exist_ok=True)
+            (tmp_path / name).write_text("import org.junit.Test;")
+
+        def scan(**patterns: Any) -> list[str]:
+            config = MigrationConfig([tmp_path], tmp_path, **patterns)
+            files = BrobotTestScanner(config).scan_directory(tmp_path)
+            return [str(f.path.relative_to(tmp_path)) for f in files]
+
+        assert scan() == ["a/UserTest.java", "b/TestOrder.java", "b/UserTest.java"]
+        assert scan(java_test_patterns=["Test*.java"]) == ["b/TestOrder.java"]
+        assert scan(exclude_patterns=["*/a/*"]) == ["b/TestOrder.java", "b/UserTest.java"]
+        assert scan(exclude_patterns=["**/b/**"]) == ["a/UserTest.java"]
+
+    def test_configuration_class_is_not_a_test(self, tmp_path: Path) -> None:
+        """Test that @TestConfiguration is not read as @Test."""
+        (tmp_path / "TestBeans.java").write_text("@TestConfiguration class TestBeans {}")
+
+        assert self.scanner.scan_directory(tmp_path) == []

@@ -6,22 +6,15 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .core import models
 from .core.models import MigrationConfig
 
 
 class TestMigrationConfig:
     """Configuration manager for the test migration system."""
 
-    # Default Java test patterns
-    DEFAULT_JAVA_TEST_PATTERNS = ["*Test.java", "*Tests.java", "Test*.java"]
-
-    # Default exclude patterns
-    DEFAULT_EXCLUDE_PATTERNS = [
-        "*/target/*",
-        "*/build/*",
-        "*/.git/*",
-        "*/node_modules/*",
-    ]
+    DEFAULT_JAVA_TEST_PATTERNS = models.DEFAULT_JAVA_TEST_PATTERNS
+    DEFAULT_EXCLUDE_PATTERNS = models.DEFAULT_EXCLUDE_PATTERNS
 
     # Default dependency mappings
     DEFAULT_DEPENDENCY_MAPPINGS = {
@@ -55,8 +48,6 @@ class TestMigrationConfig:
             diagnostic_level="detailed",
             parallel_execution=True,
             comparison_mode="behavioral",
-            java_test_patterns=cls.DEFAULT_JAVA_TEST_PATTERNS.copy(),
-            exclude_patterns=cls.DEFAULT_EXCLUDE_PATTERNS.copy(),
         )
 
     @classmethod

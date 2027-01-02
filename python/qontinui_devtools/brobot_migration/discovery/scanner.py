@@ -3,21 +3,26 @@ Java test file scanner for discovering Brobot test files.
 """
 
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 from ..core.interfaces import TestScanner
-from ..core.models import Dependency, TestFile, TestType
+from ..core.models import Dependency, MigrationConfig, TestFile, TestType
 from .classifier import has_indicator, source_subdirectory
 
 
 class BrobotTestScanner(TestScanner):
     """Scanner for discovering Java test files in Brobot directories."""
 
-    def __init__(self) -> None:
-        """Initialize the scanner with default patterns."""
-        self.java_test_patterns = ["*Test.java", "*Tests.java"]
-        self.exclude_patterns = ["**/target/**", "**/build/**", "**/.git/**"]
+    def __init__(self, config: MigrationConfig | None = None) -> None:
+        """Initialize the scanner with the patterns of a configuration."""
+        config = config or MigrationConfig([], Path())
+        self.java_test_patterns = config.java_test_patterns
+        self.exclude_patterns = config.exclude_patterns
+
+        # Files of the last scan that may be tests but could not be read
+        self.unreadable_files: list[Path] = []
         self.junit_imports = {
             "org.junit.Test",
             "org.junit.jupiter.api.Test",
@@ -41,6 +46,7 @@ class BrobotTestScanner(TestScanner):
         Returns:
             List of discovered test files
         """
+        self.unreadable_files = []
         if not path.exists() or not path.is_dir():
             return []
 
@@ -54,7 +60,14 @@ class BrobotTestScanner(TestScanner):
         }
         for java_file in sorted(java_files):
             # Skip excluded paths
-            if self._is_excluded(java_file):
+            if self._is_excluded(java_file.relative_to(path)):
+                continue
+
+            try:
+                java_file.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                print(f"Warning: Could not read {java_file}: {e}")
+                self.unreadable_files.append(java_file)
                 continue
 
             # Check if it's actually a test file
@@ -157,15 +170,12 @@ class BrobotTestScanner(TestScanner):
 
     def _is_excluded(self, file_path: Path) -> bool:
         """Check if a file path matches exclusion patterns."""
-        path_str = str(file_path)
-
-        for pattern in self.exclude_patterns:
-            # Simple pattern matching - could be enhanced with proper glob matching
-            pattern_parts = pattern.replace("**/", "").replace("**", "")
-            if pattern_parts in path_str:
-                return True
-
-        return False
+        # "*/target/*" also excludes a directory at the top
+        return any(
+            fnmatchcase(path, pattern)
+            for pattern in self.exclude_patterns
+            for path in (str(file_path), f"/{file_path}")
+        )
 
     def _is_test_file(self, java_file: Path) -> bool:
         """
@@ -186,10 +196,8 @@ class BrobotTestScanner(TestScanner):
                     return True
 
             # Check for test annotations
-            test_annotations = ["@Test", "@ParameterizedTest", "@RepeatedTest"]
-            for annotation in test_annotations:
-                if annotation in content:
-                    return True
+            if re.search(r"@(?:Test|ParameterizedTest|RepeatedTest)\b", content):
+                return True
 
             # Check for test method patterns
             test_method_pattern = r"public\s+void\s+test\w*\s*\("

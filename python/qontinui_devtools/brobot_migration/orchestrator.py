@@ -17,6 +17,7 @@ from .core.models import (
     TestFile,
     TestResult,
     TestResults,
+    TestType,
 )
 from .core.unique_names import unique_names
 from .discovery.classifier import TestClassifier
@@ -55,7 +56,7 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
         self.logger = self._setup_logging()
 
         # Initialize components
-        self.scanner = BrobotTestScanner()
+        self.scanner = BrobotTestScanner(self.config)
         self.classifier = TestClassifier()
         self.translator = HybridTestTranslator()
         self.runner = PytestRunner()
@@ -103,6 +104,11 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
             # Phase 1: Discovery and Classification
             self.logger.info("Phase 1: Discovering and classifying tests")
             discovered_tests = self._discover_tests(source_path)
+            unreadable_files = [
+                self._failed_migration(path, f"Failed to migrate {path}: cannot be read")
+                for path in self.scanner.unreadable_files
+            ]
+            self.migration_state["failed_migrations"] = unreadable_files
 
             if not discovered_tests:
                 self.logger.warning("No tests discovered in source directory")
@@ -113,7 +119,9 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
 
             # Phase 2: Translation and Generation
             self.logger.info("Phase 2: Translating and generating Python tests")
-            migration_results = self._migrate_tests(discovered_tests, target_path)
+            migration_results = unreadable_files + self._migrate_tests(
+                discovered_tests, target_path
+            )
 
             successful_migrations = [r for r in migration_results if r["success"]]
             failed_migrations = [r for r in migration_results if not r["success"]]
@@ -267,6 +275,12 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
             try:
                 self.logger.debug(f"Migrating test file: {test_file.path}")
 
+                # It may hold work that was completed by hand
+                if target_file.exists():
+                    raise FileExistsError(
+                        f"{target_file} already exists and was not overwritten"
+                    )
+
                 # Translate the test file
                 python_code = self.translator.translate_test_file(test_file)
 
@@ -298,16 +312,24 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
                 self.logger.error(error_msg)
 
                 migration_results.append(
-                    {
-                        "success": False,
-                        "source_file": str(test_file.path),
-                        "target_file": None,
-                        "test_type": test_file.test_type.value,
-                        "error": error_msg,
-                    }
+                    self._failed_migration(
+                        test_file.path, error_msg, test_file.test_type.value
+                    )
                 )
 
         return migration_results
+
+    def _failed_migration(
+        self, source_file: Path, error: str, test_type: str = TestType.UNKNOWN.value
+    ) -> dict[str, Any]:
+        """Describe a Java file that was not migrated."""
+        return {
+            "success": False,
+            "source_file": str(source_file),
+            "target_file": None,
+            "test_type": test_type,
+            "error": error,
+        }
 
     def _execute_migrated_tests(self, target_path: Path) -> TestResults:
         """Execute the migrated Python tests."""
