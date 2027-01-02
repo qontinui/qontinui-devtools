@@ -358,6 +358,8 @@ import os, sys
     def test_extract_python_setup_methods(self) -> None:
         """Test Python setup method extraction."""
         python_content = """
+from typing import Any
+
 import pytest
 
 @pytest.fixture

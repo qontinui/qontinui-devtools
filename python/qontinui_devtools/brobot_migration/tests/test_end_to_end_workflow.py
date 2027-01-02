@@ -362,6 +362,8 @@ def test_subtraction() -> None:
         # Create some migrated test files
         migrated_test = target_dir / "test_simple.py"
         migrated_test.write_text("""
+from typing import Any
+
 import pytest
 
 def test_addition() -> None:

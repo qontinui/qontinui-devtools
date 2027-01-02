@@ -40,6 +40,8 @@ class Calculator:
 
     # Partially typed module
     (tmp_dir / "partially_typed.py").write_text("""
+from typing import Any
+
 def process_data(data, format="json") -> Any:
     '''Process data in various formats.'''
     if format == "json":
@@ -63,6 +65,8 @@ class DataProcessor:
 
     # Untyped module
     (tmp_dir / "untyped.py").write_text("""
+from typing import Any
+
 def fetch_data(url, timeout=30) -> Any:
     '''Fetch data from URL.'''
     return {"status": "ok", "data": []}

@@ -507,7 +507,9 @@ class MockLLMClient:
         if "JSON format" in prompt:
             return json.dumps(
                 {
-                    "translated_code": """import pytest
+                    "translated_code": """from typing import Any
+
+import pytest
 
 class TestMockTranslation:
     def test_mock_method(self) -> Any:
