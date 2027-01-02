@@ -2,6 +2,7 @@
 Pytest configuration and fixtures for the test migration system.
 """
 
+import logging
 import tempfile
 from collections.abc import Generator
 from pathlib import Path
@@ -17,6 +18,14 @@ from qontinui_devtools.brobot_migration.core.models import (
     TestMethod,
     TestType,
 )
+
+
+@pytest.fixture(autouse=True)
+def root_log_level() -> Generator[None, None, None]:
+    """Restore the log level, which every run of the command line sets."""
+    level = logging.getLogger().level
+    yield
+    logging.getLogger().setLevel(level)
 
 
 @pytest.fixture
