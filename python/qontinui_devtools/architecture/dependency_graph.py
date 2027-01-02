@@ -1,9 +1,9 @@
 """Dependency graph builder for module coupling analysis."""
 
-import ast
 import os
-from collections import defaultdict
 from pathlib import Path
+
+from ..import_analysis.ast_utils import ProjectIndex
 
 
 class DependencyGraphBuilder:
@@ -33,138 +33,29 @@ class DependencyGraphBuilder:
         if not root.exists():
             raise ValueError(f"Path does not exist: {root_path}")
 
-        # First pass: build module map
         if self.verbose:
             print(f"Scanning Python files in {root}...")
 
-        if root.is_file():
-            python_files = [root]
-        else:
-            python_files = list(root.rglob("*.py"))
-
-        for file_path in python_files:
-            module_name = self._file_to_module_name(file_path, root)
-            self.module_map[module_name] = str(file_path)
-            self.reverse_map[str(file_path)] = module_name
+        index = ProjectIndex(str(root))
+        for path in [*index.errors, *index.modules]:  # These win
+            name = index.get_module_name(path)
+            self.module_map[name] = path
+            self.reverse_map[path] = name
 
         if self.verbose:
-            print(f"Found {len(python_files)} Python files")
+            print(f"Found {len(index.modules) + len(index.errors)} Python files")
 
-        # Second pass: build dependency graph
-        graph: dict[str, set[str]] = defaultdict(set)
-
-        for file_path in python_files:
-            module_name = self.reverse_map[str(file_path)]
-            imports = self._extract_imports(file_path)
-
-            for imported in imports:
-                # Try to resolve to a module in our codebase
-                resolved = self._resolve_import(imported, str(file_path), root)
-                if resolved and resolved in self.module_map:
-                    graph[str(file_path)].add(self.module_map[resolved])
+        graph = {
+            module.path: {target.path for target in index.get_dependencies(module)}
+            for module in index.modules.values()
+        }
+        graph = {path: targets for path, targets in graph.items() if targets}
 
         if self.verbose:
             total_deps = sum(len(deps) for deps in graph.values())
             print(f"Built graph with {total_deps} dependencies")
 
-        return dict(graph)
-
-    def _file_to_module_name(self, file_path: Path, root: Path) -> str:
-        """Convert file path to module name.
-
-        Args:
-            file_path: Path to Python file
-            root: Root directory
-
-        Returns:
-            Module name (e.g., 'package.module')
-        """
-        try:
-            relative = file_path.relative_to(root)
-        except ValueError:
-            # File is not relative to root, use just the filename
-            relative = Path(file_path.name)
-
-        # Remove .py extension
-        parts = list(relative.parts)
-        if not parts:
-            return ""
-
-        if parts[-1].endswith(".py"):
-            parts[-1] = parts[-1][:-3]
-
-        # Remove __init__ from module names
-        if parts and parts[-1] == "__init__":
-            parts = parts[:-1]
-
-        return ".".join(parts) if parts else ""
-
-    def _extract_imports(self, file_path: Path) -> list[str]:
-        """Extract all import statements from a file.
-
-        Args:
-            file_path: Path to Python file
-
-        Returns:
-            List of imported module names
-        """
-        imports: list[str] = []
-
-        try:
-            with open(file_path, encoding="utf-8") as f:
-                tree = ast.parse(f.read(), filename=str(file_path))
-        except Exception:
-            return imports
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    imports.append(alias.name)
-            elif isinstance(node, ast.ImportFrom):
-                if node.module:
-                    imports.append(node.module)
-                    # Also add submodule imports
-                    for alias in node.names:
-                        if alias.name != "*":
-                            full_name = f"{node.module}.{alias.name}"
-                            imports.append(full_name)
-
-        return imports
-
-    def _resolve_import(
-        self, import_name: str, from_file: str, root: Path
-    ) -> str | None:
-        """Resolve an import statement to a module name in our codebase.
-
-        Args:
-            import_name: The imported module name
-            from_file: File that contains the import
-            root: Root directory
-
-        Returns:
-            Resolved module name or None if not in our codebase
-        """
-        # Direct match
-        if import_name in self.module_map:
-            return import_name
-
-        # Try to find partial matches (for submodules)
-        parts = import_name.split(".")
-        for i in range(len(parts), 0, -1):
-            candidate = ".".join(parts[:i])
-            if candidate in self.module_map:
-                return candidate
-
-        # Try relative imports
-        from_module = self.reverse_map.get(from_file, "")
-        if from_module:
-            from_parts = from_module.split(".")
-            # Try same package
-            same_package = ".".join(from_parts[:-1] + [import_name.split(".")[0]])
-            if same_package in self.module_map:
-                return same_package
-
-        return None
+        return graph
 
     def calculate_afferent_coupling(
         self, module: str, graph: dict[str, set[str]]

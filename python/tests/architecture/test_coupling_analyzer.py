@@ -356,6 +356,26 @@ class TestDependencyGraphBuilder:
             assert str(main_path) in graph
             assert str(helper_path) in graph[str(main_path)]
 
+    def test_build_graph_of_a_package(self, tmp_path: Path) -> None:
+        """Test relative imports, and absolute ones of the analyzed package."""
+        files = {
+            "__init__": "",
+            "a": "from . import b\nfrom .sub.c import X\n",
+            "b": "import pkg.sub.c\nimport json\n",
+            "json": "",
+            "sub/__init__": "",
+            "sub/c": "def f():\n    from ..a import Y\n",
+        }
+        package = tmp_path / "pkg"
+        (package / "sub").mkdir(parents=True)
+        for name, source in files.items():
+            (package / f"{name}.py").write_text(source)
+
+        graph = DependencyGraphBuilder().build(str(package))
+
+        a, b, c = (str(package / f"{name}.py") for name in ("a", "b", "sub/c"))
+        assert graph == {a: {b, c}, b: {c}, c: {a}}
+
     def test_calculate_afferent_coupling(self) -> None:
         """Test afferent coupling calculation."""
         graph = {

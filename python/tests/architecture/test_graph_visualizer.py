@@ -70,6 +70,132 @@ class ClassC:
     return pkg
 
 
+# How modules of a package can refer to class A of pkg/a.py
+INHERITANCE = {
+    "__init__": "from .a import A\n",
+    "a": "class A: pass\nclass Same(A): pass\n",
+    "b_relative": "from .a import A\nclass X(A): pass\n",
+    "c_module": "from . import a\nclass X(a.A): pass\n",
+    "d_alias": "from pkg.a import A as Z\nclass X(Z): pass\n",
+    "e_dotted": "import pkg.a\nclass X(pkg.a.A): pass\n",
+    "f_reexport": "from pkg import A\nclass X(A): pass\n",
+    "g_star": "from .a import *\nclass X(A): pass\n",
+    "h_generic": "from typing import Generic, TypeVar\nT = TypeVar('T')\n"
+    "class G(Generic[T]): pass\nclass X(G[int]): pass\n",
+    "i_assigned": "from . import a\nBase = a.A\nclass X(Base): pass\n",
+    "j_nested": "from .a import A\nclass Outer:\n    class X(A): pass\n",
+    "k_same_name": "from .a import A as X\nclass X(X): pass\n",
+    "sub/__init__": "",
+    "sub/l_parent": "from ..a import A\nclass X(A): pass\n",
+    # None of these extends A
+    "x_external": "from enum import Enum\nfrom other.a import A\n"
+    "class X(Enum): pass\nclass Y(A): pass\n",
+    "x_computed": "from .a import A\nclass X(type(A())): pass\n"
+    "class Y(make(A)): pass\n",
+    "x_replaced": "from .a import A\nA = wrap(A)\nclass X(A): pass\n",
+    "x_star": "from .hidden import *\nclass X(A): pass\nclass Y(_B): pass\n",
+    "hidden": "from .a import A\n__all__ = ['other']\nclass _B: pass\n",
+    "types": "class SimpleNamespace: pass\n",
+    "x_stdlib": "import types\nclass X(types.SimpleNamespace): pass\n",
+}
+
+CALLS = {
+    "__init__": "from .helpers import *\n",
+    "helpers": "def run(): pass\ndef load(): pass\n",
+    "user": """
+from . import helpers
+from .helpers import run as start
+import pkg
+
+class Base:
+    def __init__(self): start()
+    def setup(self): pass
+    def both(self): pass
+
+class Left(Base):
+    def left(self): pass
+
+class Right(Base):
+    def both(self): pass
+
+class User(Left, Right):
+    def call(self, other, start):
+        self.setup()
+        self.both()
+        self.unknown()
+        other.left()
+        start()
+
+    @classmethod
+    def create(cls):
+        return cls()
+
+class Foreign(Unknown, Base):
+    def call(self):
+        self.setup()
+
+def direct():
+    helpers.run()
+    pkg.load()
+    Left.left(None)
+    [start() for start in ()]
+
+def outer():
+    def inner():
+        direct()
+    return inner()
+
+def recurse(n):
+    return recurse(n - 1) + len(n)
+
+class Names:
+    def direct(self): pass
+    def call(self):
+        direct()
+""",
+    # What these names stand for when they are called is not known
+    "replaced": """
+def run(): pass
+def once(): pass
+from .helpers import *
+
+def rebind():
+    global once
+    once = print
+
+def use():
+    once()
+
+class Widget:
+    def __init__(self, callback):
+        self.press = callback
+    def press(self): pass
+    def click(self):
+        self.press()
+""",
+    "starred": "def run(): pass\nfrom .helpers import *\ndef use(): run()\n",
+}
+
+
+def write_package(root: Path, files: dict[str, str]) -> Path:
+    """Write a package named pkg."""
+    for name, source in files.items():
+        path = root / "pkg" / f"{name}.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    return root / "pkg"
+
+
+def get_edges(path: Path, level: str) -> set[tuple[str, str]]:
+    """Build a graph and return its edges."""
+    nodes, edges = DependencyGraphVisualizer().build_graph(str(path), level=level)
+    ids = {node.id for node in nodes}
+    assert all({edge.source, edge.target} <= ids for edge in edges)
+    pairs = [(edge.source, edge.target) for edge in edges]
+    assert len(set(pairs)) == len(pairs)
+    return set(pairs)
+
+
 @pytest.fixture
 def visualizer() -> DependencyGraphVisualizer:
     """Create a graph visualizer instance."""
@@ -161,8 +287,11 @@ class TestDependencyGraphVisualizer:
             assert "in_degree" in node.metrics
             assert "out_degree" in node.metrics
 
-        # Should have at least some edges
-        assert len(edges) > 0
+        assert {(edge.source, edge.target) for edge in edges} == {
+            ("__init__", "module_a"),
+            ("module_b", "module_a"),
+            ("module_c", "module_b"),
+        }
 
         # Check edge types
         for edge in edges:
@@ -182,10 +311,9 @@ class TestDependencyGraphVisualizer:
             assert node.node_type == "class"
             assert "methods" in node.metrics
 
-        # Should have inheritance edges
-        if edges:
-            inheritance_edges = [e for e in edges if e.edge_type == "inherits"]
-            assert len(inheritance_edges) >= 0  # At least ClassB inherits from ClassA
+        assert [(e.source, e.target, e.edge_type) for e in edges] == [
+            ("module_b.ClassB", "module_a.ClassA", "inherits")
+        ]
 
     def test_build_function_graph(
         self, visualizer: DependencyGraphVisualizer, sample_python_code: Path
@@ -201,6 +329,97 @@ class TestDependencyGraphVisualizer:
             assert node.node_type == "function"
             assert "lines" in node.metrics
             assert "calls" in node.metrics
+
+        assert {(e.source, e.target, e.edge_type) for e in edges} == {
+            ("module_a.ClassA.method_b", "module_a.ClassA.method_a", "calls"),
+            ("module_b.ClassB.method_d", "module_b.ClassB.method_c", "calls"),
+            ("module_b.function_b", "module_a.function_a", "calls"),
+        }
+
+    @pytest.mark.parametrize("prefix", ["", "pkg."])
+    def test_base_classes_of_other_modules(self, prefix: str, tmp_path: Path) -> None:
+        """Test each way to refer to a class, from the package and from its parent."""
+        package = write_package(tmp_path, INHERITANCE)
+
+        edges = get_edges(package if not prefix else tmp_path, "class")
+
+        users = ["b_relative", "c_module", "d_alias", "e_dotted", "f_reexport"]
+        users += ["g_star", "i_assigned", "k_same_name", "sub.l_parent"]
+        expected = {(f"{user}.X", "a.A") for user in users} | {
+            ("a.Same", "a.A"),
+            ("j_nested.Outer.X", "a.A"),
+            ("h_generic.X", "h_generic.G"),
+        }
+        assert edges == {(prefix + a, prefix + b) for a, b in expected}
+
+    @pytest.mark.parametrize("prefix", ["", "pkg."])
+    def test_imports_between_modules(self, prefix: str, tmp_path: Path) -> None:
+        """Test that an import depends on the module that it names, not its package."""
+        package = write_package(tmp_path, INHERITANCE)
+
+        edges = get_edges(package if not prefix else tmp_path, "module")
+
+        root = prefix.rstrip(".") or "__init__"
+        users = ["b_relative", "c_module", "d_alias", "e_dotted", "g_star"]
+        users += ["i_assigned", "j_nested", "k_same_name", "sub.l_parent"]
+        users += ["x_computed", "x_replaced", "hidden"]
+        assert edges == {(prefix + user, f"{prefix}a") for user in users} | {
+            (root, f"{prefix}a"),
+            (f"{prefix}f_reexport", root),
+            (f"{prefix}x_star", f"{prefix}hidden"),
+        }
+
+    def test_calls_between_functions(self, tmp_path: Path) -> None:
+        """Test calls of functions, classes and methods of self."""
+        edges = get_edges(write_package(tmp_path, CALLS), "function")
+
+        assert edges == {
+            ("user.Base.__init__", "helpers.run"),
+            # In the order in which Python searches the bases
+            ("user.User.call", "user.Base.setup"),
+            ("user.User.call", "user.Right.both"),
+            ("user.User.create", "user.Base.__init__"),
+            ("user.direct", "helpers.run"),
+            ("user.direct", "helpers.load"),
+            ("user.direct", "user.Left.left"),
+            ("user.outer", "user.outer.inner"),
+            ("user.outer.inner", "user.direct"),
+            ("user.Names.call", "user.direct"),
+            # A star import replaces an earlier definition
+            ("starred.use", "helpers.run"),
+        }
+
+    def test_modules_outside_of_the_root_package(self, tmp_path: Path) -> None:
+        """Test a source directory, scripts, and two packages of the same name."""
+        files = {
+            "src/lib/__init__": "",
+            "src/lib/core": "",
+            "one/tests/__init__": "",
+            "one/tests/helper": "",
+            "one/tests/test_it": "from tests import helper\nimport lib.core\n",
+            "two/tests/__init__": "",
+            "two/tests/helper": "",
+            "scripts/tool": "import common, types\nfrom tests import helper\n",
+            "scripts/common": "",
+            "scripts/types": "",
+            "other/tool": "import common\n",
+        }
+        for name, source in files.items():
+            path = tmp_path / f"{name}.py"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+
+        assert get_edges(tmp_path, "module") == {
+            ("one.tests.test_it", "one.tests.helper"),
+            ("one.tests.test_it", "src.lib.core"),
+            ("scripts.tool", "scripts.common"),
+        }
+
+    def test_single_file(self, tmp_path: Path) -> None:
+        """Test the graph of one file."""
+        path = write_package(tmp_path, {"a": INHERITANCE["a"]}) / "a.py"
+
+        assert get_edges(path, "class") == {("a.Same", "a.A")}
 
     def test_invalid_level(
         self, visualizer: DependencyGraphVisualizer, sample_python_code: Path
@@ -551,9 +770,15 @@ class TestIntegration:
         # Build module-level graph
         nodes, edges = visualizer.build_graph(str(pkg_path), level="module")
 
-        # Should find multiple modules
-        assert len(nodes) > 0
-        assert len(edges) >= 0
+        found = {(edge.source, edge.target) for edge in edges}
+        assert {
+            # Relative, absolute, re-exported and deferred imports
+            ("architecture.graph_visualizer", "import_analysis.cycles"),
+            ("import_analysis", "import_analysis.import_tracer"),
+            ("devtools_cli", "import_analysis"),
+        } <= found
+        # Most of the edges were missing while each name was cut to its first part
+        assert len(edges) > len(nodes)
 
         # Test HTML generation
         with tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False) as f:
@@ -572,8 +797,8 @@ class TestIntegration:
         # Build graph
         nodes, edges = visualizer.build_graph(str(sample_python_code), level="module")
 
-        assert len(nodes) > 0
-        assert len(edges) >= 0
+        assert len(nodes) == 4
+        assert len(edges) == 3
 
         # Detect cycles
         cycles = visualizer.detect_cycles(nodes, edges)

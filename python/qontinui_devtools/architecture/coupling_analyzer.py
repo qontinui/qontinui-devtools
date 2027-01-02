@@ -4,6 +4,7 @@ import ast
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..import_analysis.ast_utils import find_python_files
 from .dependency_graph import DependencyGraphBuilder
 from .metrics_utils import (
     calculate_lcc,
@@ -73,7 +74,7 @@ class CouplingCohesionAnalyzer:
         if root.is_file():
             python_files = [root]
         else:
-            python_files = list(root.rglob("*.py"))
+            python_files = [Path(file) for file in find_python_files(str(root))]
 
         if self.verbose:
             print(f"Analyzing {len(python_files)} Python files...")
