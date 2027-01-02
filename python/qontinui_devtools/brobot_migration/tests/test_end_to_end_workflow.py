@@ -129,9 +129,7 @@ public class BrobotMockTest {
             source_directories=[source_dir],
             target_directory=target_dir,
             preserve_structure=False,
-            enable_mock_migration=True,
             diagnostic_level="detailed",
-            parallel_execution=False,
         )
 
         # Create orchestrator
@@ -240,9 +238,7 @@ def test_subtraction() -> None:
             source_directories=[source_dir],
             target_directory=target_dir,
             preserve_structure=False,
-            enable_mock_migration=True,
             diagnostic_level="detailed",
-            parallel_execution=False,
         )
 
         # Execute migration
@@ -271,7 +267,6 @@ def test_subtraction() -> None:
             str(source_dir),
             str(target_dir),
             "--dry-run",
-            "--no-parallel",
         ]
 
         exit_code = cli.run(args)
@@ -304,9 +299,7 @@ def test_subtraction() -> None:
             "source_directories",
             "target_directory",
             "preserve_structure",
-            "enable_mock_migration",
             "diagnostic_level",
-            "parallel_execution",
         ]
 
         for field in required_fields:
@@ -322,9 +315,7 @@ def test_subtraction() -> None:
             "source_directories": ["/path/to/source"],
             "target_directory": "/path/to/target",
             "preserve_structure": True,
-            "enable_mock_migration": True,
             "diagnostic_level": "detailed",
-            "parallel_execution": True,
         }
 
         with open(config_file, "w") as f:
@@ -495,9 +486,7 @@ def test_with_fixture(sample_data) -> None:
             source_directories=[non_existent],
             target_directory=target_dir,
             preserve_structure=False,
-            enable_mock_migration=True,
             diagnostic_level="detailed",
-            parallel_execution=False,
         )
 
         orchestrator = TestMigrationOrchestrator(config)
@@ -593,9 +582,7 @@ public class ProblematicTest {
             source_directories=[source_dir],
             target_directory=target_dir,
             preserve_structure=False,
-            enable_mock_migration=True,
             diagnostic_level="detailed",
-            parallel_execution=False,
         )
 
         orchestrator = TestMigrationOrchestrator(config)
@@ -647,9 +634,7 @@ public class GoodTest {
             source_directories=[source_dir],
             target_directory=target_dir,
             preserve_structure=False,
-            enable_mock_migration=True,
             diagnostic_level="detailed",
-            parallel_execution=False,
         )
 
         orchestrator = TestMigrationOrchestrator(config)

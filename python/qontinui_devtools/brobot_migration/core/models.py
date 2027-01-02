@@ -176,10 +176,7 @@ class MigrationConfig:
     source_directories: list[Path]
     target_directory: Path
     preserve_structure: bool = True
-    enable_mock_migration: bool = True
     diagnostic_level: str = "detailed"
-    parallel_execution: bool = True
-    comparison_mode: str = "behavioral"  # "behavioral", "output", "both"
     java_test_patterns: list[str] = field(
         default_factory=DEFAULT_JAVA_TEST_PATTERNS.copy
     )

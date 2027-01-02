@@ -149,10 +149,7 @@ def migration_config(temp_dir: Path) -> MigrationConfig:
         source_directories=[source_dir],
         target_directory=target_dir,
         preserve_structure=True,
-        enable_mock_migration=True,
         diagnostic_level="detailed",
-        parallel_execution=False,  # Disable for testing
-        comparison_mode="behavioral",
     )
 
 
