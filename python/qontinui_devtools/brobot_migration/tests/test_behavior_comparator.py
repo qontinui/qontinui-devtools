@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import pytest
+
 from qontinui_devtools.brobot_migration.core.models import TestFile, TestResult, TestType
 from qontinui_devtools.brobot_migration.validation.behavior_comparator import (
     BehaviorComparatorImpl,
@@ -119,6 +121,50 @@ class TestBehaviorComparator:
         assert not compare("Total computed sum: 15", "Total computed sum: 16")
         assert not compare("Total computed sum: 15", "Total computed sum: -15")
         assert compare("Total computed sum: 15", "Total computed sum: 15.0")
+
+    @pytest.mark.parametrize(
+        ("java", "python"),
+        [
+            ("The login of alice in the test passed", "The login of alice in the test failed"),
+            ("alice is allowed to open the page", "alice is not allowed to open the page"),
+            ("The result of the check is a < b", "The result of the check is a > b"),
+            ("The result of the check is a = b", "The result of the check is a != b"),
+            ("The result of the check is 1 5", "The result of the check is 15"),
+            ("The result of the check is -5", "The result of the check is 5"),
+            ("The result of the check is .5", "The result of the check is 5"),
+            ("The commit that was tested is 12e4ab", "The commit that was tested is 120000ab"),
+            ("The name of the user is Bob", "The name of the user is bob"),
+            ("{1: 2}", "{[]: 2}"),
+            ("host 10.0.0.1", "host 10.0.0.10"),
+            ("date 1.10.2026", "date 1.1.2026"),
+            ("version 1.10.0", "version 1.1.0"),
+            ("version v1.2.10", "version v1.2.1"),
+            ("hash 1e99999999999999999999", "hash 2e99999999999999999999"),
+            ("sum 3 - 0.0", "sum 3 0.0"),
+            ("sum 3-0.0", "sum 3 0.0"),
+        ],
+    )
+    def test_compare_outputs_one_difference(self, java: str, python: str) -> None:
+        """Test that similar text does not hide a difference in meaning."""
+        assert not self.comparator.compare_outputs(java, python)
+
+    @pytest.mark.parametrize(
+        ("java", "python"),
+        [
+            ("Found: [alice, bob]", "Found: ['alice', 'bob']"),
+            ('Sent {"a":1,"b":null}', 'Sent {"a": 1, "b": None}'),
+            ("valid = true!", "valid = True"),
+            ("Mean: 1.0E-5", "Mean: 1e-05"),
+            ("Mean: NaN, max: -Infinity", "Mean: nan, max: -inf"),
+            ("Mean: -0.0", "Mean: 0.0"),
+            ("host 10.0.0.1.", "host '10.0.0.1'"),
+            ("hash 1e99999999999999999999", "hash '1e99999999999999999999'"),
+            ("Is it done?\nYes.", "Is it done? Yes"),
+        ],
+    )
+    def test_compare_outputs_equal_in_meaning(self, java: str, python: str) -> None:
+        """Test that the way a language writes a value makes no difference."""
+        assert self.comparator.compare_outputs(java, python)
 
     @patch("subprocess.run")
     def test_execute_python_test_success(self, mock_run: Any) -> None:
