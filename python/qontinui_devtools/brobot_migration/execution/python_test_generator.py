@@ -164,7 +164,6 @@ class PythonTestGenerator(TestTranslator):
             python_equivalent = self._get_python_equivalent(dependency)
             if python_equivalent and python_equivalent not in imported_modules:
                 if python_equivalent == dependency.java_import:
-                    # The scanner hands back an unmapped import unchanged
                     imports.append(f"# No Python equivalent for: {python_equivalent}")
                     imported_modules.add(python_equivalent)
                 elif python_equivalent.startswith("unittest.mock."):
@@ -377,10 +376,12 @@ class PythonTestGenerator(TestTranslator):
 
     def _get_python_equivalent(self, dependency: Dependency) -> str | None:
         """Get Python equivalent for a Java dependency."""
-        if dependency.python_equivalent:
-            return dependency.python_equivalent
+        # The scanner hands back an unmapped import unchanged
+        equivalent = dependency.python_equivalent
+        if equivalent and equivalent != dependency.java_import:
+            return equivalent
 
-        return self.dependency_mappings.get(dependency.java_import)
+        return self.dependency_mappings.get(dependency.java_import, equivalent)
 
     def generate_test_file_path(
         self, test_file: TestFile, target_directory: Path

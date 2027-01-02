@@ -62,6 +62,7 @@ class TestHybridTranslationIntegration:
         java_imports = [
             "org.junit.jupiter.api.Assertions.*",
             "com.example.Calculator",
+            "org.junit.jupiter.api.BeforeEach",
             "org.mockito.Mock",
             "java.util.List",
         ]
@@ -80,6 +81,7 @@ class TestHybridTranslationIntegration:
 
         exec(code, {})
         assert "# No Python equivalent for: com.example.Calculator" in code
+        assert "BeforeEach" not in code
 
     def test_simple_test_translation_end_to_end(self) -> None:
         """Test complete translation of a simple test file."""
