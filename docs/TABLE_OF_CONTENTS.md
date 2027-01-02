@@ -1,5 +1,8 @@
 # Qontinui DevTools - Documentation Table of Contents
 
+> **Not on PyPI yet:** `pip install qontinui-devtools` on this page will work only once the
+> package is published. Until then, [install from source](../README.md#installation).
+
 ## Core Documentation
 
 ### 1. User Guide (`user-guide.md`)

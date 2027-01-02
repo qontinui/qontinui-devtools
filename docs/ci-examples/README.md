@@ -1,5 +1,8 @@
 # CI/CD Integration Examples
 
+> **Not on PyPI yet:** `pip install qontinui-devtools` on this page will work only once the
+> package is published. Until then, [install from source](../../README.md#installation).
+
 This directory contains comprehensive examples for integrating qontinui-devtools into various CI/CD platforms.
 
 ## Quick Links

@@ -35,15 +35,13 @@ DevTools is maintained separately from the main Qontinui repositories to:
 
 ### Installation
 
+The package is not on PyPI yet, so `pip install qontinui-devtools` does not work.
+
 ```bash
-# Install from PyPI (when published)
-pip install qontinui-devtools
-
-# Or install with Poetry
-poetry add qontinui-devtools --group dev
-
-# Or install from source
-git clone https://github.com/qontinui/qontinui-devtools.git
+# Install from source (the sibling repositories must sit beside this one)
+for repo in qontinui-devtools qontinui qontinui-schemas multistate; do
+  git clone https://github.com/qontinui/$repo.git
+done
 cd qontinui-devtools
 poetry install
 poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock

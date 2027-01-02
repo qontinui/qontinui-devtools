@@ -1,3 +1,5 @@
+# qontinui-devtools is not on PyPI yet: the `pip install` below works only once it is
+# published. Until then, install from source (see README.md, "Installation").
 # GitLab CI/CD Configuration Example for qontinui-devtools
 # Copy this file to .gitlab-ci.yml and customize as needed
 

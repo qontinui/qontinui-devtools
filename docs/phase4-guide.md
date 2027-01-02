@@ -1,5 +1,8 @@
 # Phase 4 Advanced Analysis Tools - Comprehensive Guide
 
+> **Not on PyPI yet:** `pip install qontinui-devtools` on this page will work only once the
+> package is published. Until then, [install from source](../README.md#installation).
+
 > Complete guide for using Phase 4 advanced analysis tools in qontinui-devtools v1.1.0
 
 ## Table of Contents

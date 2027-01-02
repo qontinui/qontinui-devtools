@@ -1,5 +1,8 @@
 # Integration Guide
 
+> **Not on PyPI yet:** `pip install qontinui-devtools` on this page will work only once the
+> package is published. Until then, [install from source](../README.md#installation).
+
 Guide for integrating Qontinui DevTools into your CI/CD pipelines, pre-commit hooks, and development workflows.
 
 ## Table of Contents

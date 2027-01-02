@@ -4,30 +4,16 @@ Get started with qontinui-devtools in 5 minutes!
 
 ## Installation
 
-### Option 1: Using pip (when published)
+The package is not on PyPI yet, so `pip install qontinui-devtools` does not work.
 
 ```bash
-pip install qontinui-devtools
-```
-
-### Option 2: Using Poetry (Recommended)
-
-```bash
-# Add to your project
-poetry add qontinui-devtools --group dev
-
-# Or clone and install from source
-git clone https://github.com/qontinui/qontinui-devtools.git
+# Install from source (the sibling repositories must sit beside this one)
+for repo in qontinui-devtools qontinui qontinui-schemas multistate; do
+  git clone https://github.com/qontinui/$repo.git
+done
 cd qontinui-devtools
 poetry install
-```
-
-### Option 3: From Source
-
-```bash
-git clone https://github.com/qontinui/qontinui-devtools.git
-cd qontinui-devtools
-pip install -e .
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 ```
 
 ## Verify Installation

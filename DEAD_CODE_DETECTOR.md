@@ -1,5 +1,8 @@
 # Dead Code Detector
 
+> **Not on PyPI yet:** `pip install qontinui-devtools` on this page will work only once the
+> package is published. Until then, [install from source](README.md#installation).
+
 ## Overview
 
 The Dead Code Detector is a static analysis tool that identifies unused code in Python projects. It helps reduce code clutter, improve maintainability, and make codebases cleaner by finding:

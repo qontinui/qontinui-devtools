@@ -1,5 +1,8 @@
 # Type Hint Analyzer - Quick Start Guide
 
+> **Not on PyPI yet:** `pip install qontinui-devtools` on this page will work only once the
+> package is published. Until then, [install from source](../README.md#installation).
+
 ## Installation
 
 The Type Hint Analyzer is included in qontinui-devtools. No additional installation required.

@@ -1,5 +1,8 @@
 # CI/CD Quick Start Guide
 
+> **Not on PyPI yet:** `pip install qontinui-devtools` on this page will work only once the
+> package is published. Until then, [install from source](../../README.md#installation).
+
 Get qontinui-devtools running in your CI/CD pipeline in under 5 minutes!
 
 ## Choose Your Platform
