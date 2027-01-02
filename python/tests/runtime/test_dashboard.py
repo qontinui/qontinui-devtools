@@ -180,6 +180,7 @@ class TestMetricsCollector:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test the window, with 10 actions in each of 200 seconds."""
+        now = 7.0
         clock = SimpleNamespace(time=time.time, monotonic=lambda: now)
         monkeypatch.setattr(metrics_collector, "time", clock)
         collector = MetricsCollector(history_size=5)

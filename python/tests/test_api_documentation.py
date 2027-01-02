@@ -63,14 +63,16 @@ def parameters(function: Function) -> dict[str, tuple[str | None, str | None]]:
     """Get the annotation and the default of each parameter."""
     arguments = function.args
     names = [*arguments.posonlyargs, *arguments.args]
-    defaults = [None] * (len(names) - len(arguments.defaults)) + arguments.defaults
-    pairs = [*zip(names, defaults, strict=True)]
+    missing = [None] * (len(names) - len(arguments.defaults))
+    pairs: list[tuple[ast.arg, ast.expr | None]] = [
+        *zip(names, [*missing, *arguments.defaults], strict=True)
+    ]
     pairs += zip(arguments.kwonlyargs, arguments.kw_defaults, strict=True)
     pairs += [(a, None) for a in (arguments.vararg, arguments.kwarg) if a]
     return {
         a.arg: (
-            a.annotation and ast.unparse(a.annotation),
-            default and ast.unparse(default),
+            ast.unparse(a.annotation) if a.annotation else None,
+            ast.unparse(default) if default else None,
         )
         for a, default in pairs
         if a.arg != "self"
@@ -148,8 +150,8 @@ def examples() -> list[Any]:
     for document, text in parts:
         for match in re.finditer(r"(?ms)^```python\n(.*?)^```$", text):
             if not match[1].startswith("@dataclass"):
-                heading = re.findall(r"(?m)^### (.+)$", text[: match.start()])
-                name = heading[-1] if heading else "API Usage"
+                headings = re.findall(r"(?m)^### (.+)$", text[: match.start()])
+                name = headings[-1] if headings else "API Usage"
                 found.append(pytest.param(match[1], id=f"{document}-{name}"))
     return found
 

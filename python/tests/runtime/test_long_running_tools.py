@@ -506,9 +506,10 @@ def test_stop_async_ends_a_run_whose_loop_has_ended_during_a_stop() -> None:
         return used
 
     _used = asyncio.run(run())
-    assert server._state == "stopping"
+    states = [server._state]
     asyncio.run(asyncio.wait_for(server.stop_async(), LIMIT))
-    assert server._state == "stopped"
+    states.append(server._state)
+    assert states == ["stopping", "stopped"]
     assert not server.collector._running
 
 

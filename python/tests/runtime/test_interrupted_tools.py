@@ -248,7 +248,8 @@ def test_metrics_can_be_read_at_any_line_of_reading_them(samples: int) -> None:
 
         arm(get)
         get()
-        expected = [{"number": number} for number in range(samples)] or [None, None]
+        expected: list[Any] = [{"number": number} for number in range(samples)]
+        expected = expected or [None, None]
         assert sorted(read, key=str) == expected[: len(read)]
 
     interrupt_everywhere(check, at_least=2)
