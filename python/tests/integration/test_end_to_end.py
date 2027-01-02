@@ -1,742 +1,458 @@
-"""End-to-end integration tests for Phase 3 runtime monitoring.
+"""End-to-end tests: from the code or the script of a user to the report.
 
-This module tests complete workflows from start to finish:
-- Analyze codebase + profile execution + generate report
-- CLI commands end-to-end
-- Full monitoring lifecycle
-- Report generation with all data
+This module tests complete workflows:
+- analyze a project, run it under the runtime tools, and report both
+- the commands of qontinui-devtools, run on one sample script
+- the reports that the tools write
 """
 
-# mypy: disable-error-code="call-arg,index,attr-defined"
-
 import json
+import os
+import re
+import signal
+import subprocess
 import sys
-import time
+import threading
+from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
+from click.testing import CliRunner, Result
+from qontinui_devtools.devtools_cli import main
+from qontinui_devtools.reporting import (
+    HTMLReportGenerator,
+    ReportAggregator,
+    ReportData,
+    ReportSection,
+    create_bar_chart,
+)
+from qontinui_devtools.runtime import (
+    ActionProfiler,
+    EventTracer,
+    MemoryProfiler,
+    calculate_action_type_metrics,
+    export_timeline_html,
+    generate_html_report,
+    generate_latency_report,
+    load_traces,
+)
 
-# Mock implementations for CLI testing
+from .helpers import (
+    PATIENCE,
+    operations,
+    profiler_in_session,
+    trace_operation,
+    view,
+    wait_until,
+)
 
-
-class ActionProfiler:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.profiles: list[Any] = []
-
-    def start(self) -> None:
-        self.is_running = True
-
-    def stop(self) -> None:
-        self.is_running = False
-
-    def profile(self, func: Any) -> Any:
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            start = time.perf_counter()
-            result = func(*args, **kwargs)
-            duration = time.perf_counter() - start
-            self.profiles.append(
-                {
-                    "function": func.__name__,
-                    "duration": duration,
-                    "timestamp": time.time(),
-                }
-            )
-            return result
-
-        return wrapper
-
-    def get_profile_data(self) -> Any:
-        return {
-            "profiles": self.profiles,
-            "total_calls": len(self.profiles),
-            "total_time": sum(p["duration"] for p in self.profiles),
-        }
-
-    def export(self, output_path: Any, format: Any = "json") -> None:
-        with open(output_path, "w") as f:
-            json.dump(self.get_profile_data(), f, indent=2)
+pytestmark = [pytest.mark.integration, pytest.mark.e2e]
 
 
-class EventTracer:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.events: list[Any] = []
-
-    def start(self) -> None:
-        self.is_running = True
-
-    def stop(self) -> None:
-        self.is_running = False
-
-    def trace_event(self, event_type: Any, data: Any) -> None:
-        if self.is_running:
-            self.events.append(
-                {"type": event_type, "data": data, "timestamp": time.time()}
-            )
-
-    def get_events(self, event_type: Any = None) -> Any:
-        if event_type:
-            return [e for e in self.events if e["type"] == event_type]
-        return self.events
-
-    def export(self, output_path: Any, format: Any = "json") -> None:
-        with open(output_path, "w") as f:
-            json.dump(self.events, f, indent=2)
-
-
-class MemoryProfiler:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.snapshots: list[Any] = []
-
-    def start(self) -> None:
-        self.is_running = True
-        self._take_snapshot()
-
-    def stop(self) -> None:
-        self.is_running = False
-        self._take_snapshot()
-
-    def _take_snapshot(self) -> None:
-        import sys
-
-        self.snapshots.append(
-            {
-                "timestamp": time.time(),
-                "memory_mb": sys.getsizeof(self.snapshots) / (1024 * 1024),
-            }
-        )
-
-    def get_memory_usage(self) -> Any:
-        if not self.snapshots:
-            return {"current_mb": 0, "peak_mb": 0}
-        current = self.snapshots[-1]["memory_mb"]
-        peak = max(s["memory_mb"] for s in self.snapshots)
-        return {"current_mb": current, "peak_mb": peak}
-
-    def export(self, output_path: Any, format: Any = "json") -> None:
-        with open(output_path, "w") as f:
-            json.dump(self.snapshots, f, indent=2)
-
-
-class PerformanceDashboard:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.metrics: dict[Any, Any] = {}
-
-    def start(self) -> None:
-        self.is_running = True
-
-    def stop(self) -> None:
-        self.is_running = False
-
-    def update_metrics(self, metrics: Any) -> None:
-        self.metrics.update(metrics)
-
-    def get_metrics(self) -> Any:
-        return self.metrics
-
-
-class RuntimeReportGenerator:
-    """Mock Runtime Report Generator."""
+class _Texts(HTMLParser):
+    """Collects what a reader of a page sees, without scripts and styles."""
 
     def __init__(self) -> None:
-        pass
+        super().__init__()
+        self.found: list[str] = []
+        self._hidden = False
 
-    def generate_report(
-        self,
-        profiler_data: dict[str, Any],
-        event_data: list[dict[str, Any]],
-        memory_data: dict[str, Any],
-        output_path: Path,
-    ) -> None:
-        """Generate comprehensive runtime monitoring report."""
-        report = {
-            "timestamp": time.time(),
-            "profiler": profiler_data,
-            "events": event_data,
-            "memory": memory_data,
-            "summary": {
-                "total_calls": profiler_data.get("total_calls", 0),
-                "total_events": len(event_data),
-                "peak_memory_mb": memory_data.get("peak_mb", 0),
-            },
-        }
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        self._hidden = tag in ("script", "style")
 
-        if output_path.suffix == ".json":
-            with open(output_path, "w") as f:
-                json.dump(report, f, indent=2)
-        elif output_path.suffix == ".html":
-            self._generate_html_report(report, output_path)
+    def handle_endtag(self, tag: str) -> None:
+        self._hidden = False
 
-    def _generate_html_report(self, report: dict[str, Any], output_path: Path) -> None:
-        """Generate HTML report."""
-        html_content = f"""
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Runtime Monitoring Report</title>
-    <style>
-        body {{ font-family: Arial, sans-serif; margin: 20px; }}
-        h1 {{ color: #333; }}
-        .metric {{ margin: 10px 0; }}
-        .data {{ background: #f5f5f5; padding: 10px; border-radius: 4px; }}
-    </style>
-</head>
-<body>
-    <h1>Runtime Monitoring Report</h1>
-    <div class="metric">
-        <strong>Total Function Calls:</strong>
-        {report["summary"]["total_calls"]}
-    </div>
-    <div class="metric">
-        <strong>Total Events:</strong>
-        {report["summary"]["total_events"]}
-    </div>
-    <div class="metric">
-        <strong>Peak Memory (MB):</strong>
-        {report["summary"]["peak_memory_mb"]:.2f}
-    </div>
-    <div class="data">
-        <h2>Full Report Data</h2>
-        <pre>{json.dumps(report, indent=2)}</pre>
-    </div>
-</body>
-</html>
-"""
-        with open(output_path, "w") as f:
-            f.write(html_content)
+    def handle_data(self, data: str) -> None:
+        if data.strip() and not self._hidden:
+            self.found.append(data.strip())
 
 
-@pytest.mark.integration
-@pytest.mark.e2e
+def shown_in(page: Path) -> dict[str, str]:
+    """Get the text that follows each text of a page, so a label gives its value."""
+    parser = _Texts()
+    parser.feed(page.read_text(encoding="utf-8"))
+    following: dict[str, str] = {}
+    for text, after in zip(parser.found, parser.found[1:], strict=False):
+        following.setdefault(text, after)
+    return following
+
+
+def runtime_section(
+    profiler: ActionProfiler, tracer: EventTracer, memory: MemoryProfiler | None = None
+) -> ReportSection:
+    """Put the figures of the runtime tools into a section of the report."""
+    actions = profiler.get_summary()
+    flow = tracer.analyze_flow()
+    metrics = {
+        "profiled_actions": actions["total_actions"],
+        "failed_actions": actions["failed_actions"],
+        "traced_events": flow.total_events,
+        "completed_events": flow.completed_events,
+    }
+    if memory is not None:
+        metrics["peak_memory_mb"] = memory.get_memory_usage()["peak_mb"]
+    return ReportSection(
+        id="runtime",
+        title="Runtime Monitoring",
+        content="<p>Measured while the project ran.</p>",
+        severity="error" if actions["failed_actions"] else "info",
+        metrics=metrics,
+    )
+
+
 class TestFullMonitoringWorkflow:
-    """Test complete monitoring workflow from start to finish."""
+    """Test complete monitoring workflows from start to finish."""
 
+    @pytest.mark.usefixtures("light_heap")
     def test_analyze_profile_report_workflow(
         self,
-        sample_qontinui_project: Any,
-        temp_test_dir: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
+        sample_qontinui_project: Path,
+        temp_test_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Test full workflow: analyze + profile + generate report."""
-        # Step 1: Initialize monitoring tools
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
+        """Test that one report holds the analysis of a project and its run."""
+        report = ReportAggregator(str(sample_qontinui_project)).run_all_analyses()
 
-        # Step 2: Start monitoring
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False)
+        monkeypatch.syspath_prepend(str(sample_qontinui_project))
+        modules = ("main", "actions", "actions.action_a", "actions.action_b")
+        for name in (*modules, "utils", "utils.helper"):
+            # Restores what was there, and removes what the project imports
+            monkeypatch.setitem(sys.modules, name, None)  # type: ignore[arg-type]
+            del sys.modules[name]
 
-        tracer.trace_event("workflow_start", {"project": str(sample_qontinui_project)})
+        memory.start()
+        from main import main as run_project  # type: ignore[import-not-found]
 
-        # Step 3: Execute project code
-        sys.path.insert(0, str(sample_qontinui_project))
-        try:
-            import main  # type: ignore[import-not-found]
+        with profiler.profile_action("project", "main") as profile:
+            tracer.start_trace("main", "project")
+            results = run_project()
+            tracer.checkpoint("main", "done", {"actions": len(results)})
+            tracer.complete_trace("main")
+        memory.stop()
+        assert [result["action"] for result in results] == ["A", "B"]
+        assert profile.duration >= 0.01 + 0.02
 
-            @profiler.profile
-            def execute_main() -> Any:
-                tracer.trace_event("main_start", {})
-                result = main.main()
-                tracer.trace_event("main_end", {"result": str(result)})
-                return result
+        report.add_section(runtime_section(profiler, tracer, memory))
+        page = temp_test_dir / "reports" / "workflow.html"
+        HTMLReportGenerator().generate(report, str(page))
 
-            result = execute_main()
-            assert result is not None
-
-        finally:
-            sys.path.remove(str(sample_qontinui_project))
-
-        tracer.trace_event("workflow_end", {})
-
-        # Step 4: Stop monitoring
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Step 5: Generate report
-        report_generator = RuntimeReportGenerator()
-        report_path = temp_test_dir / "workflow_report.html"
-
-        report_generator.generate_report(
-            profiler_data=profiler.get_profile_data(),
-            event_data=tracer.get_events(),
-            memory_data=mem_profiler.get_memory_usage(),
-            output_path=report_path,
-        )
-
-        # Verify report was generated
-        assert report_path.exists()
-        assert report_path.stat().st_size > 0
-
-        # Verify report content
-        with open(report_path) as f:
-            content = f.read()
-            assert "Runtime Monitoring Report" in content
-            assert "Total Function Calls" in content
-            assert "Total Events" in content
+        shown = shown_in(page)
+        # main, two actions, the helper, and two __init__ files
+        assert shown["Files Analyzed"] == "6"
+        assert shown["Circular Dependencies"] == "0"
+        assert shown["Race Conditions"] == "0"
+        assert shown["Profiled Actions"] == "1"
+        assert shown["Completed Events"] == "1"
+        assert shown["Peak Memory Mb"] == str(memory.get_memory_usage()["peak_mb"])
 
     def test_incremental_monitoring_workflow(
-        self,
-        sample_action_instance: Any,
-        temp_test_dir: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
+        self, sample_action_instance: Any, temp_test_dir: Path
     ) -> None:
-        """Test workflow with incremental monitoring and checkpoints."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
+        """Test that exports during a session hold what was recorded until then."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        tracer.start_trace("session", "workflow")
+        counts = {"warmup": 2, "main": 10, "cooldown": 2}
 
-        # Checkpoint 1: Initial state
-        profiler.start()
-        tracer.start()
-        tracer.trace_event("checkpoint", {"id": 1, "description": "Start"})
+        exports: list[Any] = []
+        for phase, iterations in counts.items():
+            with profiler.profile_action(phase):
+                sample_action_instance.execute(iterations)
+            tracer.checkpoint("session", phase, {"done": sample_action_instance.counter})
+            file = temp_test_dir / f"after_{phase}.json"
+            profiler.export_to_json(str(file))
+            exports.append(json.loads(file.read_text()))
 
-        # Phase 1: Warm-up
-        @profiler.profile
-        def warmup() -> Any:
-            tracer.trace_event("phase", {"name": "warmup"})
-            return sample_action_instance.execute(iterations=2)
-
-        warmup()
-        checkpoint1_path = temp_test_dir / "checkpoint1.json"
-        profiler.export(checkpoint1_path)
-
-        # Checkpoint 2: After warm-up
-        tracer.trace_event("checkpoint", {"id": 2, "description": "After warmup"})
-
-        # Phase 2: Main execution
-        @profiler.profile
-        def main_execution() -> Any:
-            tracer.trace_event("phase", {"name": "main"})
-            return sample_action_instance.execute(iterations=10)
-
-        main_execution()
-        checkpoint2_path = temp_test_dir / "checkpoint2.json"
-        profiler.export(checkpoint2_path)
-
-        # Checkpoint 3: After main execution
-        tracer.trace_event("checkpoint", {"id": 3, "description": "After main"})
-
-        # Phase 3: Cool-down
-        @profiler.profile
-        def cooldown() -> Any:
-            tracer.trace_event("phase", {"name": "cooldown"})
-            return sample_action_instance.execute(iterations=2)
-
-        cooldown()
-
-        tracer.stop()
-        profiler.stop()
-
-        # Verify all checkpoints exist
-        assert checkpoint1_path.exists()
-        assert checkpoint2_path.exists()
-
-        # Verify progression
-        with open(checkpoint1_path) as f:
-            data1 = json.load(f)
-        with open(checkpoint2_path) as f:
-            data2 = json.load(f)
-
-        assert data2["total_calls"] > data1["total_calls"]
-
-        # Verify checkpoint events
-        checkpoint_events = tracer.get_events("checkpoint")
-        assert len(checkpoint_events) == 3
+        types = [[p["action_type"] for p in export["profiles"]] for export in exports]
+        assert types == [["warmup"], ["warmup", "main"], ["warmup", "main", "cooldown"]]
+        assert [e["summary"]["total_actions"] for e in exports] == [1, 2, 3]
+        assert len({export["session_id"] for export in exports}) == 1
+        # What was exported does not change afterwards
+        assert exports[2]["profiles"][:2] == exports[1]["profiles"]
+        trace = tracer.complete_trace("session")
+        done = [cp.metadata["done"] for cp in trace.checkpoints[1:]]
+        assert done == [2, 12, 14]
 
     def test_multi_action_monitoring_workflow(
         self,
         sample_action_instance: Any,
         memory_intensive_action: Any,
         concurrent_action: Any,
-        temp_test_dir: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
+        temp_test_dir: Path,
     ) -> None:
-        """Test monitoring workflow with multiple different actions."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
+        """Test that the report compares the types of actions of a run."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        actions = {
+            "normal": lambda: sample_action_instance.execute(iterations=5),
+            "memory": lambda: memory_intensive_action.execute(size_mb=10),
+            "concurrent": lambda: concurrent_action.execute_threaded(0, iterations=5),
+        }
+        for repetition in range(2):
+            for name, execute in actions.items():
+                event_id = f"{name}_{repetition}"
+                with profiler.profile_action(name, event_id):
+                    tracer.start_trace(event_id, name)
+                    execute()
+                    tracer.complete_trace(event_id)
 
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
+        types = calculate_action_type_metrics(profiler.end_session().profiles)
+        assert {name: m.total_actions for name, m in types.items()} == dict.fromkeys(
+            actions, 2
+        )
+        assert types["normal"].min_duration >= 0.029 + 5 * 0.01
+        # The first list is released only when the second one exists
+        assert types["memory"].total_memory_delta > 10 * 1024 * 1024
+        assert types["memory"].total_memory_delta > types["normal"].total_memory_delta
 
-        # Action 1: Normal execution
-        @profiler.profile
-        def action1() -> Any:
-            tracer.trace_event("action", {"name": "normal", "phase": "start"})
-            result = sample_action_instance.execute(iterations=5)
-            tracer.trace_event("action", {"name": "normal", "phase": "end"})
-            return result
-
-        action1()
-
-        # Action 2: Memory intensive
-        @profiler.profile
-        def action2() -> Any:
-            tracer.trace_event("action", {"name": "memory", "phase": "start"})
-            result = memory_intensive_action.execute(size_mb=5)
-            tracer.trace_event(
-                "action",
-                {
-                    "name": "memory",
-                    "phase": "end",
-                    "memory": mem_profiler.get_memory_usage(),
-                },
+        durations = [m.avg_duration for m in types.values()]
+        report = ReportData("sample", datetime.now(UTC))
+        report.add_section(
+            ReportSection(
+                id="actions",
+                title="Action Types",
+                content="",
+                severity="info",
+                metrics={f"{name}_actions": m.total_actions for name, m in types.items()},
+                chart_data=create_bar_chart(list(types), durations, "Seconds"),
             )
-            return result
-
-        action2()
-
-        # Action 3: Concurrent
-        @profiler.profile
-        def action3() -> Any:
-            tracer.trace_event("action", {"name": "concurrent", "phase": "start"})
-            result = concurrent_action.execute_threaded(0, iterations=5)
-            tracer.trace_event("action", {"name": "concurrent", "phase": "end"})
-            return result
-
-        action3()
-
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Generate comprehensive report
-        report_generator = RuntimeReportGenerator()
-        report_path = temp_test_dir / "multi_action_report.json"
-
-        report_generator.generate_report(
-            profiler_data=profiler.get_profile_data(),
-            event_data=tracer.get_events(),
-            memory_data=mem_profiler.get_memory_usage(),
-            output_path=report_path,
         )
+        page = temp_test_dir / "actions.html"
+        HTMLReportGenerator().generate(report, str(page))
 
-        # Verify report
-        assert report_path.exists()
-        with open(report_path) as f:
-            report = json.load(f)
-
-        assert report["summary"]["total_calls"] >= 3
-        assert len(report["events"]) >= 6  # At least start/end for each action
-
-        # Verify action events
-        action_events = [e for e in report["events"] if e["type"] == "action"]
-        action_names = {e["data"]["name"] for e in action_events}
-        assert action_names == {"normal", "memory", "concurrent"}
+        shown = shown_in(page)
+        assert shown["Normal Actions"] == "2"
+        assert shown["Memory Actions"] == "2"
+        assert shown["Concurrent Actions"] == "2"
+        chart = re.search(r"new Chart\(actionsCtx, (.*)\);", page.read_text("utf-8"))
+        assert chart is not None
+        data = json.loads(chart[1])["data"]
+        assert data["labels"] == ["normal", "memory", "concurrent"]
+        assert data["datasets"][0]["data"] == durations
 
 
-@pytest.mark.integration
-@pytest.mark.e2e
+# A script runs in a new process that imports the package. That takes 5 s of CPU, which
+# is more than the usual limit allows for on a busy machine.
+@pytest.mark.timeout(400)
 class TestCLIEndToEnd:
-    """Test CLI commands end-to-end."""
+    """Test the commands on the sample script, which performs the sample action."""
 
-    def test_runtime_profile_command(
-        self, sample_qontinui_project: Any, temp_test_dir: Any
+    @staticmethod
+    def _run(*command: str) -> Result:
+        return CliRunner().invoke(main, command, catch_exceptions=False)
+
+    def test_profile_action_command(
+        self, sample_workflow: Path, temp_test_dir: Path
     ) -> None:
-        """Test 'qontinui-devtools runtime profile' CLI command."""
-        # This test would run the actual CLI command
-        # For now, we'll simulate it
-        output_file = temp_test_dir / "profile_output.json"
+        """Test that 'profile action' saves and shows the operations of a script."""
+        output = temp_test_dir / "profile.json"
+        script = str(sample_workflow)
+        result = self._run("profile", "action", script, "--output", str(output), "7")
 
-        # Simulate CLI execution
-        profiler = ActionProfiler()
-        profiler.start()
+        assert result.exit_code == 0, result.output
+        profiles = json.loads(output.read_text())["profiles"]
+        assert [p["action_id"] for p in profiles] == [f"operation_{i}" for i in range(7)]
+        assert [list(p["phases"]) for p in profiles] == [[k] for k in operations(7)]
+        # The rows of the table of phases: the count, then the given duration
+        rows = re.findall(r"(\w+) +│ +(\d+) +│ +([\d.]+m?s)", result.output)
+        assert ("screen_capture", "3", "500.0ms") in rows
+        assert ("pattern_match", "2", "1.500s") in rows
+        assert ("input", "2", "250.0ms") in rows
 
-        # Simulate running the project
-        time.sleep(0.1)  # Simulate work
-
-        profiler.stop()
-        profiler.export(output_file)
-
-        # Verify output
-        assert output_file.exists()
-        with open(output_file) as f:
-            data = json.load(f)
-        assert "total_calls" in data
-
-    def test_runtime_trace_command(
-        self, sample_qontinui_project: Any, temp_test_dir: Any
+    def test_trace_events_command(
+        self, sample_workflow: Path, temp_test_dir: Path
     ) -> None:
-        """Test 'qontinui-devtools runtime trace' CLI command."""
-        output_file = temp_test_dir / "trace_output.json"
+        """Test that 'trace events' saves the events of a script, and their order."""
+        output = temp_test_dir / "events.json"
+        script = str(sample_workflow)
+        result = self._run("trace", "events", script, "--output", str(output), "6")
 
-        # Simulate CLI execution
-        tracer = EventTracer()
-        tracer.start()
+        assert result.exit_code == 0, result.output
+        traces = load_traces(str(output))
+        assert [t.event_id for t in traces] == [f"operation_{i}" for i in range(6)]
+        assert [t.checkpoints[1].name for t in traces] == operations(6)
+        assert all(t.completed for t in traces)
+        assert "Completed: 6" in result.output
+        assert "Bottleneck: trace_start -> pattern_match" in result.output
 
-        # Simulate events
-        tracer.trace_event("test", {"data": "value"})
-        time.sleep(0.1)
-
-        tracer.stop()
-        tracer.export(output_file)
-
-        # Verify output
-        assert output_file.exists()
-        with open(output_file) as f:
-            events = json.load(f)
-        assert len(events) > 0
-
-    def test_runtime_monitor_command(
-        self, sample_qontinui_project: Any, temp_test_dir: Any
+    def test_trace_report_command(
+        self, sample_workflow: Path, temp_test_dir: Path
     ) -> None:
-        """Test 'qontinui-devtools runtime monitor' CLI command."""
-        # This would start all monitoring tools
-        profiler = ActionProfiler()
-        tracer = EventTracer()
-        mem_profiler = MemoryProfiler()
-
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-
-        # Simulate monitored execution
-        time.sleep(0.1)
-
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Export all data
-        profiler.export(temp_test_dir / "profile.json")
-        tracer.export(temp_test_dir / "events.json")
-        mem_profiler.export(temp_test_dir / "memory.json")
-
-        # Verify all outputs
-        assert (temp_test_dir / "profile.json").exists()
-        assert (temp_test_dir / "events.json").exists()
-        assert (temp_test_dir / "memory.json").exists()
-
-    def test_runtime_report_command(
-        self, sample_qontinui_project: Any, temp_test_dir: Any
-    ) -> None:
-        """Test 'qontinui-devtools runtime report' CLI command."""
-        # Generate sample data
-        profiler = ActionProfiler()
-        tracer = EventTracer()
-        mem_profiler = MemoryProfiler()
-
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-
-        tracer.trace_event("test", {})
-        time.sleep(0.1)
-
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Generate report
-        report_generator = RuntimeReportGenerator()
-        report_path = temp_test_dir / "runtime_report.html"
-
-        report_generator.generate_report(
-            profiler_data=profiler.get_profile_data(),
-            event_data=tracer.get_events(),
-            memory_data=mem_profiler.get_memory_usage(),
-            output_path=report_path,
+        """Test that 'trace report' reads what 'trace events' wrote."""
+        events = str(temp_test_dir / "events.json")
+        report = temp_test_dir / "report.txt"
+        traced = self._run(
+            "trace", "events", str(sample_workflow), "--output", events, "4"
         )
+        assert traced.exit_code == 0, traced.output
+        result = self._run("trace", "report", events, "--output", str(report))
 
-        # Verify report
-        assert report_path.exists()
-        assert report_path.stat().st_size > 0
+        assert result.exit_code == 0, result.output
+        text = report.read_text(encoding="utf-8")
+        assert "Total Events: 4" in text
+        assert "Bottleneck Stage: trace_start -> pattern_match" in text
+        stages = re.findall(
+            r"^trace_start -> (\w+)\n-+\n  Count:  (\d+)\n  Mean:   ([\d.]+)ms",
+            text,
+            re.MULTILINE,
+        )
+        assert stages == [
+            ("pattern_match", "1", "1500.00"),
+            ("screen_capture", "2", "500.00"),
+            ("input", "1", "250.00"),
+        ]
+
+    @pytest.mark.skipif(os.name != "posix", reason="Ctrl+C is sent as a signal")
+    def test_dashboard_command(self) -> None:
+        """Test that 'dashboard' shows this process until Ctrl+C."""
+        process = psutil.Process()
+
+        def listening() -> set[int]:
+            return {
+                connection.laddr.port
+                for connection in process.connections("tcp")
+                if connection.status == psutil.CONN_LISTEN
+            }
+
+        before = listening()
+        seen: list[dict[str, Any]] = []
+        errors: list[BaseException] = []
+        ended = threading.Event()
+
+        def watch() -> None:
+            try:
+                wait_until(lambda: listening() - before, "open port")
+                url = f"http://127.0.0.1:{(listening() - before).pop()}"
+                seen.append(view(url))
+                with subprocess.Popen(
+                    [sys.executable, "-c", "input()"], stdin=subprocess.PIPE
+                ) as child:
+                    seen.append(view(url))
+                    child.communicate()
+            except BaseException as e:
+                errors.append(e)
+            if not ended.is_set():  # The signal is for the command, not for pytest
+                os.kill(os.getpid(), signal.SIGINT)
+
+        # A shell starts a background command with Ctrl+C ignored, and pytest may be one
+        handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+        viewer = threading.Thread(target=watch, daemon=True)
+        viewer.start()
+        arguments = ("--host", "127.0.0.1", "--port", "0", "--interval", "0.01")
+        try:
+            result = self._run("dashboard", *arguments)
+            ended.set()
+        finally:
+            signal.signal(signal.SIGINT, handler)
+        viewer.join(PATIENCE)
+
+        assert errors == []
+        assert result.exit_code == 0, result.output
+        assert listening() == before
+        alone, with_child = (metrics["system"] for metrics in seen)
+        assert with_child["process_count"] == alone["process_count"] + 1
+        assert alone["thread_count"] >= 3  # This one, the viewer, and the collector
 
 
-@pytest.mark.integration
-@pytest.mark.e2e
 class TestReportGeneration:
-    """Test comprehensive report generation with all data."""
+    """Test the HTML reports of the runtime data."""
 
-    def test_generate_json_report(
-        self,
-        sample_action_instance: Any,
-        temp_test_dir: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-    ) -> None:
-        """Test JSON report generation with all monitoring data."""
-        # Collect data
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-
-        @profiler.profile
-        def execute() -> Any:
-            tracer.trace_event("execution", {"type": "start"})
-            result = sample_action_instance.execute(iterations=10)
-            tracer.trace_event("execution", {"type": "end"})
-            return result
-
-        execute()
-
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Generate report
-        report_generator = RuntimeReportGenerator()
-        report_path = temp_test_dir / "report.json"
-
-        report_generator.generate_report(
-            profiler_data=profiler.get_profile_data(),
-            event_data=tracer.get_events(),
-            memory_data=mem_profiler.get_memory_usage(),
-            output_path=report_path,
-        )
-
-        # Verify report structure
-        assert report_path.exists()
-        with open(report_path) as f:
-            report = json.load(f)
-
-        assert "timestamp" in report
-        assert "profiler" in report
-        assert "events" in report
-        assert "memory" in report
-        assert "summary" in report
-
-        # Verify summary
-        summary = report["summary"]
-        assert summary["total_calls"] > 0
-        assert summary["total_events"] > 0
-        assert summary["peak_memory_mb"] >= 0
-
+    @pytest.mark.usefixtures("light_heap")
     def test_generate_html_report(
-        self,
-        sample_action_instance: Any,
-        temp_test_dir: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
+        self, sample_action_instance: Any, temp_test_dir: Path
     ) -> None:
-        """Test HTML report generation with all monitoring data."""
-        # Collect data
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
+        """Test that the pages of the tracer and the memory profiler show one run."""
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False)
+        memory.start()
+        for number in range(6):
+            trace_operation(tracer, f"event_{number}", sample_action_instance, number)
+        memory.take_snapshot()
+        memory.stop()
 
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
+        timeline = temp_test_dir / "timeline.html"
+        usage = temp_test_dir / "memory.html"
+        export_timeline_html(tracer.get_all_traces(), str(timeline))
+        generate_html_report(memory.snapshots, memory.detect_leaks(), str(usage))
 
-        @profiler.profile
-        def execute() -> Any:
-            tracer.trace_event("test", {})
-            return sample_action_instance.execute(iterations=5)
-
-        execute()
-
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Generate HTML report
-        report_generator = RuntimeReportGenerator()
-        report_path = temp_test_dir / "report.html"
-
-        report_generator.generate_report(
-            profiler_data=profiler.get_profile_data(),
-            event_data=tracer.get_events(),
-            memory_data=mem_profiler.get_memory_usage(),
-            output_path=report_path,
+        events = embedded_events(timeline)
+        assert [e["event_id"] for e in events] == [f"event_{i}" for i in range(6)]
+        assert [e["checkpoints"][1]["name"] for e in events] == operations(6)
+        shown = shown_in(usage)
+        assert shown["Snapshots"] == "2"
+        assert shown["Final Memory"] == f"{memory.snapshots[1].total_mb:.1f} MB"
+        # The change in the number of objects that the tracer created
+        row = re.search(
+            r"<td>EventTrace</td>\s*<td>0</td>\s*<td>(\d+)</td>", usage.read_text("utf-8")
         )
+        assert row is not None and row[1] == "6"
 
-        # Verify HTML report
-        assert report_path.exists()
-        with open(report_path) as f:
-            html = f.read()
+    def test_report_with_empty_data(self, temp_test_dir: Path) -> None:
+        """Test that a run in which nothing was recorded is reported as such."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        report = ReportData("empty", datetime.now(UTC))
+        report.add_section(runtime_section(profiler, tracer))
+        page = temp_test_dir / "empty.html"
+        timeline = temp_test_dir / "timeline.html"
+        HTMLReportGenerator().generate(report, str(page))
+        export_timeline_html(tracer.get_all_traces(), str(timeline))
 
-        # Check HTML structure
-        assert "<!DOCTYPE html>" in html
-        assert "<html>" in html
-        assert "Runtime Monitoring Report" in html
-        assert "Total Function Calls" in html
-        assert "Total Events" in html
-        assert "Peak Memory" in html
-
-    def test_report_with_empty_data(self, temp_test_dir: Any) -> None:
-        """Test report generation with minimal/empty data."""
-        report_generator = RuntimeReportGenerator()
-        report_path = temp_test_dir / "empty_report.json"
-
-        report_generator.generate_report(
-            profiler_data={"profiles": [], "total_calls": 0, "total_time": 0},
-            event_data=[],
-            memory_data={"current_mb": 0, "peak_mb": 0},
-            output_path=report_path,
-        )
-
-        # Verify report was still generated
-        assert report_path.exists()
-        with open(report_path) as f:
-            report = json.load(f)
-
-        assert report["summary"]["total_calls"] == 0
-        assert report["summary"]["total_events"] == 0
+        shown = shown_in(page)
+        assert shown["Profiled Actions"] == "0"
+        assert shown["Traced Events"] == "0"
+        assert shown["Total Issues"] == "0"
+        assert embedded_events(timeline) == []
+        assert generate_latency_report(tracer.get_all_traces()) == "No traces to analyze."
 
     def test_report_with_large_dataset(
-        self,
-        sample_action_instance: Any,
-        temp_test_dir: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
+        self, quick_action: Any, temp_test_dir: Path
     ) -> None:
-        """Test report generation with large amounts of data."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
+        """Test that no event or action is missing from the reports of a large run."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        for number in range(1000):
+            with profiler.profile_action("operation", str(number)):
+                trace_operation(tracer, str(number), quick_action, number)
+        with pytest.raises(RuntimeError):
+            with profiler.profile_action("operation", "failing"):
+                quick_action.execute_with_error()
 
-        profiler.start()
-        tracer.start()
+        report = ReportData("large", datetime.now(UTC))
+        report.add_section(runtime_section(profiler, tracer))
+        page = temp_test_dir / "large.html"
+        timeline = temp_test_dir / "timeline.html"
+        HTMLReportGenerator().generate(report, str(page))
+        export_timeline_html(tracer.get_all_traces(), str(timeline))
 
-        # Generate large dataset
-        @profiler.profile
-        def execute_many() -> None:
-            for i in range(100):
-                tracer.trace_event("iteration", {"index": i})
-                sample_action_instance._process_iteration(i)
+        shown = shown_in(page)
+        assert shown["Profiled Actions"] == "1001"
+        assert shown["Failed Actions"] == "1"
+        assert shown["Traced Events"] == "1000"
+        assert shown["Total Issues"] == "1"
+        assert [e["event_id"] for e in embedded_events(timeline)] == [
+            str(number) for number in range(1000)
+        ]
+        text = generate_latency_report(tracer.get_all_traces())
+        counts = re.findall(r"-> (\w+)\n-+\n  Count:  (\d+)", text)
+        assert dict(counts) == {
+            "screen_capture": "334",
+            "pattern_match": "333",
+            "input": "333",
+        }
 
-        execute_many()
 
-        tracer.stop()
-        profiler.stop()
-
-        # Generate report
-        report_generator = RuntimeReportGenerator()
-        report_path = temp_test_dir / "large_report.json"
-
-        report_generator.generate_report(
-            profiler_data=profiler.get_profile_data(),
-            event_data=tracer.get_events(),
-            memory_data={"current_mb": 50, "peak_mb": 75},
-            output_path=report_path,
-        )
-
-        # Verify report handles large data
-        assert report_path.exists()
-        with open(report_path) as f:
-            report = json.load(f)
-
-        assert report["summary"]["total_events"] >= 100
-        assert len(report["events"]) >= 100
+def embedded_events(timeline: Path) -> list[dict[str, Any]]:
+    """Get the events that the script of a timeline page draws."""
+    page = timeline.read_text(encoding="utf-8")
+    start = re.search(r"const traces = ", page)
+    assert start is not None
+    events: list[dict[str, Any]] = json.JSONDecoder().raw_decode(page, start.end())[0]
+    return events
