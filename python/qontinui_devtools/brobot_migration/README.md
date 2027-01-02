@@ -46,7 +46,7 @@ python -m qontinui_devtools.brobot_migration.cli config --create --output migrat
 python -m qontinui_devtools.brobot_migration.cli config --validate --input migration_config.json
 ```
 
-`--preserve-structure` and `--no-preserve-structure` of `migrate` override the configuration file.
+The command line overrides the configuration file: the source directory of `discover` and `migrate` replaces `source_directories`, the target directory of `migrate` replaces `target_directory`, and `--preserve-structure` and `--no-preserve-structure` replace `preserve_structure`.
 
 `-h` after a command lists its options. `-v`, `-vv` and `-vvv`, before the command, raise the log level; `-vvv` also prints the traceback of a command that fails.
 

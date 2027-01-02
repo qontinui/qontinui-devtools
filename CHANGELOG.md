@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MemoryProfiler.generate_report()` of a profile with a single snapshot
 - `brobot_migration` `migrate --preserve-structure` and `--no-preserve-structure` override
   a `--config` file. Before, they had no effect with one.
+- `brobot_migration` `migrate` with a `--config` file takes the directory structure from
+  the source directory of the command line, as it does without one. Before,
+  `source_directories` of the file decided it, and a Java file outside them that declared
+  no package lost its directories. Paths are now relative to the source of the command
+  line, so a source below the package root no longer gets the package directories.
 - Flame graphs draw each call above its caller, show names such as `<module>` instead of
   writing a broken SVG, and give speedscope the outermost frame first
 - Names of events are shown as text in the HTML timeline. They could run as script.

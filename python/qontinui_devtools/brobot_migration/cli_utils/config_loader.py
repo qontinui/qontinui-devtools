@@ -37,7 +37,14 @@ class ConfigLoader:
         else:
             config = ConfigLoader._create_from_args(args)
 
-        # A flag on the command line overrides the file
+        # The command line overrides the file. The target paths keep the structure
+        # below the source directory, so it has to be the one that is read
+        source = getattr(args, "source", None)
+        if source is not None:
+            config.source_directories = [source]
+        target = getattr(args, "target", None)
+        if target is not None:
+            config.target_directory = target
         preserve_structure = getattr(args, "preserve_structure", None)
         if preserve_structure is not None:
             config.preserve_structure = preserve_structure

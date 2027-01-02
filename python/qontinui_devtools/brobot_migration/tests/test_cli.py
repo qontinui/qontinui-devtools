@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from ..cli import TestMigrationCLI
+from ..cli_utils.config_loader import ConfigLoader
 
 JAVA_TESTS = {
     "CalculatorTest.java": """
@@ -304,6 +305,52 @@ def test_structure_flag_overrides_the_configuration_file(
 
     expected = target / "math" if nested else target
     assert f"-> {expected / 'Calculator_test.py'}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("configured", [[], ["elsewhere"], ["java/math"]])
+def test_command_line_source_overrides_the_configuration_file(
+    cli: TestMigrationCLI,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    configured: list[str],
+) -> None:
+    source = tmp_path / "java"
+    (source / "math").mkdir(parents=True)
+    (source / "math" / "CalculatorTest.java").write_text(
+        "import org.junit.jupiter.api.Test;\nclass CalculatorTest { @Test void adds() {} }\n"
+    )
+    target = tmp_path / "out"
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "source_directories": [str(tmp_path / name) for name in configured],
+                "target_directory": str(tmp_path / "configured_out"),
+            }
+        )
+    )
+
+    command = ["migrate", str(source), str(target), "--dry-run"]
+    assert cli.run(["--config", str(config_file), *command]) == 0
+
+    assert f"-> {target / 'math' / 'Calculator_test.py'}" in capsys.readouterr().out
+
+
+def test_command_line_directories_replace_the_configured_ones(
+    cli: TestMigrationCLI, tmp_path: Path
+) -> None:
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps({"source_directories": ["a"], "target_directory": "b"})
+    )
+    args = cli.parser.parse_args(
+        ["--config", str(config_file), "migrate", "source", "target"]
+    )
+
+    config = ConfigLoader.load_or_create(args)
+
+    assert config.source_directories == [Path("source")]
+    assert config.target_directory == Path("target")
 
 
 def test_unreadable_file_is_reported(
