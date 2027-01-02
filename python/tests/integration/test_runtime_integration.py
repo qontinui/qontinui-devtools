@@ -74,9 +74,9 @@ class TestProfilerEventTracerIntegration:
         with profiler.profile_action("trace", "2000 events") as profile:
             inside = time.process_time()
             for number in range(2000):
-                tracer.start_trace(number, "event")
-                tracer.checkpoint(number, "handled")
-                tracer.complete_trace(number)
+                tracer.start_trace(str(number), "event")
+                tracer.checkpoint(str(number), "handled")
+                tracer.complete_trace(str(number))
             tracing = time.process_time() - inside
         outside = time.process_time() - outside
 
@@ -254,9 +254,9 @@ class TestAllToolsConcurrently:
         with running(DashboardServer("127.0.0.1", 0, collector)) as url:
             for number in range(10):
                 with profiler.profile_action("sample") as profile:
-                    tracer.start_trace(number, "iteration")
+                    tracer.start_trace(str(number), "iteration")
                     sample_action_instance.execute(iterations=3)
-                    tracer.complete_trace(number)
+                    tracer.complete_trace(str(number))
                 report_action(collector, profile)
             shown = view(url)
             wait_until(lambda: len(memory.snapshots) >= 4, "background snapshots")

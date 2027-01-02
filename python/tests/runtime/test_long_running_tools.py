@@ -60,12 +60,11 @@ def test_generated_ids_of_overlapping_actions_differ() -> None:
     assert next_session.action_id == "click_0"
 
 
-def test_failed_action_reports_its_memory() -> None:
+def test_failed_action_reports_its_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     profiler = ActionProfiler()
     readings = iter([100, 250])
-    profiler._process = SimpleNamespace(
-        memory_info=lambda: SimpleNamespace(rss=next(readings))
-    )
+    process = SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=next(readings)))
+    monkeypatch.setattr(profiler, "_process", process)
     profiler.start_session()
     with pytest.raises(ValueError):
         with profiler.profile_action("click"):
@@ -131,10 +130,13 @@ def test_process_count_includes_the_processes_of_a_child(
     monkeypatch.setattr(psutil.Process, "children", search)
     collector = MetricsCollector()
     before = collector.collect_system_metrics().process_count
-    grandchild = "import subprocess, sys; subprocess.run([sys.executable, '-c', {!r}])"
-    wait = "print('up', flush=True); input()"
+    grandchild = "print('up', flush=True); input()"
+    child_code = (
+        "import subprocess, sys\n"
+        f"subprocess.run([sys.executable, '-c', {grandchild!r}])"
+    )
     with subprocess.Popen(
-        [sys.executable, "-c", grandchild.format(wait)],
+        [sys.executable, "-c", child_code],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     ) as child:
@@ -320,7 +322,7 @@ def test_full_tracer_does_not_search_for_the_oldest_event() -> None:
 
     tracer = EventTracer(max_traces=1000)
     tracer._traces = {
-        Id(number): tracer.start_trace(number, "click") for number in range(1000)
+        Id(number): tracer.start_trace(str(number), "click") for number in range(1000)
     }
     reads = 0
     tracer.start_trace("new", "click")
