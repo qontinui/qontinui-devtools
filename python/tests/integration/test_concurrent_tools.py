@@ -1,824 +1,445 @@
-"""Tests for concurrent usage of Phase 3 runtime monitoring tools.
+"""Tests of the runtime tools used from several threads, or several coroutines.
 
-This module tests:
-- Thread-safety of all tools
-- Concurrent tool initialization and shutdown
-- Race conditions in tool interactions
-- Data consistency during concurrent operations
+Where a test needs actions that overlap, a barrier makes them, and not a sleep.
 """
 
-# mypy: disable-error-code="call-arg,index,attr-defined"
-
 import asyncio
+import sys
 import threading
-import time
-from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import ExitStack
 from typing import Any
 
 import pytest
+from qontinui_devtools.runtime import (
+    ActionProfiler,
+    DashboardServer,
+    EventTracer,
+    MemoryProfiler,
+    MetricsCollector,
+)
 
-# Mock implementations
+from .helpers import (
+    PATIENCE,
+    Viewer,
+    operations,
+    profiler_in_session,
+    report_action,
+    run_together,
+    running,
+    trace_operation,
+    view,
+    wait_until,
+)
 
-
-class ActionProfiler:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.profiles: list[Any] = []
-        self._lock = threading.Lock()
-
-    def start(self) -> None:
-        self.is_running = True
-
-    def stop(self) -> None:
-        self.is_running = False
-
-    def profile(self, func: Any) -> Any:
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            start = time.perf_counter()
-            result = func(*args, **kwargs)
-            duration = time.perf_counter() - start
-            with self._lock:
-                self.profiles.append(
-                    {
-                        "function": func.__name__,
-                        "duration": duration,
-                        "thread_id": threading.get_ident(),
-                    }
-                )
-            return result
-
-        return wrapper
-
-    def get_profile_data(self) -> Any:
-        with self._lock:
-            return {
-                "profiles": self.profiles.copy(),
-                "total_calls": len(self.profiles),
-                "total_time": sum(p["duration"] for p in self.profiles),
-            }
+pytestmark = [pytest.mark.integration, pytest.mark.concurrent]
 
 
-class EventTracer:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.events: list[Any] = []
-        self._lock = threading.Lock()
-
-    def start(self) -> None:
-        self.is_running = True
-
-    def stop(self) -> None:
-        self.is_running = False
-
-    def trace_event(self, event_type: Any, data: Any) -> None:
-        if self.is_running:
-            with self._lock:
-                self.events.append(
-                    {
-                        "type": event_type,
-                        "data": data,
-                        "timestamp": time.time(),
-                        "thread_id": threading.get_ident(),
-                    }
-                )
-
-    def get_events(self, event_type: Any = None) -> Any:
-        with self._lock:
-            events = self.events.copy()
-
-        if event_type:
-            return [e for e in events if e["type"] == event_type]
-        return events
+@pytest.fixture
+def frequent_switches() -> Iterator[None]:
+    """Let threads take turns so often that they meet within a critical section."""
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    yield
+    sys.setswitchinterval(interval)
 
 
-class MemoryProfiler:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.snapshots: list[Any] = []
-        self._lock = threading.Lock()
-
-    def start(self) -> None:
-        self.is_running = True
-        self._take_snapshot()
-
-    def stop(self) -> None:
-        self.is_running = False
-        self._take_snapshot()
-
-    def _take_snapshot(self) -> None:
-        import sys
-
-        with self._lock:
-            self.snapshots.append(
-                {
-                    "timestamp": time.time(),
-                    "memory_mb": sys.getsizeof(self.snapshots) / (1024 * 1024),
-                    "thread_id": threading.get_ident(),
-                }
-            )
-
-    def get_memory_usage(self) -> Any:
-        with self._lock:
-            if not self.snapshots:
-                return {"current_mb": 0, "peak_mb": 0}
-            current = self.snapshots[-1]["memory_mb"]
-            peak = max(s["memory_mb"] for s in self.snapshots)
-            return {"current_mb": current, "peak_mb": peak}
-
-
-class PerformanceDashboard:
-    def __init__(self, config: Any = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.metrics: dict[Any, Any] = {}
-        self._lock = threading.Lock()
-
-    def start(self) -> None:
-        self.is_running = True
-
-    def stop(self) -> None:
-        self.is_running = False
-
-    def update_metrics(self, metrics: Any) -> None:
-        with self._lock:
-            self.metrics.update(metrics)
-
-    def get_metrics(self) -> Any:
-        with self._lock:
-            return self.metrics.copy()
-
-
-@pytest.mark.integration
-@pytest.mark.concurrent
 class TestConcurrentToolAccess:
-    """Test concurrent access to monitoring tools."""
+    """Test one tool that several threads use."""
 
-    def test_profiler_thread_safety(
-        self, sample_action_instance: Any, profiler_config: Any
-    ) -> Any:
-        """Test that profiler is thread-safe."""
-        profiler = ActionProfiler(profiler_config)
-        profiler.start()
+    def test_profiler_thread_safety(self, quick_action: Any) -> None:
+        """Test that actions which overlap are all recorded, under different ids."""
+        profiler = profiler_in_session()
+        all_running = threading.Barrier(10)
 
-        @profiler.profile
-        def execute_in_thread(thread_id: int, iterations: int) -> Any:
-            results: list[Any] = []
-            for i in range(iterations):
-                result = sample_action_instance._process_iteration(i)
-                results.append(result)
-            return results
+        def profile(_thread: int) -> None:
+            for number in range(20):
+                with profiler.profile_action("sample"):
+                    quick_action._process_iteration(number)
+                    all_running.wait(PATIENCE)
 
-        # Run multiple threads
-        threads: list[Any] = []
-        num_threads = 10
-        iterations_per_thread = 20
+        run_together(profile, 10)
 
-        for i in range(num_threads):
-            t = threading.Thread(
-                target=execute_in_thread, args=(i, iterations_per_thread)
-            )
-            threads.append(t)
-            t.start()
+        session = profiler.end_session()
+        assert session.summary["successful_actions"] == 200
+        assert {p.action_id for p in session.profiles} == {
+            f"sample_{number}" for number in range(200)
+        }
 
-        for t in threads:
-            t.join()
+    @pytest.mark.usefixtures("frequent_switches")
+    def test_event_tracer_thread_safety(self, quick_action: Any) -> None:
+        """Test that no event of a thread is lost or mixed with another."""
+        tracer = EventTracer(max_traces=1000)
+        for number in range(1000):  # Each new event replaces one of these
+            tracer.start_trace(f"old:{number}", "old")
 
-        profiler.stop()
+        def trace(thread: int) -> int:
+            for number in range(100):
+                trace_operation(tracer, f"{thread}:{number}", quick_action, number)
+            return threading.get_ident()
 
-        # Verify data integrity
-        profile_data = profiler.get_profile_data()
-        assert profile_data["total_calls"] == num_threads
+        threads = run_together(trace, 10)
 
-        # Verify all threads are represented
-        thread_ids = {p["thread_id"] for p in profile_data["profiles"]}
-        assert len(thread_ids) == num_threads
+        flow = tracer.analyze_flow()
+        assert (flow.total_events, flow.completed_events) == (1000, 1000)
+        kinds = operations(100)
+        for thread, ident in enumerate(threads):
+            for number, kind in enumerate(kinds):
+                event = tracer.get_trace(f"{thread}:{number}")
+                assert event is not None
+                assert [(cp.name, cp.thread_id) for cp in event.checkpoints] == [
+                    ("trace_start", ident),
+                    (kind, ident),
+                ]
 
-    def test_event_tracer_thread_safety(self, event_tracer_config: Any) -> None:
-        """Test that event tracer is thread-safe."""
-        tracer = EventTracer(event_tracer_config)
-        tracer.start()
+    @pytest.mark.usefixtures("light_heap")
+    def test_memory_profiler_thread_safety(self) -> None:
+        """Test that threads, and the background, can take snapshots of busy tools."""
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.01)
+        memory.start()
 
-        def trace_events(thread_id: int, count: int) -> None:
-            for i in range(count):
-                tracer.trace_event("thread_event", {"thread_id": thread_id, "index": i})
-                time.sleep(0.001)
+        def take(thread: int) -> list[Any]:
+            taken: list[Any] = []
+            for number in range(10):
+                tracer.start_trace(f"{thread}:{number}", "event")
+                taken.append(memory.take_snapshot())
+            return taken
 
-        # Run multiple threads
-        threads: list[Any] = []
-        num_threads = 10
-        events_per_thread = 50
+        taken = run_together(take, 5)
+        wait_until(lambda: len(memory.snapshots) > 51, "background snapshot")
+        memory.stop()
 
-        for i in range(num_threads):
-            t = threading.Thread(target=trace_events, args=(i, events_per_thread))
-            threads.append(t)
-            t.start()
+        snapshots = memory.snapshots
+        positions = [[snapshots.index(s) for s in of_thread] for of_thread in taken]
+        assert len({p for of_thread in positions for p in of_thread}) == 50
+        assert positions == [sorted(of_thread) for of_thread in positions]
+        assert memory.sampling_errors == []
+        # Each thread sees its own events at least, and the events of none are gone
+        counts = [s.objects_by_type.get("EventTrace", 0) for s in snapshots]
+        assert counts == sorted(counts)
+        assert (counts[0], counts[-1]) == (0, 50)
+        for of_thread in positions:
+            assert all(counts[p] > n for n, p in enumerate(of_thread))
 
-        for t in threads:
-            t.join()
+    def test_dashboard_concurrent_updates(self) -> None:
+        """Test that all viewers see the updates of all threads."""
+        collector = MetricsCollector(sample_interval=0.1)
 
-        tracer.stop()
+        def update(thread: int) -> None:
+            for number in range(20):
+                collector.record_action(f"{thread}:{number}", 0.25, success=thread != 0)
+                collector.record_event(0.5, success=thread != 0)
 
-        # Verify all events were captured
-        events = tracer.get_events()
-        assert len(events) == num_threads * events_per_thread
+        with (
+            running(DashboardServer("127.0.0.1", 0, collector)) as url,
+            Viewer(url) as first,
+            Viewer(url) as second,
+        ):
+            run_together(update, 5)
+            shown = [
+                viewer.receive_until(lambda m: m["actions"]["total_actions"] == 100)
+                for viewer in (first, second)
+            ]
 
-        # Verify no data corruption
-        thread_event_counts: dict[Any, int] = defaultdict(int)
-        for event in events:
-            thread_id = event["data"]["thread_id"]
-            thread_event_counts[thread_id] += 1
-
-        assert len(thread_event_counts) == num_threads
-        assert all(count == events_per_thread for count in thread_event_counts.values())
-
-    def test_memory_profiler_thread_safety(self, memory_profiler_config: Any) -> None:
-        """Test that memory profiler is thread-safe."""
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-        mem_profiler.start()
-
-        def take_snapshots(count: int) -> None:
-            for _ in range(count):
-                mem_profiler._take_snapshot()
-                time.sleep(0.001)
-
-        # Run multiple threads taking snapshots
-        threads: list[Any] = []
-        num_threads = 5
-        snapshots_per_thread = 10
-
-        for _ in range(num_threads):
-            t = threading.Thread(target=take_snapshots, args=(snapshots_per_thread,))
-            threads.append(t)
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        mem_profiler.stop()
-
-        # Verify snapshots
-        mem_profiler.get_memory_usage()
-        # Should have start + thread snapshots + stop
-        min_snapshots = 1 + (num_threads * snapshots_per_thread) + 1
-        assert len(mem_profiler.snapshots) >= min_snapshots
-
-    def test_dashboard_concurrent_updates(self, dashboard_config: Any) -> None:
-        """Test dashboard with concurrent metric updates."""
-        dashboard = PerformanceDashboard(dashboard_config)
-        dashboard.start()
-
-        def update_metrics(thread_id: int, count: int) -> None:
-            for i in range(count):
-                dashboard.update_metrics(
-                    {
-                        f"thread_{thread_id}_metric_{i}": {
-                            "value": i,
-                            "timestamp": time.time(),
-                        }
-                    }
-                )
-                time.sleep(0.001)
-
-        # Run multiple threads updating metrics
-        threads: list[Any] = []
-        num_threads = 5
-        updates_per_thread = 20
-
-        for i in range(num_threads):
-            t = threading.Thread(target=update_metrics, args=(i, updates_per_thread))
-            threads.append(t)
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        dashboard.stop()
-
-        # Verify all metrics were recorded
-        metrics = dashboard.get_metrics()
-        expected_metrics = num_threads * updates_per_thread
-        assert len(metrics) == expected_metrics
+        for metrics in shown:
+            assert metrics["actions"]["error_count"] == 20
+            assert metrics["actions"]["success_rate"] == 80
+            assert metrics["actions"]["avg_duration"] == 0.25
+            assert metrics["events"]["events_queued"] == 100
+            assert metrics["events"]["events_processed"] == 80
+            assert metrics["events"]["events_failed"] == 20
+            assert metrics["events"]["avg_processing_time"] == 0.5
 
 
-@pytest.mark.integration
-@pytest.mark.concurrent
+@pytest.mark.usefixtures("light_heap")
 class TestConcurrentToolLifecycle:
-    """Test concurrent initialization and shutdown of tools."""
+    """Test tools that start and stop at the same time."""
 
-    def test_concurrent_tool_initialization(
-        self,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-        dashboard_config: Any,
-    ) -> None:
-        """Test initializing all tools concurrently."""
-        tools: dict[Any, Any] = {}
-        errors = []
+    def test_concurrent_tool_initialization(self, quick_action: Any) -> None:
+        """Test that tools started at once all record the action that follows."""
+        profiler = ActionProfiler()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.01)
+        collector = MetricsCollector(sample_interval=0.01)
+        server = DashboardServer("127.0.0.1", 0, collector)
 
-        def init_profiler() -> None:
-            try:
-                tools["profiler"] = ActionProfiler(profiler_config)
-                tools["profiler"].start()
-            except Exception as e:
-                errors.append(("profiler", e))
+        with ExitStack() as started:
 
-        def init_tracer() -> None:
-            try:
-                tools["tracer"] = EventTracer(event_tracer_config)
-                tools["tracer"].start()
-            except Exception as e:
-                errors.append(("tracer", e))
+            def start_memory() -> None:
+                memory.start()
+                started.callback(memory.stop)
 
-        def init_memory() -> None:
-            try:
-                tools["memory"] = MemoryProfiler(memory_profiler_config)
-                tools["memory"].start()
-            except Exception as e:
-                errors.append(("memory", e))
+            starts = [
+                profiler.start_session,
+                start_memory,
+                lambda: started.enter_context(running(server)),
+            ]
+            session_id, _, url = run_together(lambda tool: starts[tool](), 3)
 
-        def init_dashboard() -> None:
-            try:
-                tools["dashboard"] = PerformanceDashboard(dashboard_config)
-                tools["dashboard"].start()
-            except Exception as e:
-                errors.append(("dashboard", e))
+            with profiler.profile_action("sample") as profile:
+                trace_operation(tracer, "first", quick_action, 0)
+            report_action(collector, profile)
+            wait_until(lambda: len(memory.snapshots) >= 2, "background snapshot")
+            assert memory.is_running
+            assert view(url)["actions"]["total_actions"] == 1
+            assert collector.get_metrics_from_queue(timeout=PATIENCE) is not None
 
-        # Initialize all tools concurrently
-        threads = [
-            threading.Thread(target=init_profiler),
-            threading.Thread(target=init_tracer),
-            threading.Thread(target=init_memory),
-            threading.Thread(target=init_dashboard),
-        ]
+        session = profiler.end_session()
+        assert session.session_id == session_id
+        assert [p.action_type for p in session.profiles] == ["sample"]
+        assert tracer.analyze_flow().completed_events == 1
 
-        for t in threads:
-            t.start()
+    def test_concurrent_tool_shutdown(self, quick_action: Any) -> None:
+        """Test that tools stopped at once all end their work and keep their data."""
+        before = set(threading.enumerate())
+        profiler = profiler_in_session()
+        memory = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.01)
+        collector = MetricsCollector(sample_interval=0.01)
+        server = DashboardServer("127.0.0.1", 0, collector)
 
-        for t in threads:
-            t.join()
+        memory.start()
+        with running(server):
+            with profiler.profile_action("sample") as profile:
+                quick_action.execute(iterations=3)
+            report_action(collector, profile)
+            wait_until(lambda: len(memory.snapshots) >= 2, "background snapshot")
+            stops = [profiler.end_session, memory.stop, server.stop]
+            session = run_together(lambda tool: stops[tool](), 3)[0]
 
-        # Verify no errors
-        assert len(errors) == 0, f"Initialization errors: {errors}"
+        assert set(threading.enumerate()) <= before
+        assert server._runner is not None and server._runner.addresses == []
+        assert not memory.is_running
+        assert session.profiles == [profile]
+        assert collector.collect_action_metrics().total_actions == 1
+        with pytest.raises(RuntimeError, match="No active session"):
+            profiler.end_session()
 
-        # Verify all tools initialized
-        assert len(tools) == 4
-        assert all(tool.is_running for tool in tools.values())
+    def test_rapid_start_stop_cycles(self) -> None:
+        """Test that each cycle has its own data and leaves no thread behind."""
+        before = set(threading.enumerate())
 
-        # Clean up
-        for tool in tools.values():
-            tool.stop()
+        def cycle(thread: int) -> list[list[str]]:
+            profiler = ActionProfiler()
+            memory = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.001)
+            collector = MetricsCollector(sample_interval=0.001)
+            recorded: list[list[str]] = []
+            for number in range(10):
+                profiler.start_session()
+                memory.start()
+                collector.start()
+                with profiler.profile_action("cycle", f"{thread}:{number}"):
+                    pass
+                collector.stop()
+                memory.stop()
+                recorded.append([p.action_id for p in profiler.end_session().profiles])
+            assert len(memory.snapshots) >= 10  # A baseline in each cycle
+            assert memory.sampling_errors == []
+            return recorded
 
-    def test_concurrent_tool_shutdown(
-        self,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-    ) -> None:
-        """Test shutting down all tools concurrently."""
-        # Initialize tools
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
+        recorded = run_together(cycle, 5)
 
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-
-        # Use tools briefly
-        time.sleep(0.1)
-
-        errors = []
-
-        def stop_profiler() -> None:
-            try:
-                profiler.stop()
-            except Exception as e:
-                errors.append(("profiler", e))
-
-        def stop_tracer() -> None:
-            try:
-                tracer.stop()
-            except Exception as e:
-                errors.append(("tracer", e))
-
-        def stop_memory() -> None:
-            try:
-                mem_profiler.stop()
-            except Exception as e:
-                errors.append(("memory", e))
-
-        # Stop all tools concurrently
-        threads = [
-            threading.Thread(target=stop_profiler),
-            threading.Thread(target=stop_tracer),
-            threading.Thread(target=stop_memory),
-        ]
-
-        for t in threads:
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        # Verify no errors
-        assert len(errors) == 0, f"Shutdown errors: {errors}"
-
-        # Verify all tools stopped
-        assert not profiler.is_running
-        assert not tracer.is_running
-        assert not mem_profiler.is_running
-
-    def test_rapid_start_stop_cycles(self, profiler_config: Any) -> None:
-        """Test rapid start/stop cycles don't cause issues."""
-        errors = []
-
-        def cycle_tool(cycle_id: int) -> None:
-            try:
-                for _i in range(10):
-                    profiler = ActionProfiler(profiler_config)
-                    profiler.start()
-                    time.sleep(0.001)
-                    profiler.stop()
-            except Exception as e:
-                errors.append((cycle_id, e))
-
-        # Run multiple threads doing rapid cycles
-        threads: list[Any] = []
-        for i in range(5):
-            t = threading.Thread(target=cycle_tool, args=(i,))
-            threads.append(t)
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        # Verify no errors
-        assert len(errors) == 0, f"Cycle errors: {errors}"
+        assert recorded == [[[f"{t}:{n}"] for n in range(10)] for t in range(5)]
+        assert set(threading.enumerate()) <= before
 
 
-@pytest.mark.integration
-@pytest.mark.concurrent
 class TestConcurrentDataCollection:
-    """Test data collection during concurrent operations."""
+    """Test several tools that several threads use together."""
 
-    def test_concurrent_profiling_and_tracing(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-    ) -> None:
-        """Test profiling and tracing during concurrent execution."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
+    def test_concurrent_profiling_and_tracing(self, sample_action_instance: Any) -> None:
+        """Test that profile and trace agree for each of several workers."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        all_running = threading.Barrier(8)
 
-        profiler.start()
-        tracer.start()
+        def work(worker: int) -> int:
+            name = f"worker_{worker}"
+            with profiler.profile_action("worker", name):
+                tracer.start_trace(name, "worker")
+                all_running.wait(PATIENCE)
+                for number in range(10):
+                    result = sample_action_instance._process_iteration(number)
+                    tracer.checkpoint(name, result["type"], {"number": number})
+                tracer.complete_trace(name)
+            return threading.get_ident()
 
-        @profiler.profile
-        def worker(thread_id: int, iterations: int) -> None:
-            tracer.trace_event("worker_start", {"thread_id": thread_id})
+        threads = run_together(work, 8)
 
-            for i in range(iterations):
-                tracer.trace_event("iteration", {"thread_id": thread_id, "index": i})
-                sample_action_instance._process_iteration(i)
+        session = profiler.end_session()
+        names = [f"worker_{worker}" for worker in range(8)]
+        assert sorted(p.action_id for p in session.profiles) == names
+        # All were running at one moment
+        assert max(p.start_time for p in session.profiles) < min(
+            p.end_time for p in session.profiles
+        )
+        assert session.summary["min_duration"] >= 4 * 0.005 + 3 * 0.008 + 3 * 0.003
+        for name, thread in zip(names, threads, strict=True):
+            trace = tracer.get_trace(name)
+            assert trace is not None and trace.completed
+            assert [cp.name for cp in trace.checkpoints[1:]] == operations(10)
+            assert [cp.metadata["number"] for cp in trace.checkpoints[1:]] == [*range(10)]
+            assert {cp.thread_id for cp in trace.checkpoints} == {thread}
 
-            tracer.trace_event("worker_end", {"thread_id": thread_id})
+    @pytest.mark.usefixtures("light_heap")
+    def test_dashboard_with_concurrent_data_sources(self, concurrent_action: Any) -> None:
+        """Test that the dashboard adds up what threads measure with all tools."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False)
+        collector = MetricsCollector(sample_interval=0.1)
 
-        # Run workers concurrently
-        threads: list[Any] = []
-        num_threads = 8
-        iterations = 10
+        def collect(source: int) -> None:
+            for number in range(20):
+                event_id = f"{source}:{number}"
+                with profiler.profile_action("collection", event_id) as profile:
+                    tracer.start_trace(event_id, "collection")
+                    concurrent_action.execute_threaded(source, iterations=1)
+                    latency = tracer.complete_trace(event_id).total_latency
+                report_action(collector, profile)
+                collector.record_event(latency)
+            memory.take_snapshot()
 
-        for i in range(num_threads):
-            t = threading.Thread(target=worker, args=(i, iterations))
-            threads.append(t)
-            t.start()
+        with running(DashboardServer("127.0.0.1", 0, collector)) as url:
+            run_together(collect, 4)
+            shown = view(url)
 
-        for t in threads:
-            t.join()
-
-        tracer.stop()
-        profiler.stop()
-
-        # Verify data consistency
-        profile_data = profiler.get_profile_data()
-        tracer.get_events()
-
-        # Should have profile data from all threads
-        assert profile_data["total_calls"] == num_threads
-
-        # Should have events from all threads
-        start_events = tracer.get_events("worker_start")
-        end_events = tracer.get_events("worker_end")
-        iteration_events = tracer.get_events("iteration")
-
-        assert len(start_events) == num_threads
-        assert len(end_events) == num_threads
-        assert len(iteration_events) == num_threads * iterations
-
-    def test_dashboard_with_concurrent_data_sources(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-        dashboard_config: Any,
-    ) -> None:
-        """Test dashboard receiving data from multiple concurrent sources."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-        dashboard = PerformanceDashboard(dashboard_config)
-
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-        dashboard.start()
-
-        def data_collector(collector_id: int) -> None:
-            @profiler.profile
-            def collect() -> None:
-                for i in range(20):
-                    tracer.trace_event(
-                        "collection", {"collector_id": collector_id, "index": i}
-                    )
-
-                    # Update dashboard periodically
-                    if i % 5 == 0:
-                        dashboard.update_metrics(
-                            {
-                                f"collector_{collector_id}": {
-                                    "profiles": profiler.get_profile_data(),
-                                    "events": len(tracer.get_events()),
-                                    "memory": mem_profiler.get_memory_usage(),
-                                }
-                            }
-                        )
-
-                    sample_action_instance._process_iteration(i)
-                    time.sleep(0.01)
-
-            collect()
-
-        # Run multiple data collectors
-        threads: list[Any] = []
-        num_collectors = 4
-
-        for i in range(num_collectors):
-            t = threading.Thread(target=data_collector, args=(i,))
-            threads.append(t)
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        dashboard.stop()
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Verify dashboard received data from all collectors
-        metrics = dashboard.get_metrics()
-        collector_metrics = [k for k in metrics.keys() if k.startswith("collector_")]
-        assert len(collector_metrics) == num_collectors
+        assert concurrent_action.shared_counter == 80
+        summary = profiler.end_session().summary
+        assert shown["actions"]["total_actions"] == summary["total_actions"] == 80
+        assert shown["actions"]["avg_duration"] == pytest.approx(summary["avg_duration"])
+        assert shown["events"]["events_processed"] == 80
+        assert shown["events"]["avg_processing_time"] == pytest.approx(
+            tracer.analyze_flow().avg_latency
+        )
+        assert len(memory.snapshots) == 4
+        assert memory.snapshots[-1].objects_by_type["ActionProfile"] == 80
 
 
-@pytest.mark.integration
-@pytest.mark.concurrent
 class TestRaceConditions:
-    """Test for race conditions in tool interactions."""
+    """Test data that several threads change while others read it."""
 
-    def test_no_race_in_event_ordering(self, event_tracer_config: Any) -> None:
-        """Test that event ordering is preserved despite concurrent writes."""
-        tracer = EventTracer(event_tracer_config)
-        tracer.start()
+    @pytest.mark.usefixtures("frequent_switches")
+    def test_no_race_in_event_ordering(self) -> None:
+        """Test that the checkpoints of one event stay in the order of time."""
+        tracer = EventTracer()
+        tracer.start_trace("shared", "event")
 
-        def trace_sequence(thread_id: int, count: int) -> None:
-            for i in range(count):
-                tracer.trace_event(
-                    "sequence",
-                    {"thread_id": thread_id, "sequence": i, "timestamp": time.time()},
-                )
+        def add(thread: int) -> None:
+            for number in range(200):
+                tracer.checkpoint("shared", f"{thread}", {"number": number})
 
-        # Trace events from multiple threads
-        threads: list[Any] = []
-        num_threads = 5
-        events_per_thread = 20
+        run_together(add, 5)
 
-        for i in range(num_threads):
-            t = threading.Thread(target=trace_sequence, args=(i, events_per_thread))
-            threads.append(t)
-            t.start()
+        event = tracer.complete_trace("shared")
+        assert len(event.checkpoints) == 1 + 5 * 200
+        for thread in range(5):
+            numbers = [
+                cp.metadata["number"] for cp in event.checkpoints if cp.name == str(thread)
+            ]
+            assert numbers == list(range(200))
+        times = [cp.timestamp for cp in event.checkpoints]
+        assert times == sorted(times)
 
-        for t in threads:
-            t.join()
+    def test_no_race_in_profile_data(self, quick_action: Any) -> None:
+        """Test that each summary read during the work is consistent."""
+        profiler = profiler_in_session()
 
-        tracer.stop()
+        def work(thread: int) -> list[dict[str, Any]]:
+            read: list[dict[str, Any]] = []
+            for number in range(50):
+                try:
+                    with profiler.profile_action("sample", f"{thread}:{number}"):
+                        quick_action._process_iteration(number)
+                        if number % 5 == 0:
+                            raise RuntimeError("every fifth action fails")
+                except RuntimeError:
+                    read.append(profiler.to_dict())
+            return read
 
-        # Verify sequence within each thread
-        events = tracer.get_events("sequence")
+        for read in run_together(work, 5):
+            totals = [data["summary"]["total_actions"] for data in read]
+            assert totals == sorted(totals)
+            assert totals[0] >= 1
+            for data in read:
+                summary = data["summary"]
+                results = [p["success"] for p in data["profiles"]]
+                assert summary["total_actions"] == len(results)
+                assert summary["successful_actions"] == results.count(True)
+                assert summary["failed_actions"] == results.count(False)
 
-        # Group by thread
-        thread_events = defaultdict(list)
-        for event in events:
-            thread_id = event["data"]["thread_id"]
-            thread_events[thread_id].append(event["data"]["sequence"])
-
-        # Verify each thread's sequence is in order
-        for thread_id, sequences in thread_events.items():
-            assert sequences == list(
-                range(events_per_thread)
-            ), f"Thread {thread_id} events out of order: {sequences}"
-
-    def test_no_race_in_profile_data(
-        self, sample_action_instance: Any, profiler_config: Any
-    ) -> Any:
-        """Test that profile data remains consistent under concurrent access."""
-        profiler = ActionProfiler(profiler_config)
-        profiler.start()
-
-        @profiler.profile
-        def profiled_function(value: int) -> Any:
-            time.sleep(0.001)
-            return value * 2
-
-        results: list[Any] = []
-        errors = []
-
-        def worker(thread_id: int) -> None:
-            try:
-                local_results: list[Any] = []
-                for i in range(50):
-                    result = profiled_function(i)
-                    local_results.append(result)
-
-                    # Periodically read profile data
-                    if i % 10 == 0:
-                        data = profiler.get_profile_data()
-                        assert data["total_calls"] > 0
-
-                results.extend(local_results)
-            except Exception as e:
-                errors.append((thread_id, e))
-
-        # Run workers
-        threads: list[Any] = []
-        num_threads = 5
-
-        for i in range(num_threads):
-            t = threading.Thread(target=worker, args=(i,))
-            threads.append(t)
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        profiler.stop()
-
-        # Verify no errors
-        assert len(errors) == 0, f"Race condition errors: {errors}"
-
-        # Verify profile data consistency
-        profile_data = profiler.get_profile_data()
-        assert profile_data["total_calls"] == num_threads * 50
-
-    def test_no_deadlock_with_all_tools(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-        dashboard_config: Any,
-    ) -> None:
-        """Test that no deadlocks occur with all tools running."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-        dashboard = PerformanceDashboard(dashboard_config)
-
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-        dashboard.start()
-
-        completed = threading.Event()
-
-        def intensive_worker(thread_id: int) -> None:
-            @profiler.profile
-            def work() -> None:
-                for i in range(50):
-                    tracer.trace_event("work", {"thread_id": thread_id, "i": i})
-
-                    sample_action_instance._process_iteration(i)
-
-                    if i % 10 == 0:
-                        # Update dashboard with data from all tools
-                        dashboard.update_metrics(
-                            {
-                                f"worker_{thread_id}": {
-                                    "profiles": profiler.get_profile_data(),
-                                    "events": len(tracer.get_events()),
-                                    "memory": mem_profiler.get_memory_usage(),
-                                }
-                            }
-                        )
-
-            work()
-
-        # Run multiple intensive workers
-        threads: list[Any] = []
-        for i in range(6):
-            t = threading.Thread(target=intensive_worker, args=(i,))
-            threads.append(t)
-            t.start()
-
-        # Set timeout to detect deadlocks
-        def set_completed() -> None:
-            for t in threads:
-                t.join()
-            completed.set()
-
-        completion_thread = threading.Thread(target=set_completed)
-        completion_thread.start()
-
-        # Wait with timeout
-        success = completed.wait(timeout=30.0)
-
-        dashboard.stop()
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        assert success, "Deadlock detected - operations did not complete in time"
+        summary = profiler.end_session().summary
+        assert (summary["successful_actions"], summary["failed_actions"]) == (200, 50)
 
 
-@pytest.mark.integration
-@pytest.mark.concurrent
 class TestAsyncConcurrency:
-    """Test tools with async/await patterns."""
+    """Test tools used by coroutines that take turns in one thread."""
 
-    def test_profiler_with_async_await(
-        self, sample_action_instance: Any, profiler_config: Any
-    ) -> Any:
-        """Test profiler with async functions."""
-        profiler = ActionProfiler(profiler_config)
-        profiler.start()
+    def test_profiler_with_async_await(self, quick_action: Any) -> None:
+        """Test that an action is profiled across its awaits, and fails alone."""
+        profiler = profiler_in_session()
 
-        async def async_worker(worker_id: int) -> Any:
-            @profiler.profile
-            def sync_work() -> Any:
-                return sample_action_instance._process_iteration(worker_id)
+        async def work(worker: int, all_running: asyncio.Barrier) -> None:
+            for number in range(10):
+                with profiler.profile_action(f"worker_{worker}"):
+                    quick_action._process_iteration(number)
+                    await all_running.wait()
+                    if worker == 0:
+                        raise RuntimeError("the first worker fails")
 
-            results: list[Any] = []
-            for _i in range(10):
-                result = sync_work()
-                results.append(result)
-                await asyncio.sleep(0.01)
+        async def run() -> list[Any]:
+            all_running = asyncio.Barrier(5)
 
-            return results
+            async def first() -> None:
+                for _ in range(10):
+                    with pytest.raises(RuntimeError, match="first worker"):
+                        await work(0, all_running)
 
-        async def run_async_workers() -> Any:
-            tasks = [async_worker(i) for i in range(5)]
-            return await asyncio.gather(*tasks)
+            workers = (work(worker, all_running) for worker in range(1, 5))
+            return await asyncio.wait_for(asyncio.gather(first(), *workers), PATIENCE)
 
-        # Run async workers
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(run_async_workers())
-        loop.close()
+        asyncio.run(run())
 
-        profiler.stop()
+        profiles = profiler.end_session().profiles
+        assert len({p.action_id for p in profiles}) == 50
+        results = {
+            worker: [p.success for p in profiles if p.action_type == f"worker_{worker}"]
+            for worker in range(5)
+        }
+        assert results == {0: [False] * 10} | dict.fromkeys(range(1, 5), [True] * 10)
+        # In each round all five were running at one moment
+        for number in range(10):
+            together = profiles[number * 5 : number * 5 + 5]
+            assert max(p.start_time for p in together) < min(p.end_time for p in together)
 
-        # Verify profiling worked
-        profile_data = profiler.get_profile_data()
-        assert profile_data["total_calls"] == 5 * 10  # 5 workers, 10 iterations each
+    def test_event_tracer_with_async_await(self, quick_action: Any) -> None:
+        """Test that the events of coroutines do not mix."""
+        tracer = EventTracer()
 
-    def test_event_tracer_with_async_await(self, event_tracer_config: Any) -> None:
-        """Test event tracer with async functions."""
-        tracer = EventTracer(event_tracer_config)
-        tracer.start()
+        async def trace(number: int, all_running: asyncio.Barrier) -> None:
+            tracer.start_trace(number, "async")
+            for step in range(10):
+                result = quick_action._process_iteration(number + step)
+                tracer.checkpoint(number, result["type"], {"step": step})
+                await all_running.wait()
+            tracer.complete_trace(number)
 
-        async def async_tracer(tracer_id: int) -> None:
-            for i in range(10):
-                tracer.trace_event("async_event", {"tracer_id": tracer_id, "index": i})
-                await asyncio.sleep(0.01)
+        async def run() -> None:
+            all_running = asyncio.Barrier(5)
+            await asyncio.wait_for(
+                asyncio.gather(*(trace(number, all_running) for number in range(5))),
+                PATIENCE,
+            )
 
-        async def run_async_tracers() -> None:
-            tasks = [async_tracer(i) for i in range(5)]
-            await asyncio.gather(*tasks)
+        asyncio.run(run())
 
-        # Run async tracers
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(run_async_tracers())
-        loop.close()
-
-        tracer.stop()
-
-        # Verify all events captured
-        events = tracer.get_events("async_event")
-        assert len(events) == 5 * 10  # 5 tracers, 10 events each
+        events = tracer.get_all_traces()
+        assert [event.event_id for event in events] == ["0", "1", "2", "3", "4"]
+        for number, event in enumerate(events):
+            assert event.completed
+            steps = event.checkpoints[1:]
+            assert [cp.name for cp in steps] == operations(15)[number : number + 10]
+            assert [cp.metadata["step"] for cp in steps] == list(range(10))
+        # Each step of one event lies between two steps of every other
+        for step in range(1, 10):
+            latest = max(event.checkpoints[step].timestamp for event in events)
+            assert latest <= min(event.checkpoints[step + 1].timestamp for event in events)
