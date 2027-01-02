@@ -107,8 +107,8 @@ class TestPythonTestGenerator:
 
         # Should always include pytest
         assert "import pytest" in imports
-        # Should include basic Qontinui imports
-        assert any("qontinui.core" in imp for imp in imports)
+        # qontinui has no core module, so importing it breaks collection
+        assert not any("qontinui.core" in imp for imp in imports)
 
     def test_generate_imports_with_mocks(self) -> None:
         """Test import generation with mock usage."""

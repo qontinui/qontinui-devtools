@@ -39,6 +39,22 @@ class TestHybridTranslationIntegration:
 
         assert "from qontinui.config import ConfigurationManager" in code
         assert "qontinui.startup" not in code
+        assert "qontinui.core" not in code
+
+    @pytest.mark.parametrize("translator_name", ["llm", "utility"])
+    def test_generated_integration_imports_resolve(self, translator_name: str) -> None:
+        test_file = TestFile(
+            path=Path("UserServiceIntegrationTest.java"),
+            test_type=TestType.INTEGRATION,
+            class_name="UserServiceIntegrationTest",
+        )
+
+        if translator_name == "llm":
+            code = self.llm_translator._ensure_required_imports("", test_file)
+        else:
+            code = "\n".join(self.utility_translator._generate_imports(test_file))
+
+        exec(code, {})
 
     def test_simple_test_translation_end_to_end(self) -> None:
         """Test complete translation of a simple test file."""

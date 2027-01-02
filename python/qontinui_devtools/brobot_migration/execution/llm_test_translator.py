@@ -363,13 +363,6 @@ public class {test_file.class_name} {{
         if test_file.mock_usage:
             required_imports.append("from unittest.mock import Mock, patch, MagicMock")
 
-        # Add Qontinui imports
-        required_imports.extend(
-            [
-                "from qontinui.core import QontinuiCore",
-            ]
-        )
-
         # Add integration test imports if needed
         if test_file.test_type == TestType.INTEGRATION:
             required_imports.append("from qontinui.config import ConfigurationManager")

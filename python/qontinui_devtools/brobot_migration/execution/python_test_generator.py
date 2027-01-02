@@ -184,9 +184,6 @@ class PythonTestGenerator(TestTranslator):
         """Generate Qontinui-specific imports based on test content."""
         imports: list[Any] = []
 
-        # Basic Qontinui imports for all tests
-        imports.append("from qontinui.core import QontinuiCore")
-
         # Add mock imports if needed
         if test_file.mock_usage:
             imports.append(

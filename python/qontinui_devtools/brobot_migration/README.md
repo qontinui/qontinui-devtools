@@ -129,7 +129,6 @@ brobot_migration/
 
 - The command line has no option for an LLM client, and the rule-based translator gets no test methods from the scanner. Without a client, every test class becomes a placeholder that calls `pytest.skip`
 - In Python, a client can be set with `orchestrator.translator = HybridTestTranslator(llm_client)`. It gets the Java code of each class
-- The generated code imports `qontinui.core`, which the installed qontinui does not have, so a translated file fails when pytest collects it. This is also true with an LLM client
 - The mock mappings name modules and classes that do not exist, for example in `config.py`
 - A Java assertion or mock setup whose meaning is not certain stays as it is in the Python code, where it fails
 - Complex Java generics may require manual review
