@@ -48,7 +48,8 @@ class TestProfilerEventTracerIntegration:
                 result = sample_action_instance._process_iteration(number)
                 tracer.checkpoint("run", f"{number}:{result['type']}")
             trace = tracer.complete_trace("run")
-            profile.phases.update(trace.get_stage_latencies())
+            for stage, latencies in trace.get_stage_latencies().items():
+                profile.phases[stage] = sum(latencies)
 
         names = [f"{i}:{kind}" for i, kind in enumerate(operations(5))]
         assert [cp.name for cp in trace.checkpoints] == ["trace_start", *names]
@@ -381,7 +382,8 @@ class TestAllToolsConcurrently:
         latencies = [
             int(latency * 1_000_000)
             for trace in tracer.get_all_traces()
-            for latency in trace.get_stage_latencies().values()
+            for stage_latencies in trace.get_stage_latencies().values()
+            for latency in stage_latencies
         ]
         assert [stage["dur"] for stage in stages] == latencies
         assert len(latencies) == 3

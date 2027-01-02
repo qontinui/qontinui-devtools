@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `import trace --output` draws the graph without `--visualize` as well.
 - `architecture graph` and `import graph` take the format from the name of the `--output`
   file unless you give `--format`. A name with another ending is an error.
+- `EventTrace.get_stage_latencies()` returns a list of latencies for each stage.
 - `MemorySnapshot` takes `tracemalloc_data`, the pickled snapshot of `tracemalloc`, in
   place of `tracemalloc_snapshot`, which is read as before.
 
@@ -88,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MemoryProfiler` does not report its own `tracemalloc` snapshots as a leak of tuples.
 - `MemoryProfiler.detect_leaks()` finds steady growth between snapshots that are unevenly
   spaced.
+- The latencies of a stage that an event goes through more than once are all counted.
+  Before, only the last one was. `EventTrace.get_latency()` works for such events.
 
 ## [1.1.0] - 2025-10-28
 

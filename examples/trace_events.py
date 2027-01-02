@@ -191,7 +191,7 @@ def main() -> None:
         print()
 
         for event_id, trace, stage in anomalies[:5]:  # Show first 5
-            stage_latency = trace.get_stage_latencies().get(stage, 0.0)
+            stage_latency = max(trace.get_stage_latencies()[stage])
             avg_latency = latencies[stage]["mean"]
             factor = stage_latency / avg_latency if avg_latency > 0 else 0
 

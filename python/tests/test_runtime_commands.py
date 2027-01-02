@@ -102,6 +102,27 @@ def test_trace_events_are_saved_and_analyzed(run: Run, tmp_path: Path) -> None:
     assert (tmp_path / "report.txt").read_text() in printed
 
 
+def test_trace_analyze_shows_the_slowest_pass_through_a_stage(
+    run: Run, tmp_path: Path
+) -> None:
+    write_events_script(
+        tmp_path,
+        end="""
+for seconds in (3.0, 0.25):
+    last = event.checkpoints[-1].timestamp
+    event.add_checkpoint("executor_start", last)
+    event.add_checkpoint(STAGE, last + seconds)
+""",
+    )
+    command = ["trace", "events", "app.py", "--output", "events.json", "--", "submit"]
+    assert run(*command)[0] == 0
+    code, printed = run("trace", "analyze", "events.json")
+    assert code == 0, printed
+    # (5 * 250 ms + 2000 ms + 3000 ms) / 7
+    assert "executor_start -> hal_call: 892.86ms" in printed
+    assert "submit_4: executor_start -> hal_call took 3000.00ms" in printed
+
+
 def test_trace_events_of_a_failing_script(run: Run, tmp_path: Path) -> None:
     write_events_script(tmp_path, end="sys.exit(7)\n")
     code, printed = run(

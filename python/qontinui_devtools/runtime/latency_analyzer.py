@@ -41,10 +41,8 @@ def analyze_latencies(traces: list["EventTrace"]) -> dict[str, dict[str, float]]
     stage_latencies: dict[str, list[float]] = {}
 
     for trace in traces:
-        for stage, latency in trace.get_stage_latencies().items():
-            if stage not in stage_latencies:
-                stage_latencies[stage] = []
-            stage_latencies[stage].append(latency)
+        for stage, latencies_of_trace in trace.get_stage_latencies().items():
+            stage_latencies.setdefault(stage, []).extend(latencies_of_trace)
 
     # Calculate statistics for each stage
     result: dict[Any, Any] = {}
@@ -125,11 +123,11 @@ def detect_anomalies(
     anomalies: list[Any] = []
 
     for trace in traces:
-        for stage, latency in trace.get_stage_latencies().items():
+        for stage, latencies_of_trace in trace.get_stage_latencies().items():
             if stage in latencies:
                 avg_latency = latencies[stage]["mean"]
 
-                if latency > avg_latency * threshold:
+                if max(latencies_of_trace) > avg_latency * threshold:
                     anomalies.append((trace.event_id, trace, stage))
                     break  # Only report once per trace
 
@@ -189,6 +187,8 @@ def compare_traces(
 ) -> dict[str, dict[str, float]]:
     """Compare two traces and show latency differences.
 
+    The latency of a stage is the total of all times that the event went through it.
+
     Args:
         trace1: First EventTrace
         trace2: Second EventTrace
@@ -220,8 +220,8 @@ def compare_traces(
     result: dict[Any, Any] = {}
 
     for stage in common_stages:
-        lat1 = latencies1[stage]
-        lat2 = latencies2[stage]
+        lat1 = sum(latencies1[stage])
+        lat2 = sum(latencies2[stage])
         diff = lat2 - lat1
         diff_pct = (diff / lat1 * 100) if lat1 > 0 else 0.0
 
@@ -295,7 +295,7 @@ def generate_latency_report(traces: list["EventTrace"]) -> str:
         lines.append("")
 
         for event_id, trace, stage in anomalies[:10]:  # Show first 10
-            stage_latency = trace.get_stage_latencies().get(stage, 0.0)
+            stage_latency = max(trace.get_stage_latencies()[stage])
             avg_latency = latencies[stage]["mean"]
             factor = stage_latency / avg_latency if avg_latency > 0 else 0
 
