@@ -3,12 +3,16 @@
 import asyncio
 import queue
 import socket
+import subprocess
+import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import psutil
 import pytest
 from aiohttp import web
 from qontinui_devtools.runtime import (
@@ -104,6 +108,56 @@ def test_action_totals_go_beyond_the_history() -> None:
     assert metrics.total_actions == 20
     assert metrics.error_count == 10
     assert metrics.success_rate == 100.0  # That of the recent actions
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "searched"])
+def test_process_count_includes_the_processes_of_a_child(
+    listed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if listed and not metrics_collector._LISTS_CHILDREN:
+        pytest.skip("only Linux lists the children of a process")
+    monkeypatch.setattr(metrics_collector, "_LISTS_CHILDREN", listed)
+    searched: list[bool] = []
+    children = psutil.Process.children
+
+    def search(self: psutil.Process, recursive: bool = False) -> Any:
+        searched.append(recursive)
+        return children(self, recursive)
+
+    monkeypatch.setattr(psutil.Process, "children", search)
+    collector = MetricsCollector()
+    before = collector.collect_system_metrics().process_count
+    grandchild = "import subprocess, sys; subprocess.run([sys.executable, '-c', {!r}])"
+    wait = "print('up', flush=True); input()"
+    with subprocess.Popen(
+        [sys.executable, "-c", grandchild.format(wait)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as child:
+        assert child.stdout is not None
+        assert child.stdout.readline() == b"up\n"
+        assert collector.collect_system_metrics().process_count == before + 2
+        child.communicate(b"\n")
+    assert searched == ([] if listed else [True, True])
+
+
+def test_process_count_goes_on_when_a_process_ends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    children = {"1": "2 3 4", "3": "5", "4": "6"}
+
+    def glob(self: Path, _pattern: str) -> Iterator[Path]:
+        pid = self.parts[2]
+        if pid == "2":
+            raise ProcessLookupError("ended before its threads were listed")
+        yield tmp_path / "ended"  # A thread that ends before it is read
+        if pid in children:
+            listing = tmp_path / pid
+            listing.write_text(children[pid])
+            yield listing
+
+    monkeypatch.setattr(Path, "glob", glob)
+    assert metrics_collector._count_descendants(1, lambda: False) == 5
 
 
 def test_stop_ends_a_collector_between_two_samples() -> None:
@@ -218,6 +272,37 @@ def test_collector_can_be_stopped_in_its_own_thread(
         assert not thread.is_alive()
         assert set(threading.enumerate()) <= before
     assert stopped.empty()
+
+
+def test_stop_does_not_wait_for_the_process_count(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "children").write_text("7")
+    collector = MetricsCollector(sample_interval=0.001)
+    counting = threading.Event()
+    listed = 0
+
+    def glob(self: Path, _pattern: str) -> Iterator[Path]:
+        nonlocal listed
+        if self.parts[2] == "7":
+            return
+        for _ in range(3):  # The threads of this process
+            listed += 1
+            yield tmp_path / "children"
+            counting.set()
+            while not collector._stop_requested.is_set():
+                time.sleep(0.01)
+
+    monkeypatch.setattr(metrics_collector, "_LISTS_CHILDREN", True)
+    monkeypatch.setattr(Path, "glob", glob)
+    collector.start()
+    assert counting.wait(LIMIT)
+    collector.stop()
+
+    assert listed == 2
+    assert collector.get_metrics_from_queue() is None  # Not the incomplete number
+    # The caller of this one waits for the number, and no thread is to end
+    assert collector.collect_system_metrics().process_count == 4
 
 
 def test_full_tracer_does_not_search_for_the_oldest_event() -> None:
