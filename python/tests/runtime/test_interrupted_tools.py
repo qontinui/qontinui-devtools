@@ -147,6 +147,62 @@ def test_stop_at_any_line_of_a_memory_profile(
 
 
 @pytest.mark.timeout(300)
+@pytest.mark.parametrize("by", ["sampler", "thread"])
+def test_stop_of_another_profiler_at_any_line_of_a_memory_profile(
+    by: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its run is ended by its sampler, or by another thread that stops it too."""
+    monkeypatch.setattr(gc, "collect", lambda: 0)
+    monkeypatch.setattr(
+        MemoryProfiler, "_count_objects_by_type", lambda _self: ({"dict": 1}, 1)
+    )
+    before = {*threading.enumerate()}
+
+    def check(arm: Arm) -> None:
+        profiler = MemoryProfiler()
+        other = MemoryProfiler(snapshot_interval=0.001 if by == "sampler" else None)
+
+        def stop() -> None:
+            if by == "thread":
+                stopper = threading.Thread(target=other.stop, daemon=True)
+                stopper.start()
+                stopper.join(0.05)  # It ends, or waits for what this thread holds
+            other.stop()
+
+        other.start()
+        arm(stop)
+        profiler.start()
+        profiler.stop()
+        other.stop()
+        assert not (profiler.is_running or other.is_running)
+        assert not tracemalloc.is_tracing()
+        wait_until(lambda: {*threading.enumerate()} <= {*before, threading.current_thread()})
+
+    interrupt_everywhere(check, at_least=40)
+
+
+@pytest.mark.timeout(300)
+def test_start_of_another_profiler_at_any_line_of_a_memory_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gc, "collect", lambda: 0)
+    monkeypatch.setattr(
+        MemoryProfiler, "_count_objects_by_type", lambda _self: ({"dict": 1}, 1)
+    )
+
+    def check(arm: Arm) -> None:
+        profiler, other = MemoryProfiler(), MemoryProfiler()
+        arm(other.start)
+        profiler.start()
+        profiler.stop()
+        if other.is_running:  # Else this was the last line
+            other.stop()
+        assert not tracemalloc.is_tracing()
+
+    interrupt_everywhere(check, at_least=40)
+
+
+@pytest.mark.timeout(300)
 def test_stop_at_any_line_of_a_collection(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

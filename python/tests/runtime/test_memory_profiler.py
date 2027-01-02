@@ -34,7 +34,7 @@ class TestMemorySnapshot:
             vms_mb=120.0,
             objects_by_type={"dict": 100, "list": 50},
             top_objects=[("dict", 1000), ("list", 500)],
-            tracemalloc_snapshot=None,
+            tracemalloc_data=None,
             gc_stats={"collections": (100, 10, 1)},
         )
 

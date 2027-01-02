@@ -11,12 +11,14 @@ This module provides tools for:
 import gc
 import logging
 import os
+import pickle
 import sys
 import threading
 import time
 import weakref
 from array import array
 from collections import Counter, defaultdict
+from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import chain, filterfalse, islice
 from typing import Any
@@ -50,8 +52,17 @@ class MemorySnapshot:
     vms_mb: float  # Virtual Memory Size
     objects_by_type: dict[str, int]  # Type name → count
     top_objects: list[tuple[str, int]]  # (type, size_bytes)
-    tracemalloc_snapshot: Any | None = None  # tracemalloc snapshot
+    # A snapshot of tracemalloc, pickled: it holds a tuple for every allocation, which
+    # the next memory snapshots would count as a leak
+    tracemalloc_data: bytes | None = None
     gc_stats: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def tracemalloc_snapshot(self) -> Any | None:
+        """The ``tracemalloc.Snapshot``, or None. Unpickled anew each time it is read."""
+        if self.tracemalloc_data is None:
+            return None
+        return pickle.loads(self.tracemalloc_data)
 
     def __str__(self) -> str:
         """String representation of snapshot."""
@@ -99,6 +110,13 @@ class MemoryProfiler:
     With a ``snapshot_interval``, a background thread takes a snapshot at that
     interval from ``start()`` to ``stop()``. Without one, the only snapshots are the
     baseline and those the caller takes. The caller can take snapshots in both cases.
+
+    With ``enable_tracemalloc``, ``start()`` starts tracemalloc unless it runs already, and
+    the last profiler to stop ends it if a profiler had started it. A program that calls
+    ``tracemalloc.start()`` itself while a profiler runs should go on without relying on it
+    after that, because tracemalloc does not tell who uses it. Nor should one that restarts
+    tracemalloc after a profiler was dropped without ``stop()``. If the program stops
+    tracemalloc, the snapshots go on without its data.
     """
 
     # Kept here because the interpreter clears the modules before the last finalizers run
@@ -107,6 +125,15 @@ class MemoryProfiler:
     # Shared by all profilers. Two walks at once would each find the lists of the other,
     # with every object in them, and grow until the memory is used up.
     _walk_lock = threading.RLock()
+
+    # Guards the change from one run to the next, and the use of tracemalloc. One for all
+    # profilers: a handler that interrupts its holder can take it again for any of them,
+    # and nothing is waited for under it.
+    _state_lock = threading.RLock()
+
+    # The runs that use tracemalloc, without those whose profiler was dropped
+    _tracing_runs: "weakref.WeakSet[_Run]" = weakref.WeakSet()
+    _started_tracing = False
 
     def __init__(
         self,
@@ -141,8 +168,6 @@ class MemoryProfiler:
         self._process = psutil.Process()
         # Reentrant, because a snapshot collects garbage, which runs finalizers
         self._snapshot_lock = threading.RLock()
-        # Guards the change from one run to the next. Nothing is waited for under it.
-        self._state_lock = threading.RLock()
         self._run: _Run | None = None
         self._sampling_errors: list[str] = []
         if hasattr(os, "register_at_fork"):
@@ -157,8 +182,8 @@ class MemoryProfiler:
         Another thread may have held the locks, and does not exist in this process.
         """
         MemoryProfiler._walk_lock = threading.RLock()
+        MemoryProfiler._state_lock = threading.RLock()
         self._snapshot_lock = threading.RLock()
-        self._state_lock = threading.RLock()
         self._process = psutil.Process()
         run = self._run
         if run is not None:
@@ -181,7 +206,7 @@ class MemoryProfiler:
                 self._run = run
 
             if self._enable_tracemalloc:
-                tracemalloc.start()
+                self._use_tracing(run)
 
             self._sampling_errors = []
             self._baseline = self.take_snapshot()
@@ -232,10 +257,30 @@ class MemoryProfiler:
         with self._state_lock:
             if self._run is run:
                 if self._enable_tracemalloc:
-                    tracemalloc.stop()
+                    self._release_tracing(run)
                 # Last: a start() in another thread may begin a new run from here on
                 self._run = None
         run.ended.set()
+
+    @classmethod
+    def _use_tracing(cls, run: _Run) -> None:
+        """Have tracemalloc run at least until the run releases it."""
+        with cls._state_lock:
+            # Before the check: a handler may stop the only other run in between
+            cls._tracing_runs.add(run)
+            if not tracemalloc.is_tracing():
+                cls._started_tracing = True
+                tracemalloc.start()
+
+    @classmethod
+    def _release_tracing(cls, run: _Run) -> None:
+        """Stop tracemalloc if a run started it and this was the last one."""
+        with cls._state_lock:
+            cls._tracing_runs.discard(run)
+            if cls._started_tracing and not cls._tracing_runs:
+                # First: a handler may start tracing again right after the stop
+                cls._started_tracing = False
+                tracemalloc.stop()
 
     def _sample(self, run: _Run, interval: float) -> None:
         """Take snapshots until a stop is requested. Runs in the background thread."""
@@ -288,7 +333,10 @@ class MemoryProfiler:
         # Take tracemalloc snapshot
         tm_snapshot = None
         if self._enable_tracemalloc:
-            tm_snapshot = tracemalloc.take_snapshot()
+            # It raises an error if tracemalloc does not run: this profiler does not, or
+            # the program has stopped it
+            with suppress(RuntimeError):
+                tm_snapshot = tracemalloc.take_snapshot()
 
         # Get top objects by estimated size
         top_objects = self._get_top_objects(tm_snapshot)
@@ -300,7 +348,7 @@ class MemoryProfiler:
             vms_mb=mem_info.vms / (1024 * 1024),
             objects_by_type=objects_by_type,
             top_objects=top_objects,
-            tracemalloc_snapshot=tm_snapshot,
+            tracemalloc_data=None if tm_snapshot is None else pickle.dumps(tm_snapshot, -1),
             gc_stats=gc_stats,
         )
 

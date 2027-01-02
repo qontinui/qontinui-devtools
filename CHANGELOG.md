@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `import trace --output` draws the graph without `--visualize` as well.
 - `architecture graph` and `import graph` take the format from the name of the `--output`
   file unless you give `--format`. A name with another ending is an error.
+- `MemorySnapshot` takes `tracemalloc_data`, the pickled snapshot of `tracemalloc`, in
+  place of `tracemalloc_snapshot`, which is read as before.
 
 ### Removed
 
@@ -80,6 +82,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any point can stop either of them. Before, a `stop()` during `start()` was lost or left a
   thread running for good, and `stop()`, `clear()` and `get_metrics_from_queue()` could wait
   for ever.
+- `MemoryProfiler.stop()` leaves `tracemalloc` on if the program or another profiler uses
+  it. Before, it stopped it for the whole process, and the next snapshot of another
+  profiler failed.
+- `MemoryProfiler` does not report its own `tracemalloc` snapshots as a leak of tuples.
 
 ## [1.1.0] - 2025-10-28
 

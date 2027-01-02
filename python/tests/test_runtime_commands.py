@@ -506,6 +506,28 @@ def test_profile_memory_names_the_leaking_class(run: Run, tmp_path: Path) -> Non
     assert {p.name for p in tmp_path.iterdir()} == {"app.py", "memory.html"}
 
 
+def test_profile_memory_leaves_tracemalloc_to_the_script(run: Run, tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(
+        MEMORY
+        + """
+import tracemalloc
+print("traced before:", tracemalloc.is_tracing())
+tracemalloc.start()
+traced = bytearray(3_000_000)
+while len(profiler.snapshots) < 5:
+    wait()
+print("still traced:", tracemalloc.get_object_traceback(traced) is not None)
+tracemalloc.stop()
+print("traced after:", tracemalloc.is_tracing())
+"""
+    )
+    code, printed = run("profile", "memory", "app.py", "--interval", "0.1")
+    assert code == 0, printed
+    assert "traced before: False" in printed
+    assert "still traced: True" in printed
+    assert "traced after: False" in printed
+
+
 IN_MAIN = """
 def main():
     receipts = []
