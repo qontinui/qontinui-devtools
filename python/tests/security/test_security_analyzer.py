@@ -599,6 +599,47 @@ def test_weak_hash_outside_hashlib(
 
 
 @pytest.mark.parametrize(
+    "use",
+    [
+        "hmac.HMAC(key, hashes.SHA1())",
+        "hmac.HMAC(key, algorithm=hashes.MD5())",
+        "HOTP(key, 6, hashes.SHA1())",
+        "TOTP(key, 6, hashes.SHA1(), 30)",
+        "padding.OAEP(padding.MGF1(hashes.SHA1()), hashes.SHA1(), None)",
+    ],
+)
+def test_hash_of_a_keyed_construction_is_not_reported(
+    analyzer: SecurityAnalyzer, temp_dir: Path, use: str
+) -> None:
+    """Test that a hash is left alone where collisions in it do not matter."""
+    file_path = temp_dir / "keyed_hash.py"
+    file_path.write_text(
+        "from cryptography.hazmat.primitives import hashes, hmac\n"
+        "from cryptography.hazmat.primitives.asymmetric import padding\n"
+        "from cryptography.hazmat.primitives.twofactor.hotp import HOTP\n"
+        "from cryptography.hazmat.primitives.twofactor.totp import TOTP\n\n"
+        f"{use}\n"
+    )
+
+    assert analyzer.analyze_file(str(file_path)) == []
+
+
+def test_hash_of_a_signature_is_reported(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that a weak hash is reported where collisions in it matter."""
+    file_path = temp_dir / "signature.py"
+    file_path.write_text(
+        "from cryptography.hazmat.primitives import hashes\n\n"
+        "key.sign(data, scheme, hashes.SHA1())\n"
+    )
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v.type for v in vulns] == [VulnerabilityType.WEAK_CRYPTO]
+
+
+@pytest.mark.parametrize(
     "code",
     [
         "from Crypto.Hash import SHA256\n\nSHA256.new(data)\n",

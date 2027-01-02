@@ -65,6 +65,18 @@ WEAK_HASH_CALLS = {
     f"cryptography.hazmat.primitives.hashes.{algo.upper()}": algo
     for algo in ("md5", "sha1")
 }
+# A hash passed to one of these needs no resistance to collisions, which is what
+# MD5 and SHA-1 lack. hmac.new(key, msg, hashlib.sha1) is not reported either.
+KEYED_HASH_USERS = {
+    f"cryptography.hazmat.primitives.{name}"
+    for name in (
+        "hmac.HMAC",
+        "twofactor.hotp.HOTP",
+        "twofactor.totp.TOTP",
+        "asymmetric.padding.MGF1",
+        "asymmetric.padding.OAEP",
+    )
+}
 # The same names as strings, except two ordinary words and "rc2", which more often
 # names a release candidate
 WEAK_CIPHER_STRINGS = {
@@ -614,6 +626,7 @@ class SecurityAnalyzer:
             name: (cipher, "CWE-327") for name, cipher in WEAK_CIPHER_STRINGS.items()
         }
         declared_algorithms: set[int] = set()  # hashlib.new("md5", usedfor...=False)
+        keyed_hashes: set[int] = set()  # HMAC(key, hashes.SHA1())
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
@@ -624,6 +637,9 @@ class SecurityAnalyzer:
 
                 func_names = self._resolve_func_names(node.func, aliases)
                 func_name = " ".join(func_names).lower()
+                if not KEYED_HASH_USERS.isdisjoint(func_names):
+                    keyed_hashes.update(id(arg) for arg in node.args)
+                    keyed_hashes.update(id(kw.value) for kw in node.keywords)
 
                 # A parameter or local variable is not the import of the same name
                 is_local = not local_names.isdisjoint(
@@ -652,7 +668,7 @@ class SecurityAnalyzer:
 
                 # Check for weak hash algorithms
                 constructed = set()
-                if not is_local:
+                if not is_local and id(node) not in keyed_hashes:
                     constructed = {
                         WEAK_HASH_CALLS[name]
                         for name in func_names
@@ -926,6 +942,7 @@ class SecurityAnalyzer:
                 *self.XML_PARSERS,
                 *WEAK_CIPHER_CALLS,
                 *WEAK_HASH_CALLS,
+                *KEYED_HASH_USERS,
                 *(f"hashlib.{algo}" for algo in self.WEAK_HASHES),
             }
             starred = {f"{module}.{name}" for module in aliases.get("*", ())}

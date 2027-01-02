@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `security scan` reports calls that create a weak cipher of PyCryptodome or
   `cryptography`: DES, RC2 and RC4 as high, triple DES, Blowfish, CAST and IDEA as medium.
   Projects that use them see new findings.
-- `security scan` reports MD5 and SHA-1 created with PyCryptodome or `cryptography`, as it
-  did for `hashlib`.
+- `security scan` reports MD5 and SHA-1 created with PyCryptodome or `cryptography`, so
+  projects that create them see new findings. A `cryptography` hash passed straight to
+  HMAC, HOTP, TOTP, MGF1 or OAEP is not reported.
 
 ### Changed
 
