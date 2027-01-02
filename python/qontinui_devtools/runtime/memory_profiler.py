@@ -10,8 +10,10 @@ This module provides tools for:
 
 import gc
 import logging
+import os
 import threading
 import time
+import weakref
 from array import array
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -123,6 +125,22 @@ class MemoryProfiler:
         self._sampler: threading.Thread | None = None
         self._stop_sampling = threading.Event()
         self._sampling_errors: list[str] = []
+        self._stopped_by_sampler = False
+        if hasattr(os, "register_at_fork"):
+            profiler = weakref.WeakMethod(self._after_fork)
+            os.register_at_fork(
+                after_in_child=lambda: (method := profiler()) and method()
+            )
+
+    def _after_fork(self) -> None:
+        """Make the copy in a forked process usable. No sampler runs there.
+
+        Another thread may have held the locks, and does not exist in this process.
+        """
+        self._snapshot_lock = threading.RLock()
+        self._state_lock = threading.RLock()
+        self._stop_sampling = threading.Event()
+        self._sampler = None
 
     def start(self) -> None:
         """Take the baseline and start the background snapshots, if any."""
@@ -137,6 +155,7 @@ class MemoryProfiler:
             self._sampling_errors = []
             if self._interval is not None:
                 self._stop_sampling.clear()
+                self._stopped_by_sampler = False
                 self._sampler = threading.Thread(
                     target=self._sample,
                     args=(self._interval,),
@@ -147,7 +166,16 @@ class MemoryProfiler:
             self._running = True
 
     def stop(self) -> None:
-        """Stop memory profiling. Waits for a background snapshot in progress."""
+        """Stop memory profiling. Waits for a background snapshot in progress.
+
+        A finalizer that such a snapshot runs may call this too. Nothing can be waited
+        for then, and the profiler stops when the snapshot is complete.
+        """
+        if threading.current_thread() is self._sampler:
+            self._stopped_by_sampler = True
+            self._stop_sampling.set()
+            return
+
         with self._state_lock:
             if not self._running:
                 return
@@ -156,11 +184,13 @@ class MemoryProfiler:
                 self._stop_sampling.set()
                 self._sampler.join()
                 self._sampler = None
+            self._finish()
 
-            if self._enable_tracemalloc:
-                tracemalloc.stop()
-
-            self._running = False
+    def _finish(self) -> None:
+        """Release what start() took, after the last background snapshot."""
+        if self._enable_tracemalloc:
+            tracemalloc.stop()
+        self._running = False
 
     def _sample(self, interval: float) -> None:
         """Take snapshots until stop() is called. Runs in the background thread."""
@@ -175,6 +205,8 @@ class MemoryProfiler:
                 logger.warning("A background memory snapshot failed: %r", e)
             took = time.monotonic() - began
             pause = max(interval - took, took)
+        if self._stopped_by_sampler:
+            self._finish()
 
     def take_snapshot(self) -> MemorySnapshot:
         """Take a memory snapshot. Waits for one that another thread is taking.

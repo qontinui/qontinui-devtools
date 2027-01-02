@@ -5,8 +5,10 @@ They wait for a state and not for a time. The deadline only ends a broken test.
 
 import logging
 import math
+import os
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable
 from typing import Any
 
@@ -17,8 +19,8 @@ from qontinui_devtools.runtime import MemoryProfiler
 pytestmark = pytest.mark.timeout(300)
 
 
-def wait_until(condition: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 180
+def wait_until(condition: Callable[[], bool], seconds: float = 180) -> None:
+    deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline, "the awaited state was not reached"
         time.sleep(0.01)
@@ -204,3 +206,67 @@ def test_report_of_a_profile_that_ended_after_the_baseline() -> None:
 def test_interval_must_be_a_time(interval: Any) -> None:
     with pytest.raises(ValueError, match="snapshot_interval"):
         MemoryProfiler(snapshot_interval=interval)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="this system has no fork")
+@pytest.mark.filterwarnings("ignore:This process:DeprecationWarning")
+def test_forked_process_does_not_wait_for_the_sampler() -> None:
+    profiler = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.01)
+    parent = os.getpid()
+    sampling, go_on = threading.Event(), threading.Event()
+
+    def walk() -> None:
+        if os.getpid() == parent and threading.current_thread() is profiler._sampler:
+            sampling.set()
+            go_on.wait(180)
+
+    replace_walk(profiler, walk)
+    profiler.start()
+    child = 0
+    try:
+        assert sampling.wait(180)
+        child = os.fork()
+        if child == 0:
+            # The sampler held the lock, and does not exist here
+            try:
+                profiler.take_snapshot()
+                profiler.stop()
+            finally:
+                os._exit(1 if profiler.is_running else 0)
+        ended: list[int] = []
+
+        def has_ended() -> bool:
+            pid, status = os.waitpid(child, os.WNOHANG)
+            if pid:
+                ended.append(os.waitstatus_to_exitcode(status))
+            return bool(pid)
+
+        try:
+            wait_until(has_ended, seconds=60)
+        finally:
+            if not ended:
+                os.kill(child, 9)
+                os.waitpid(child, 0)
+        assert ended == [0]
+    finally:
+        go_on.set()
+        profiler.stop()
+
+
+def test_stop_from_a_snapshot_in_the_background() -> None:
+    """A finalizer that runs during a snapshot may stop the profiler."""
+    profiler = MemoryProfiler(enable_tracemalloc=True, snapshot_interval=0.01)
+
+    def walk() -> None:
+        if threading.current_thread() is profiler._sampler:
+            profiler.stop()
+
+    replace_walk(profiler, walk)
+    for _ in range(2):  # It can start again
+        profiler.start()
+        assert profiler.is_running
+        sampler = sampler_of(profiler)
+        wait_until(lambda thread=sampler: not thread.is_alive())  # type: ignore[misc]
+        assert not profiler.is_running
+        assert profiler.sampling_errors == []
+        assert not tracemalloc.is_tracing()
