@@ -601,7 +601,7 @@ def py_spy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ("os._exit(0)", 1),
         ("import atexit; atexit.register(os._exit, 5)", 1),
         ("sys.exit(0.0)", 1),
-        ("from concurrent.futures import *; ThreadPoolExecutor().submit(int)", 0),
+        ("from concurrent.futures import *\npool = ThreadPoolExecutor()\npool.submit(int)", 0),
     ],
 )
 @pytest.mark.usefixtures("py_spy")
