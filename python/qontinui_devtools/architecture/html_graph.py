@@ -1,6 +1,8 @@
 """Interactive HTML graph generator using D3.js."""
 
 import json
+from html import escape
+from typing import Any
 
 from .graph_visualizer import GraphEdge, GraphNode
 
@@ -26,12 +28,17 @@ def generate_html_graph(
 
     # Generate HTML
     html = HTML_TEMPLATE.format(
-        title=title,
-        nodes_json=json.dumps(nodes_data, indent=2),
-        edges_json=json.dumps(edges_data, indent=2),
+        title=escape(title),
+        nodes_json=_script_json(nodes_data),
+        edges_json=_script_json(edges_data),
     )
 
     return html
+
+
+def _script_json(data: Any) -> str:
+    """Serialize data for a script element; without "<" it cannot end the element."""
+    return json.dumps(data, indent=2).replace("<", "\\u003c")
 
 
 HTML_TEMPLATE = """<!DOCTYPE html>
@@ -521,6 +528,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             d.fy = null;
         }}
 
+        // Names come from the scanned project: escape them before innerHTML
+        function escapeHtml(value) {{
+            return String(value).replace(/[&<>"']/g, c => `&#${{c.charCodeAt(0)}};`);
+        }}
+
         // Show node details
         function showDetails(event, d) {{
             const details = document.getElementById('details');
@@ -532,11 +544,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             let html = `
                 <div class="metric">
                     <span class="metric-label">ID:</span>
-                    <span class="metric-value">${{d.id}}</span>
+                    <span class="metric-value">${{escapeHtml(d.id)}}</span>
                 </div>
                 <div class="metric">
                     <span class="metric-label">Type:</span>
-                    <span class="metric-value">${{d.node_type}}</span>
+                    <span class="metric-value">${{escapeHtml(d.node_type)}}</span>
                 </div>
             `;
 
@@ -544,7 +556,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 html += `
                     <div class="metric">
                         <span class="metric-label">Package:</span>
-                        <span class="metric-value">${{d.package}}</span>
+                        <span class="metric-value">${{escapeHtml(d.package)}}</span>
                     </div>
                 `;
             }}
@@ -552,8 +564,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             for (const [key, value] of Object.entries(d.metrics || {{}})) {{
                 html += `
                     <div class="metric">
-                        <span class="metric-label">${{key}}:</span>
-                        <span class="metric-value">${{value}}</span>
+                        <span class="metric-label">${{escapeHtml(key)}}:</span>
+                        <span class="metric-value">${{escapeHtml(value)}}</span>
                     </div>
                 `;
             }}

@@ -346,8 +346,8 @@ class ReportAggregator:
             if god_class_details:
                 content += "<h3>God Classes:</h3><ul>"
                 for cls in god_class_details[:3]:
-                    if hasattr(cls, "class_name"):
-                        content += f"<li><code>{html.escape(cls.class_name)}</code> - {cls.method_count} methods</li>"
+                    if hasattr(cls, "name"):
+                        content += f"<li><code>{html.escape(cls.name)}</code> - {cls.method_count} methods</li>"
                     else:
                         content += f"<li>{html.escape(str(cls))}</li>"
                 content += "</ul>"
@@ -358,8 +358,8 @@ class ReportAggregator:
             if god_class_details:
                 content += "<h3>Top God Classes:</h3><ul>"
                 for cls in god_class_details[:5]:
-                    if hasattr(cls, "class_name"):
-                        content += f"<li><code>{html.escape(cls.class_name)}</code> - {cls.method_count} methods</li>"
+                    if hasattr(cls, "name"):
+                        content += f"<li><code>{html.escape(cls.name)}</code> - {cls.method_count} methods</li>"
                     else:
                         content += f"<li>{html.escape(str(cls))}</li>"
                 content += "</ul>"

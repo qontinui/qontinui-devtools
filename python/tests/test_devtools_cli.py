@@ -1,5 +1,6 @@
 """Tests of the analysis commands through the command line entry point."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -199,3 +200,51 @@ def test_concurrency_check_says_that_every_file_is_excluded(
     assert "Nothing was analyzed: all 1 Python files match an exclude" in output
     assert "test_" in output
     assert "[OK]" not in output
+
+
+def test_security_scan_names_files_it_could_not_analyze(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    command = ["security", "scan", "--format", "html", "--output", "report.html"]
+    output = run(command, "def broken(:\n", tmp_path, monkeypatch, capsys)
+
+    assert "Not analyzed: 1 file(s)" in output
+    assert "Files Not Analyzed" in (tmp_path / "report.html").read_text()
+
+
+def test_security_html_report_escapes_the_scanned_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source = 'import hashlib\nhashlib.md5(b"<script>alert(1)</script>")\n'
+    command = ["security", "scan", "--format", "html", "--output", "report.html"]
+    run(command, source, tmp_path, monkeypatch, capsys)
+
+    report = (tmp_path / "report.html").read_text()
+    assert "<script>" not in report
+    assert "&lt;script&gt;" in report
+
+
+def test_security_scan_of_paths_with_odd_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project = tmp_path / "odd" / "a["
+    project.mkdir(parents=True)
+    (project / "x].py").write_text("import hashlib\nhashlib.md5(b'x')\n")
+    (project / os.fsdecode(b"b\xff.py")).write_text("def f(:\n")
+    monkeypatch.chdir(tmp_path)
+
+    for format in ("html", "text", "json"):
+        command = ["security", "scan", "odd", "--severity", "low"]
+        main([*command, "--format", format, "--output", "r"], standalone_mode=False)
+
+        assert "a[/x].py:2" in capsys.readouterr().out
+        assert "udcff" in (tmp_path / "r").read_text(encoding="utf-8")
+
+    main(["security", "scan", "odd/a[/x].py"], standalone_mode=False)
+    assert "a[/x].py" in capsys.readouterr().out

@@ -217,5 +217,6 @@ class SecurityReport:
             lines.extend(
                 ["", f"Errors: {len(self.errors)} files could not be analyzed"]
             )
+            lines.extend(f"  {error}" for error in self.errors)
 
         return "\n".join(lines)

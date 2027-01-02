@@ -12,6 +12,7 @@ from typing import Any
 
 import click
 from rich.console import Console
+from rich.markup import escape
 
 # On Windows the default console encoder is cp1252 and rich prints unicode
 # status icons (✅, ❌). Reconfigure to UTF-8 so the hook never crashes with
@@ -21,7 +22,7 @@ for _stream in (sys.stdout, sys.stderr):
     if _reconfigure is not None:
         _reconfigure(encoding="utf-8", errors="replace")
 
-console = Console()
+console = Console(emoji=False)
 
 
 def get_staged_python_files() -> list[str]:
@@ -102,7 +103,7 @@ def check_circular_imports(filenames: Sequence[str]) -> None:
             console.print(f"[red]❌ Found {len(cycles)} circular dependencies:[/red]")
             for i, cycle in enumerate(cycles, 1):
                 cycle_path = " → ".join(cycle.cycle)
-                console.print(f"  {i}. {cycle_path}")
+                console.print(f"  {i}. {escape(cycle_path)}")
             sys.exit(1)
         else:
             console.print("[green]✅ No circular imports found[/green]")
@@ -114,7 +115,7 @@ def check_circular_imports(filenames: Sequence[str]) -> None:
         )
         sys.exit(0)
     except Exception as e:
-        console.print(f"[red]Error checking circular imports: {e}[/red]")
+        console.print(f"[red]Error checking circular imports: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -183,7 +184,9 @@ def check_new_god_classes(
         if found_god_classes:
             console.print(f"[red]❌ Found {len(found_god_classes)} god classes:[/red]")
             for god_class in found_god_classes:
-                console.print(f"  • {god_class.name} in {god_class.file_path}")
+                console.print(
+                    f"  • {escape(f'{god_class.name} in {god_class.file_path}')}"
+                )
                 console.print(
                     f"    ({god_class.line_count} lines, {god_class.method_count} methods)"
                 )
@@ -202,7 +205,7 @@ def check_new_god_classes(
         )
         sys.exit(0)
     except Exception as e:
-        console.print(f"[red]Error checking god classes: {e}[/red]")
+        console.print(f"[red]Error checking god classes: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -263,7 +266,7 @@ def check_race_conditions(filenames: Sequence[str], severity: str) -> None:
                     found_issues.append((file, race))
 
         for path, error in detector.parse_errors.items():
-            console.print(f"[red]❌ Could not analyze {path}: {error}[/red]")
+            console.print(f"[red]❌ {escape(f'Could not analyze {path}: {error}')}[/red]")
 
         if found_issues:
             console.print(
@@ -271,11 +274,11 @@ def check_race_conditions(filenames: Sequence[str], severity: str) -> None:
                 f"with severity >= {severity}:[/red]"
             )
             for file, race in found_issues:
-                console.print(f"  • [{race.severity.upper()}] in {file}")
-                console.print(f"    {race.description}")
+                console.print(f"  • [{race.severity.upper()}] in {escape(str(file))}")
+                console.print(f"    {escape(race.description)}")
                 state = race.shared_state
                 console.print(
-                    f"    Location: line {state.line_number} ('{state.name}')"
+                    escape(f"    Location: line {state.line_number} ('{state.name}')")
                 )
 
             console.print(
@@ -296,7 +299,7 @@ def check_race_conditions(filenames: Sequence[str], severity: str) -> None:
         )
         sys.exit(0)
     except Exception as e:
-        console.print(f"[red]Error checking race conditions: {e}[/red]")
+        console.print(f"[red]Error checking race conditions: {escape(str(e))}[/red]")
         sys.exit(1)
 
 
@@ -354,7 +357,10 @@ def check_complexity(filenames: Sequence[str], max_complexity: int) -> None:
             )
             for file, result in high_complexity_functions:
                 console.print(
-                    f"  • {result.name} in {file} (complexity: {result.complexity})"
+                    escape(
+                        f"  • {result.name} in {file} "
+                        f"(complexity: {result.complexity})"
+                    )
                 )
 
             console.print(
@@ -374,7 +380,7 @@ def check_complexity(filenames: Sequence[str], max_complexity: int) -> None:
         )
         sys.exit(0)
     except Exception as e:
-        console.print(f"[red]Error checking complexity: {e}[/red]")
+        console.print(f"[red]Error checking complexity: {escape(str(e))}[/red]")
         sys.exit(1)
 
 

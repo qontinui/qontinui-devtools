@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
@@ -62,7 +63,7 @@ class TypeCoverageAnalyzer:
         """
         self.root_path = Path(root_path).resolve()
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
 
         # State
         self.files: list[Path] = []
@@ -84,7 +85,7 @@ class TypeCoverageAnalyzer:
         """
         if self.verbose:
             self.console.print(
-                f"\n[bold]Analyzing TypeScript type coverage:[/bold] {self.root_path}"
+                f"\n[bold]Analyzing TypeScript type coverage:[/bold] {escape(str(self.root_path))}"
             )
 
         # Find TypeScript files (not JavaScript)
@@ -324,7 +325,7 @@ class TypeCoverageAnalyzer:
                 )
                 table.add_row(
                     issue.type,
-                    str(rel_path),
+                    escape(str(rel_path)),
                     str(issue.line_number),
                     issue.severity,
                 )

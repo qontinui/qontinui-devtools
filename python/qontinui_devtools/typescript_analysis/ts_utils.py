@@ -1,7 +1,5 @@
 """Utilities for parsing TypeScript/JavaScript files.
 
-from typing import Any, Any
-
 This module provides functions to parse and analyze TS/JS files without
 requiring Node.js or external dependencies.
 """

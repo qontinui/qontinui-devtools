@@ -11,6 +11,7 @@ from typing import Any
 
 import networkx as nx
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from .ts_utils import (
@@ -67,7 +68,7 @@ class CircularDependencyDetector:
         """
         self.root_path = Path(root_path).resolve()
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
 
         # State populated during analysis
         self.file_map: dict[str, Path] = {}  # module -> file path
@@ -85,7 +86,7 @@ class CircularDependencyDetector:
 
         if self.verbose:
             self.console.print(
-                f"\n[bold]Analyzing TypeScript/JavaScript project:[/bold] {self.root_path}"
+                f"\n[bold]Analyzing TypeScript/JavaScript project:[/bold] {escape(str(self.root_path))}"
             )
 
         # Step 1: Scan directory for TS/JS files
@@ -166,7 +167,7 @@ class CircularDependencyDetector:
 
         except Exception as e:
             if self.verbose:
-                self.console.print(f"[red]Error finding cycles: {e}[/red]")
+                self.console.print(f"[red]Error finding cycles: {escape(str(e))}[/red]")
             self.cycles = []
 
     def _analyze_cycles(self) -> list[CircularDependency]:
@@ -248,11 +249,14 @@ class CircularDependencyDetector:
 
             # Print the cycle
             for j, module in enumerate(cycle.cycle[:-1]):
-                self.console.print(f"   {module}")
+                self.console.print(f"   {escape(module)}")
                 if j < len(cycle.import_chain):
                     imp = cycle.import_chain[j]
                     self.console.print(
-                        f"      -> imports from '{imp.source}' (line {imp.line_number})"
+                        escape(
+                            f"      -> imports from '{imp.source}' "
+                            f"(line {imp.line_number})"
+                        )
                     )
 
             self.console.print()

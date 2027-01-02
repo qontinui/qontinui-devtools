@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   profiled the tool itself, and the other two showed simulated data.
 - `trace analyze` and `trace report` read the file that `trace events` saves.
 - `MemoryProfiler(snapshot_interval=...)` takes snapshots in the background.
+- `security scan` reports calls that create a weak cipher of PyCryptodome or
+  `cryptography`: DES, RC2 and RC4 as high, triple DES, Blowfish, CAST and IDEA as medium.
+  Projects that use them see new findings.
+- `security scan` reports MD5 and SHA-1 created with PyCryptodome or `cryptography`, so
+  projects that create them see new findings. A `cryptography` hash passed straight to
+  HMAC, HOTP, TOTP, MGF1 or OAEP is not reported.
 - `ActionProfiler(enable_stack_sampling=True)` samples the call stacks of each action, and
   reads the peak memory with every sample. Before, it did nothing, and
   `generate_flame_graph()` always failed.
@@ -43,6 +49,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The HTML reports and pages escape the names, paths and messages they take from a scanned
+  project, and output paths containing `[...]` are printed as they are.
+- Console output prints names, paths, source text and error messages containing `[...]` as
+  they are, such as a Next.js `app/[id]/page.ts` or a `list[str]` suggestion. Before, they
+  were read as styling, which dropped text or crashed the command. Names such as `a::b::c`
+  are no longer turned into emoji.
+- `import check` exits with 1 when the analysis fails. Before, it exited with 0 unless
+  `--strict` was given.
+- The migration dashboard's default page shows `<`, `>` and `&` in the report data as they
+  are, not as `\u003c` and the like.
+- The quality report lists god classes by name. Before, it printed each object's text.
+- `security scan` names the files it could not read or parse, and lists them in the report.
+  Before, a broken file read as a clean one and counted as scanned.
+- `security scan` of a single file scans it. Before, it scanned nothing and reported no issues.
+- `security scan` names the directories it could not read, instead of skipping them.
+- `security scan` reads a file in the encoding it declares. Before, it skipped files with a
+  byte order mark or an encoding that isn't UTF-8.
+- `security scan` follows Python's scopes in comprehensions: it reports a weak cipher created
+  in the first iterable, and not one named by a local that `:=` binds.
+- The HTML report of `security scan` escapes the scanned code, so a scanned file can no longer
+  put markup or scripts into it.
 - `MemoryProfiler.generate_report()` of a profile with a single snapshot
 - `brobot_migration` `migrate --preserve-structure` and `--no-preserve-structure` override
   a `--config` file. Before, they had no effect with one.

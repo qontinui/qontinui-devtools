@@ -5,7 +5,9 @@ Tests cover all vulnerability types with both positive and negative cases,
 false positive handling, severity classification, and remediation suggestions.
 """
 
+import os
 import tempfile
+import textwrap
 from collections.abc import Generator
 from pathlib import Path
 
@@ -565,6 +567,113 @@ def hash_data(data):
 
     crypto_vulns = [v for v in vulns if v.type == VulnerabilityType.WEAK_CRYPTO]
     assert len(crypto_vulns) == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "algorithm"),
+    [
+        ("from Crypto.Hash import MD5\n\nMD5.new(data)\n", "MD5"),
+        ("from Cryptodome.Hash import SHA1 as S\n\nS.new(data)\n", "SHA1"),
+        ("from Crypto.Hash import *\n\nMD5.new(data)\n", "MD5"),
+        (
+            "from cryptography.hazmat.primitives import hashes\n\nhashes.SHA1()\n",
+            "SHA1",
+        ),
+        ("from cryptography.hazmat.primitives.hashes import MD5\n\nMD5()\n", "MD5"),
+    ],
+)
+def test_weak_hash_outside_hashlib(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str, algorithm: str
+) -> None:
+    """Test that a weak hash of another package is reported."""
+    file_path = temp_dir / "weak_hash.py"
+    file_path.write_text(code)
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [(v.description, v.severity, v.cwe_id) for v in vulns] == [
+        (
+            f"Use of weak cryptographic algorithm: {algorithm}",
+            Severity.MEDIUM,
+            "CWE-328",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "hmac.HMAC(key, hashes.SHA1())",
+        "hmac.HMAC(key, algorithm=hashes.MD5())",
+        "HOTP(key, 6, hashes.SHA1())",
+        "TOTP(key, 6, hashes.SHA1(), 30)",
+        "padding.OAEP(padding.MGF1(hashes.SHA1()), hashes.SHA1(), None)",
+    ],
+)
+def test_hash_of_a_keyed_construction_is_not_reported(
+    analyzer: SecurityAnalyzer, temp_dir: Path, use: str
+) -> None:
+    """Test that a hash is left alone where collisions in it do not matter."""
+    file_path = temp_dir / "keyed_hash.py"
+    file_path.write_text(
+        "from cryptography.hazmat.primitives import hashes, hmac\n"
+        "from cryptography.hazmat.primitives.asymmetric import padding\n"
+        "from cryptography.hazmat.primitives.twofactor.hotp import HOTP\n"
+        "from cryptography.hazmat.primitives.twofactor.totp import TOTP\n\n"
+        f"{use}\n"
+    )
+
+    assert analyzer.analyze_file(str(file_path)) == []
+
+
+def test_parameter_named_like_a_keyed_construction_hides_nothing(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that only the imported HMAC exempts the hash it is given."""
+    file_path = temp_dir / "shadowed.py"
+    file_path.write_text(
+        "from cryptography.hazmat.primitives import hashes\n"
+        "from cryptography.hazmat.primitives.hmac import HMAC\n\n"
+        "def f(HMAC):\n"
+        "    HMAC(key, hashes.SHA1())\n"
+    )
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v.type for v in vulns] == [VulnerabilityType.WEAK_CRYPTO]
+
+
+def test_hash_of_a_signature_is_reported(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that a weak hash is reported where collisions in it matter."""
+    file_path = temp_dir / "signature.py"
+    file_path.write_text(
+        "from cryptography.hazmat.primitives import hashes\n\n"
+        "key.sign(data, scheme, hashes.SHA1())\n"
+    )
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v.type for v in vulns] == [VulnerabilityType.WEAK_CRYPTO]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from Crypto.Hash import SHA256\n\nSHA256.new(data)\n",
+        "from Crypto.Hash import MD5\n\ndef digest(MD5):\n    return MD5.new()\n",
+        "MD5.new(data)\n",
+    ],
+)
+def test_other_hash_calls_are_not_reported(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that a strong hash, a parameter and an unknown name are left alone."""
+    file_path = temp_dir / "other_hash.py"
+    file_path.write_text(code)
+
+    assert analyzer.analyze_file(str(file_path)) == []
 
 
 @pytest.mark.parametrize(
@@ -1371,3 +1480,141 @@ def unsafe_function(user_input):
 
     # Code snippet should contain the problematic line
     assert "os.system" in vulns[0].code_snippet
+
+
+# Comprehension scopes and files that can't be analyzed
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "y = [x for DES in DES.new(k)]",
+        "def f():\n    return {DES for DES in DES.new(k)}",
+    ],
+)
+def test_first_iterable_of_comprehension_uses_the_outer_name(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that the first iterable of a comprehension sees the import."""
+    path = temp_dir / "first.py"
+    path.write_text(f"from Crypto.Cipher import DES\n{code}\n")
+
+    assert len(analyzer.analyze_file(str(path))) == 1
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(x):\n    [(DES := y) for y in x]\n    DES.new(1)",
+        "def f(x):\n    [[(DES := y) for y in z] for z in x]\n    DES.new(1)",
+        "def f(x):\n    y = [a for a in x for b in DES.new(a) for DES in b]",
+    ],
+)
+def test_names_bound_in_comprehensions_hide_the_import(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that a local bound by a comprehension is not taken for the import."""
+    path = temp_dir / "local.py"
+    path.write_text(f"from Crypto.Cipher import DES\n{code}\n")
+
+    assert analyzer.analyze_file(str(path)) == []
+
+
+def test_report_lists_files_that_cannot_be_parsed(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that a broken file does not read as a clean one."""
+    (temp_dir / "broken.py").write_text("def f(:\n")
+    (temp_dir / "fine.py").write_text("x = 1\n")
+
+    report = analyzer.analyze_directory(str(temp_dir))
+
+    assert report.total_files_scanned == 1
+    assert len(report.errors) == 1
+    assert "broken.py" in report.errors[0]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"\xef\xbb\xbfimport hashlib\nhashlib.md5(b'x')\n",
+        b"# -*- coding: latin-1 -*-\nimport hashlib\nhashlib.md5('\xe9'.encode())\n",
+    ],
+)
+def test_file_is_read_in_its_declared_encoding(
+    analyzer: SecurityAnalyzer, temp_dir: Path, content: bytes
+) -> None:
+    """Test files with a byte order mark or a coding declaration."""
+    (temp_dir / "encoded.py").write_bytes(content)
+
+    report = analyzer.analyze_directory(str(temp_dir))
+
+    assert report.errors == []
+    assert len(report.vulnerabilities) == 1
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "def g(a=[(DES := y) for y in x]): pass",
+        "def g(a=(DES := x)): pass",
+        "@[(DES := y) for y in x][0]\ndef g(): pass",
+        "class C((DES := x)): pass",
+        "g = lambda a=(DES := x): a",
+        "[lambda a=(DES := y): a for y in x]",
+    ],
+)
+def test_names_bound_in_the_header_of_a_nested_scope_are_local(
+    analyzer: SecurityAnalyzer, temp_dir: Path, header: str
+) -> None:
+    """Test ``:=`` in what a nested scope evaluates in the function around it."""
+    path = temp_dir / "header.py"
+    path.write_text(
+        "from Crypto.Cipher import DES\ndef f(x):\n    DES.new(1)\n"
+        + textwrap.indent(header, "    ")
+    )
+
+    assert analyzer.analyze_file(str(path)) == []
+
+
+def test_report_of_a_single_file(analyzer: SecurityAnalyzer, temp_dir: Path) -> None:
+    """Test that a file given in place of a directory is scanned."""
+    (temp_dir / "one.py").write_text("import hashlib\nhashlib.md5(b'x')\n")
+
+    report = analyzer.analyze_directory(str(temp_dir / "one.py"))
+
+    assert report.total_files_scanned == 1
+    assert len(report.vulnerabilities) == 1
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions"
+)
+def test_report_lists_directories_that_cannot_be_read(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that an unreadable directory does not read as a clean one."""
+    locked = temp_dir / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        report = analyzer.analyze_directory(str(temp_dir))
+    finally:
+        locked.chmod(0o700)
+
+    assert len(report.errors) == 1
+    assert "locked" in report.errors[0]
+    assert "locked" in str(report)
+
+
+def test_snippet_shows_the_flagged_line(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that only newlines count as ends of lines."""
+    (temp_dir / "next_line.py").write_bytes(
+        b"# coding: latin-1\n# a\x85b\x85c\x85d\nimport hashlib\nhashlib.md5(b'x')\n"
+    )
+
+    vulns = analyzer.analyze_file(str(temp_dir / "next_line.py"))
+
+    assert "hashlib.md5" in vulns[0].code_snippet

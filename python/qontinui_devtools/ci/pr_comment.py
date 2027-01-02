@@ -11,8 +11,9 @@ from typing import Any
 import click
 from qontinui_schemas.common import utc_now
 from rich.console import Console
+from rich.markup import escape
 
-console = Console()
+console = Console(emoji=False)
 
 
 def format_trend(current: int, previous: int) -> str:
@@ -483,11 +484,11 @@ def generate_comment(
     # Write to file
     Path(output).write_text(comment)
 
-    console.print(f"[green]✅ PR comment generated: {output}[/green]")
+    console.print(f"[green]✅ PR comment generated: {escape(output)}[/green]")
 
     # Print preview
     console.print("\n[cyan]Preview:[/cyan]")
-    console.print(comment)
+    console.print(comment, markup=False)
 
 
 if __name__ == "__main__":

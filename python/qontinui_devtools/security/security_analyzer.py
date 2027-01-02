@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Comprehensive security analyzer for Python code.
 
 This module provides static analysis capabilities to detect common security
@@ -9,8 +7,10 @@ hardcoded secrets, insecure deserialization, weak cryptography, SSRF, and XXE.
 """
 
 import ast
+import os
 import re
 import time
+import tokenize
 from pathlib import Path
 
 from .models import SecurityReport, Severity, Vulnerability, VulnerabilityType
@@ -58,6 +58,27 @@ WEAK_CIPHER_CALLS = {
     for package in ("primitives", "decrepit")
     for name, cipher in CRYPTOGRAPHY_NAMES.items()
 }
+# Constructors of the weak hashes outside hashlib
+WEAK_HASH_CALLS = {
+    f"{package}.Hash.{algo.upper()}.new": algo
+    for package in ("Crypto", "Cryptodome")
+    for algo in ("md5", "sha1")
+} | {
+    f"cryptography.hazmat.primitives.hashes.{algo.upper()}": algo
+    for algo in ("md5", "sha1")
+}
+# A hash passed to one of these needs no resistance to collisions, which is what
+# MD5 and SHA-1 lack. hmac.new(key, msg, hashlib.sha1) is not reported either.
+KEYED_HASH_USERS = {
+    f"cryptography.hazmat.primitives.{name}"
+    for name in (
+        "hmac.HMAC",
+        "twofactor.hotp.HOTP",
+        "twofactor.totp.TOTP",
+        "asymmetric.padding.MGF1",
+        "asymmetric.padding.OAEP",
+    )
+}
 # The same names as strings, except two ordinary words and "rc2", which more often
 # names a release candidate
 WEAK_CIPHER_STRINGS = {
@@ -72,6 +93,22 @@ WEAK_CIPHER_STRINGS = {
 }
 
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+NESTED_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def find_comprehension_bindings(node: ast.AST) -> set[str]:
+    """Find the names that ``:=`` in a comprehension binds in the function around it."""
+    found: set[str] = set()
+    pending = [node]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, ast.NamedExpr):
+            found.add(part.target.id)
+        if isinstance(part, ast.Lambda):
+            pending.append(part.args)  # Its defaults are not inside the lambda
+        else:
+            pending.extend(ast.iter_child_nodes(part))
+    return found
 
 
 def find_local_names(tree: ast.AST) -> set[int]:
@@ -81,6 +118,8 @@ def find_local_names(tree: ast.AST) -> set[int]:
     the comprehension if they are its variables.
     """
     found: set[int] = set()
+    # What is hidden from the first iterable of each comprehension
+    outside: dict[int, frozenset[str]] = {}
     pending: list[tuple[ast.AST, frozenset[str]]] = [(tree, frozenset())]
     while pending:
         node, hidden = pending.pop()
@@ -109,11 +148,25 @@ def find_local_names(tree: ast.AST) -> set[int]:
                     part, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
                 ):
                     bound.add(part.name)
-                elif not isinstance(part, (ast.Lambda, *COMPREHENSIONS)):
+                if isinstance(part, COMPREHENSIONS):
+                    bound.update(find_comprehension_bindings(part))
+                elif isinstance(part, NESTED_SCOPES):
+                    # Decorators, defaults and base classes belong to this scope
+                    body_of_part: list[ast.AST] = (
+                        [*part.body] if isinstance(part.body, list) else [part.body]
+                    )
+                    own.extend(
+                        child
+                        for child in ast.iter_child_nodes(part)
+                        if child not in body_of_part
+                    )
+                else:
                     own.extend(ast.iter_child_nodes(part))
             inner = (hidden | bound) - imported
         elif isinstance(node, COMPREHENSIONS):
             body = [*ast.iter_child_nodes(node)]
+            # Python evaluates it in the scope around the comprehension
+            outside[id(node.generators[0].iter)] = hidden
             inner = hidden | {
                 name.id
                 for generator in node.generators
@@ -122,7 +175,8 @@ def find_local_names(tree: ast.AST) -> set[int]:
             }
         for child in ast.iter_child_nodes(node):
             # Decorators and default values belong to the scope around the function
-            pending.append((child, inner if child in body else hidden))
+            scope = inner if child in body else hidden
+            pending.append((child, outside.get(id(child), scope)))
     return found
 
 
@@ -263,37 +317,38 @@ class SecurityAnalyzer:
             file_path: Path to the Python file
 
         Returns:
-            List of detected vulnerabilities
+            List of detected vulnerabilities, empty if the file can't be analyzed.
+            ``analyze_directory`` lists such files in the errors of its report.
         """
+        try:
+            return self._scan_file(file_path)
+        except Exception:
+            return []
+
+    def _scan_file(self, file_path: str) -> list[Vulnerability]:
+        """Analyze a file, raising if it can't be read or parsed."""
         self.vulnerabilities = []
         self.current_file = file_path
 
-        try:
-            with open(file_path, encoding="utf-8") as f:
-                source = f.read()
-                self.current_source_lines = source.splitlines()
+        # Reads the file in the encoding it declares, as Python does
+        with tokenize.open(file_path) as f:
+            source = f.read()
+        # Only at newlines, as the line numbers of the syntax tree count them
+        self.current_source_lines = source.removesuffix("\n").split("\n")
 
-            # Parse AST
-            tree = ast.parse(source, filename=file_path)
+        tree = ast.parse(source, filename=file_path)
 
-            # Run all detectors
-            self._detect_sql_injection(tree)
-            self._detect_command_injection(tree)
-            self._detect_path_traversal(tree)
-            self._detect_hardcoded_secrets(source)
-            self._detect_insecure_deserialization(tree)
-            self._detect_weak_crypto(tree)
-            self._detect_ssrf(tree)
-            self._detect_xxe(tree)
+        # Run all detectors
+        self._detect_sql_injection(tree)
+        self._detect_command_injection(tree)
+        self._detect_path_traversal(tree)
+        self._detect_hardcoded_secrets(source)
+        self._detect_insecure_deserialization(tree)
+        self._detect_weak_crypto(tree)
+        self._detect_ssrf(tree)
+        self._detect_xxe(tree)
 
-            return self.vulnerabilities
-
-        except SyntaxError:
-            # Skip files with syntax errors
-            return []
-        except Exception:
-            # Skip files that can't be parsed
-            return []
+        return self.vulnerabilities
 
     def analyze_directory(
         self, directory: str, recursive: bool = True
@@ -302,7 +357,7 @@ class SecurityAnalyzer:
         Analyze all Python files in a directory.
 
         Args:
-            directory: Path to directory
+            directory: Path to a directory, or to a single file
             recursive: Whether to analyze subdirectories
 
         Returns:
@@ -313,13 +368,7 @@ class SecurityAnalyzer:
         files_scanned = 0
         errors: list[str] = []
 
-        directory_path = Path(directory)
-
-        # Find all Python files
-        if recursive:
-            python_files = list(directory_path.rglob("*.py"))
-        else:
-            python_files = list(directory_path.glob("*.py"))
+        python_files = self._find_python_files(directory, recursive, errors)
 
         # Filter out excluded patterns
         python_files = [f for f in python_files if not self._is_excluded(str(f))]
@@ -327,11 +376,11 @@ class SecurityAnalyzer:
         # Analyze each file
         for file_path in python_files:
             try:
-                vulns = self.analyze_file(str(file_path))
+                vulns = self._scan_file(str(file_path))
                 all_vulnerabilities.extend(vulns)
                 files_scanned += 1
             except Exception as e:
-                errors.append(f"{file_path}: {str(e)}")
+                errors.append(self._printable(f"{file_path}: {e}"))
 
         # Count vulnerabilities by severity
         severity_counts = {
@@ -358,6 +407,28 @@ class SecurityAnalyzer:
             scan_duration=scan_duration,
             errors=errors,
         )
+
+    def _find_python_files(
+        self, path: str, recursive: bool, errors: list[str]
+    ) -> list[Path]:
+        """Find the files to scan, adding unreadable directories to ``errors``."""
+        if Path(path).is_file():
+            return [Path(path)]
+
+        def note(error: OSError) -> None:
+            errors.append(self._printable(f"{error.filename}: {error.strerror}"))
+
+        found: list[Path] = []
+        for directory, subdirectories, names in os.walk(path, onerror=note):
+            found.extend(Path(directory, n) for n in names if os.path.normcase(n).endswith(".py"))
+            if not recursive:
+                subdirectories.clear()
+        return found
+
+    @staticmethod
+    def _printable(text: str) -> str:
+        """Escape what a file name holds that is not valid UTF-8."""
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
     def _is_excluded(self, file_path: str) -> bool:
         """Check if file matches any exclude pattern."""
@@ -607,6 +678,7 @@ class SecurityAnalyzer:
             name: (cipher, "CWE-327") for name, cipher in WEAK_CIPHER_STRINGS.items()
         }
         declared_algorithms: set[int] = set()  # hashlib.new("md5", usedfor...=False)
+        keyed_hashes: set[int] = set()  # HMAC(key, hashes.SHA1())
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
@@ -617,6 +689,13 @@ class SecurityAnalyzer:
 
                 func_names = self._resolve_func_names(node.func, aliases)
                 func_name = " ".join(func_names).lower()
+                # A parameter or local variable is not the import of the same name
+                is_local = not local_names.isdisjoint(
+                    id(part) for part in ast.walk(node.func)
+                )
+                if not is_local and not KEYED_HASH_USERS.isdisjoint(func_names):
+                    keyed_hashes.update(id(arg) for arg in node.args)
+                    keyed_hashes.update(id(kw.value) for kw in node.keywords)
 
                 # Check for constructors of weak ciphers
                 ciphers = {
@@ -624,7 +703,7 @@ class SecurityAnalyzer:
                     for name in func_names
                     if name in WEAK_CIPHER_CALLS
                 }
-                if local_names.isdisjoint(id(part) for part in ast.walk(node.func)):
+                if not is_local:
                     for cipher in sorted(ciphers):
                         severity, reason = WEAK_CIPHERS[cipher]
                         self._add_vulnerability(
@@ -639,8 +718,17 @@ class SecurityAnalyzer:
                         )
 
                 # Check for weak hash algorithms
+                constructed = set()
+                if not is_local and id(node) not in keyed_hashes:
+                    constructed = {
+                        WEAK_HASH_CALLS[name]
+                        for name in func_names
+                        if name in WEAK_HASH_CALLS
+                    }
                 for weak_algo, (algo_name, cwe) in self.WEAK_HASHES.items():
-                    if weak_algo in func_name and "hashlib" in func_name:
+                    if weak_algo in constructed or (
+                        weak_algo in func_name and "hashlib" in func_name
+                    ):
                         self._add_vulnerability(
                             VulnerabilityType.WEAK_CRYPTO,
                             Severity.MEDIUM,
@@ -904,6 +992,8 @@ class SecurityAnalyzer:
             known = {
                 *self.XML_PARSERS,
                 *WEAK_CIPHER_CALLS,
+                *WEAK_HASH_CALLS,
+                *KEYED_HASH_USERS,
                 *(f"hashlib.{algo}" for algo in self.WEAK_HASHES),
             }
             starred = {f"{module}.{name}" for module in aliases.get("*", ())}

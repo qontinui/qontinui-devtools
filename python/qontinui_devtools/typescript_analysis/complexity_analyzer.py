@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from .ts_utils import count_lines_of_code, find_ts_js_files
@@ -76,7 +77,7 @@ class ComplexityAnalyzer:
         """
         self.root_path = Path(root_path).resolve()
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
 
         # Thresholds
         self.max_file_lines = max_file_lines
@@ -101,7 +102,7 @@ class ComplexityAnalyzer:
         """
         if self.verbose:
             self.console.print(
-                f"\n[bold]Analyzing TypeScript/JavaScript complexity:[/bold] {self.root_path}"
+                f"\n[bold]Analyzing TypeScript/JavaScript complexity:[/bold] {escape(str(self.root_path))}"
             )
 
         # Find all files
@@ -413,8 +414,8 @@ class ComplexityAnalyzer:
                 )
                 table.add_row(
                     issue.type,
-                    issue.name,
-                    str(rel_path),
+                    escape(issue.name),
+                    escape(str(rel_path)),
                     str(issue.line_number),
                     str(issue.metric),
                     str(issue.threshold),

@@ -151,7 +151,7 @@ def world():
             # Mock god class details
             class MockGodClass:
                 def __init__(self, name: str, method_count: int) -> None:
-                    self.class_name = name
+                    self.name = name
                     self.method_count = method_count
 
             aggregator.results = {
@@ -170,6 +170,7 @@ def world():
             assert section.id == "architecture"
             assert section.severity == "warning"
             assert "2" in section.content
+            assert "<code>BigClass</code> - 30 methods" in section.content
 
     def test_create_quality_section(self) -> None:
         """Test creating code quality section."""

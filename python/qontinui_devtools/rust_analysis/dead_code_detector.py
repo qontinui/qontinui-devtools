@@ -1,7 +1,5 @@
 """Dead code detector for Rust codebases.
 
-from typing import Any, Any
-
 This module provides functionality to detect unused code including:
 - Unused functions
 - Unused structs
