@@ -401,3 +401,49 @@ def test_migrate_does_not_overwrite(
 
     assert finished.read_text() == "def test_mine():\n    pass\n"
     assert f"{finished} already exists and was not overwritten" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("configured", "flags", "expected"),
+    [
+        ("minimal", [], "minimal"),
+        ("minimal", ["-v"], "normal"),
+        ("minimal", ["-vv"], "detailed"),
+        ("detailed", ["-v"], "detailed"),
+        ("normal", [], "normal"),
+        ("minimal", ["-vvv"], "detailed"),
+        ("debug", ["-v"], "normal"),
+    ],
+)
+def test_verbose_raises_the_configured_diagnostic_level(
+    cli: TestMigrationCLI,
+    tmp_path: Path,
+    configured: str,
+    flags: list[str],
+    expected: str,
+) -> None:
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "source_directories": [],
+                "target_directory": "b",
+                "diagnostic_level": configured,
+            }
+        )
+    )
+    args = cli.parser.parse_args([*flags, "--config", str(config_file), "discover", "source"])
+
+    assert ConfigLoader.load_or_create(args).diagnostic_level == expected
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [([], "minimal"), (["-v"], "normal"), (["-vv"], "detailed")],
+)
+def test_verbose_sets_the_diagnostic_level_without_a_file(
+    cli: TestMigrationCLI, flags: list[str], expected: str
+) -> None:
+    args = cli.parser.parse_args([*flags, "discover", "source"])
+
+    assert ConfigLoader.load_or_create(args).diagnostic_level == expected

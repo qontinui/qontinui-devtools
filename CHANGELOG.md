@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `-v` and `-vv` of `brobot_migration` raise `diagnostic_level` of a `--config` file.
+  Before, the level of the file replaced them.
 - `MemoryProfiler.generate_report()` of a profile with a single snapshot
 - `brobot_migration` `migrate --preserve-structure` and `--no-preserve-structure` override
   a `--config` file. Before, they had no effect with one.
