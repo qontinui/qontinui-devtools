@@ -11,20 +11,29 @@ _FORMAT = "qontinui-devtools-trace"
 _VERSION = 1
 
 
+def _plain(metadata: dict[Any, Any]) -> Any:
+    """Convert metadata to what JSON can hold. A script may record any object."""
+    try:
+        return json.loads(json.dumps(metadata, default=str))
+    except (TypeError, ValueError, RecursionError):
+        # A key such as a tuple, or an object that contains itself
+        return {"repr": repr(metadata)}
+
+
 def trace_to_dict(trace: EventTrace) -> dict[str, Any]:
     """Convert a trace to plain data."""
     return {
         "event_id": trace.event_id,
-        "event_type": trace.event_type,
+        "event_type": str(trace.event_type),
         "created_at": trace.created_at,
         "completed": trace.completed,
         "total_latency": trace.total_latency,
         "checkpoints": [
             {
-                "name": cp.name,
+                "name": str(cp.name),
                 "timestamp": cp.timestamp,
                 "thread_id": cp.thread_id,
-                "metadata": cp.metadata,
+                "metadata": _plain(cp.metadata),
             }
             for cp in trace.checkpoints
         ],

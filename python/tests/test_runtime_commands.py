@@ -2,8 +2,10 @@
 
 import json
 import os
+import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import sysconfig
@@ -11,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 from qontinui_devtools import runtime_commands
 from qontinui_devtools.devtools_cli import main
@@ -141,7 +144,11 @@ def test_script_that_records_nothing(
 
 @pytest.mark.parametrize(
     ("end", "expected"),
-    [("os._exit(0)", 1), ("os.kill(os.getpid(), signal.SIGTERM)", 143)],
+    [
+        ("os._exit(0)", 1),
+        ("os.kill(os.getpid(), signal.SIGTERM)", 143),
+        ("import atexit; atexit.register(os._exit, 5)", 5),
+    ],
 )
 def test_script_whose_process_ends_early(
     run: Run, tmp_path: Path, end: str, expected: int
@@ -153,6 +160,93 @@ def test_script_whose_process_ends_early(
     assert code == expected
     assert "ended early" in printed
     assert not (tmp_path / "events.json").exists()
+
+
+def test_script_that_fails_after_its_events_are_saved(run: Run, tmp_path: Path) -> None:
+    # Python flushes the output last, and ends with 120 if that fails
+    end = "sys.stdout = open('/dev/full', 'w')\nprint('lost')\n"
+    write_events_script(tmp_path, end)
+    code, printed = run(
+        "trace", "events", "app.py", "--output", "events.json", "--", "submit"
+    )
+    assert code == 120, printed
+    assert "app.py failed with exit code 120" in printed
+    assert len(json.loads((tmp_path / "events.json").read_text())["events"]) == 5
+
+
+# Each of these holds in "python app.py"
+AS_UNDER_PYTHON = """
+import atexit, os, pickle, sys
+from concurrent.futures import ThreadPoolExecutor
+from qontinui_devtools.runtime import get_tracer
+
+class Order:
+    pass
+
+def at_exit():
+    # Python has stopped the pool, and the module is still there
+    if type(pickle.loads(pickle.dumps(Order()))) is Order:
+        get_tracer().start_trace("at_exit", "click")
+
+os.chdir("/")
+assert os.path.exists(__file__)
+assert __package__ is None and __spec__ is None
+assert sys.argv == ["app.py", "--fast"]
+assert sys.modules["__main__"].Order is Order
+atexit.register(at_exit)
+executor = ThreadPoolExecutor(2)
+executor.submit(print, "worked").result()
+"""
+
+
+def test_script_runs_as_under_python(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "app.py").write_text(AS_UNDER_PYTHON)
+    package = Path(runtime_commands.__file__).parents[1]
+    monkeypatch.setenv("PYTHONPATH", str(package), prepend=os.pathsep)
+    subprocess.run([sys.executable, "app.py", "--fast"], cwd=tmp_path, check=True)
+    code, printed = run("trace", "events", "app.py", "--", "--fast")
+    assert code == 0, printed
+    assert printed.count("worked") == 2
+    assert "Total events: 1" in printed
+
+
+def test_script_has_its_own_excepthook(run: Run, tmp_path: Path) -> None:
+    write_events_script(
+        tmp_path, end="sys.excepthook = lambda *e: print('hook got', e[1])\n1 / 0\n"
+    )
+    code, printed = run("trace", "events", "app.py", "--", "submit")
+    assert code == 1
+    assert "hook got division by zero" in printed
+    assert "Traceback" not in printed
+
+
+def test_termination_ends_the_script_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "app.py").write_text(
+        "import os, time\nprint('pid', os.getpid(), flush=True)\ntime.sleep(390)\n"
+    )
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary))
+    command = ["-m", "qontinui_devtools.devtools_cli", "trace", "events", "app.py"]
+    with subprocess.Popen(
+        [sys.executable, *command], cwd=tmp_path, stdout=subprocess.PIPE, text=True
+    ) as process:
+        assert process.stdout is not None
+        pid = next(int(x.split()[1]) for x in process.stdout if x.startswith("pid "))
+        script = psutil.Process(pid)
+        try:
+            assert list(temporary.glob("qontinui-devtools-*"))
+            process.terminate()
+            assert process.wait(60) == 143
+            assert not script.is_running()
+        finally:
+            if script.is_running():
+                script.kill()
+    assert not list(temporary.glob("qontinui-devtools-*"))
 
 
 def test_interrupt_keeps_the_events(tmp_path: Path) -> None:
@@ -174,6 +268,44 @@ def test_interrupt_keeps_the_events(tmp_path: Path) -> None:
         process.stdout.read()
     assert process.returncode == 130
     assert len(json.loads((tmp_path / "events.json").read_text())["events"]) == 5
+
+
+ODD_EVENTS = """
+import sys
+from qontinui_devtools.runtime import get_tracer
+
+tracer = get_tracer()
+for name in (1, "click:100:submit", "\\x1b[2J", "</script><b>"):
+    tracer.start_trace(name, name)
+    tracer.checkpoint(name, name, {(1, 2): "a key that JSON does not have"})
+    tracer.checkpoint(name, "end")
+    assert tracer.complete_trace(name)
+sys.exit(7)
+"""
+
+
+def test_events_with_odd_names(run: Run, tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(ODD_EVENTS)
+    command = ["trace", "events", "app.py", "--output", "events.json"]
+    code, printed = run(*command, "--html", "timeline.html")
+    assert code == 7, printed
+    assert "Total events: 4" in printed
+    page = (tmp_path / "timeline.html").read_text(encoding="utf-8")
+    assert "</script><b>" not in page
+    assert "\\u003c/script>\\u003cb>" in page
+    # The names reach the page through the tooltips, and there only as text
+    tooltips = page.split(".style('opacity', 1)")[1:]
+    assert len(tooltips) == 2
+    assert all(tooltip.lstrip().startswith(".text(") for tooltip in tooltips)
+
+    code, analyzed = run("trace", "analyze", "events.json", "--threshold", "0.001")
+    assert code == 0, analyzed
+    code, reported = run("trace", "report", "events.json")
+    assert code == 0, reported
+    for text in (analyzed, reported):
+        assert "click:100:submit" in text
+        assert "\x1b[2J" not in text
+        assert "\\x1b[2J" in text
 
 
 CHECKPOINT = {"name": "a", "timestamp": 1.0, "thread_id": 1, "metadata": {}}
@@ -361,6 +493,20 @@ def test_profile_memory_does_not_replace_plots(run: Run, tmp_path: Path) -> None
     assert (tmp_path / "timeline.png").read_text() == "mine"
 
 
+def test_profile_memory_keeps_the_mode_of_the_plot_directory(
+    run: Run, tmp_path: Path
+) -> None:
+    (tmp_path / "app.py").write_text("")
+    plots = tmp_path / "plots"
+    plots.mkdir()
+    plots.chmod(0o755)
+    command = ["profile", "memory", "app.py", "--min-samples", "2"]
+    code, printed = run(*command, "--output", "memory.html", "--plot-dir", "plots")
+    assert code == 0, printed
+    assert list(plots.glob("*.png"))
+    assert stat.S_IMODE(plots.stat().st_mode) == 0o755
+
+
 # ---- profile cpu -------------------------------------------------------------------
 
 BURN = """
@@ -378,45 +524,54 @@ count_the_receipts()
 def test_profile_cpu_of_a_script(run: Run, tmp_path: Path) -> None:
     (tmp_path / "app.py").write_text(BURN)
     code, printed = run("profile", "cpu", "app.py", "--output", "profile.svg")
+    # The words of py-spy itself. This command adds only "See the permissions in".
+    denied = re.search("permission denied|operation not permitted", printed.lower())
+    if code == 1 and denied:
+        pytest.skip("py-spy says that it lacks the permission to trace a process here")
     assert code == 0, printed
     assert "count_the_receipts" in (tmp_path / "profile.svg").read_text()
 
 
+@pytest.mark.parametrize("version", ["0.2.2", "0.3.14", "0.4.1"])
 def test_profile_cpu_with_an_old_py_spy_on_the_path(
-    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
     (tmp_path / "app.py").write_text("print('ran')\n")
     old = tmp_path / "bin" / "py-spy"
     old.parent.mkdir()
-    old.write_text("#!/bin/sh\necho 'py-spy 0.2.2'\n")
+    old.write_text(f"#!/bin/sh\necho 'py-spy {version}'\n")
     old.chmod(0o755)
     # The environment of this package has none, so the one on PATH is used
     monkeypatch.setattr(sysconfig, "get_path", lambda _name: str(tmp_path))
     monkeypatch.setenv("PATH", str(old.parent), prepend=os.pathsep)
     code, printed = run("profile", "cpu", "app.py", "--output", "profile.svg")
     assert code == 1
-    assert "py-spy 0.2.2 cannot profile a script" in printed
-    assert "need py-spy 0.4 or newer" in printed
+    assert f"is py-spy {version}. " in " ".join(printed.split())
+    assert "needs version 0.4.2 or newer" in printed
     assert "\nran" not in printed
     assert not (tmp_path / "profile.svg").exists()
 
 
 # Starts a script and writes a graph as py-spy does, without the sampling. It succeeds
-# even if the script fails, and kills a script that runs longer than the duration.
+# even if the script fails, and kills a script that runs longer than the duration. Its
+# version is the oldest that the command accepts.
 STAND_IN = f"""#!{sys.executable}
 import subprocess
 import sys
 
 arguments = sys.argv[1:]
 if arguments == ["--version"]:
-    sys.exit(print("py-spy 0.4.4"))
+    sys.exit(print("py-spy 0.4.2"))
 graph = arguments[arguments.index("--output") + 1]
 limit = None
 if "--duration" in arguments:
     limit = int(arguments[arguments.index("--duration") + 1])
 if "--" in arguments:
     try:
-        subprocess.run(arguments[arguments.index("--") + 1:], timeout=limit)
+        subprocess.run(
+            arguments[arguments.index("--") + 1:], timeout=limit, close_fds=False
+        )
+        print("py-spy> Stopped sampling because process exited")
     except subprocess.TimeoutExpired:
         pass
 with open(graph, "w") as f:
@@ -440,10 +595,13 @@ def py_spy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ("sys.exit()", 0),
         ("sys.exit(3)", 3),
         ("sys.exit(-1)", 255),
-        ("sys.exit(256)", 1),
+        ("sys.exit(256)", 0),
         ("sys.exit('the reason')", 1),
         ("raise LookupError('the reason')", 1),
         ("os._exit(0)", 1),
+        ("import atexit; atexit.register(os._exit, 5)", 1),
+        ("sys.exit(0.0)", 1),
+        ("from concurrent.futures import *; ThreadPoolExecutor().submit(int)", 0),
     ],
 )
 @pytest.mark.usefixtures("py_spy")
@@ -469,6 +627,41 @@ def test_profile_cpu_stops_at_the_duration(run: Run, tmp_path: Path) -> None:
     assert "--duration 2" in (tmp_path / "profile.svg").read_text()
 
 
+def test_profile_cpu_of_a_script_that_is_killed_near_the_duration(
+    run: Run, tmp_path: Path, py_spy: Path
+) -> None:
+    # py-spy needs longer than the duration, but did not stop the script
+    slow = STAND_IN.replace("timeout=limit", "timeout=None")
+    py_spy.write_text(slow + "import time\ntime.sleep(limit + 1)\n")
+    (tmp_path / "app.py").write_text("import os\nos.kill(os.getpid(), 9)\n")
+    command = ["profile", "cpu", "app.py", "--output", "profile.svg"]
+    code, printed = run(*command, "--duration", "1")
+    assert code == 1, printed
+    assert "ended early" in printed
+    assert "Stopped the script" not in printed
+
+
+@pytest.mark.parametrize(
+    ("script", "expected", "message"),
+    [
+        ("raise SystemExit(3)", 3, "app.py failed with exit code 3"),
+        ("print('ran')", 1, "app.py succeeded, but there is no profile"),
+        ("import os; os._exit(4)", 1, "app.py ended early"),
+    ],
+)
+def test_profile_cpu_without_samples(
+    run: Run, tmp_path: Path, py_spy: Path, script: str, expected: int, message: str
+) -> None:
+    fail = 'sys.exit("Error: No stack counts found")\n'
+    py_spy.write_text(STAND_IN.partition("with open(graph")[0] + fail)
+    (tmp_path / "app.py").write_text(script)
+    code, printed = run("profile", "cpu", "app.py", "--output", "profile.svg")
+    assert code == expected, printed
+    assert message in printed
+    assert "No stack counts" not in printed
+    assert not (tmp_path / "profile.svg").exists()
+
+
 @pytest.mark.usefixtures("py_spy")
 def test_profile_cpu_of_a_process(run: Run, tmp_path: Path) -> None:
     pid = os.getpid()
@@ -486,7 +679,7 @@ def test_profile_cpu_when_py_spy_fails(
     code, printed = run(*command)
     assert code == 1
     assert "Permission Denied" in printed
-    assert "needs the permission to trace it" in printed
+    assert "See the permissions in" in printed
     assert (tmp_path / "profile.svg").read_text() == "old"
 
 

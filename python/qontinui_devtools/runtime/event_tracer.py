@@ -176,13 +176,14 @@ class EventTracer:
         """Start tracing an event.
 
         Args:
-            event_id: Unique event identifier
+            event_id: Unique event identifier. A number is stored as its text.
             event_type: Type of event (e.g., "click", "keypress")
             metadata: Optional metadata dictionary
 
         Returns:
             EventTrace instance
         """
+        event_id = str(event_id)
         with self._lock:
             return self._create_trace_locked(event_id, event_type, metadata)
 
@@ -222,6 +223,7 @@ class EventTracer:
             checkpoint_name: Name of the checkpoint
             metadata: Optional metadata dictionary
         """
+        event_id = str(event_id)
         with self._lock:
             trace = self._traces.get(event_id)
             if trace is None:
@@ -244,6 +246,7 @@ class EventTracer:
         Raises:
             KeyError: If event not found
         """
+        event_id = str(event_id)
         with self._lock:
             trace = self._traces.get(event_id)
             if trace is None:
@@ -267,7 +270,7 @@ class EventTracer:
             EventTrace or None if not found
         """
         with self._lock:
-            return self._traces.get(event_id)
+            return self._traces.get(str(event_id))
 
     def get_all_traces(self) -> list[EventTrace]:
         """Get all traces.
