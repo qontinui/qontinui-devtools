@@ -36,11 +36,19 @@ def _start_trace() -> Collect:
     return lambda _ended: [trace_to_dict(trace) for trace in tracer.get_all_traces()]
 
 
-def _start_action() -> Collect:
+def _start_action(sample_stacks: bool = False) -> Collect:
     from qontinui_devtools.runtime.script_tools import get_profiler
 
     profiler = get_profiler()
-    return lambda _ended: profiler.to_dict()
+    profiler.enable_stack_sampling = sample_stacks
+
+    def collect(_ended: float) -> Any:
+        data = profiler.to_dict()
+        if sample_stacks:
+            data["stack_samples"] = profiler.get_stack_samples()
+        return data
+
+    return collect
 
 
 def _start_memory(

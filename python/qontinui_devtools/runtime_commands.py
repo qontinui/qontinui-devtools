@@ -50,6 +50,7 @@ from .runtime import (
     save_traces,
     suggest_fixes,
 )
+from .runtime.flame_graph import generate_flame_graph
 from .runtime.memory_viz import REPORT_PLOTS
 from .runtime.trace_file import trace_from_dict
 
@@ -558,8 +559,17 @@ def _print_leaks(leaks: list[MemoryLeak]) -> None:
 @profile.command("action")
 @_script_arguments
 @click.option("--output", type=_OUTPUT, help="JSON file to write")
+@click.option(
+    "--flame-graph",
+    type=_OUTPUT,
+    help="Flame graph of the call stacks within the actions. A name that ends in "
+    ".json gives a file for speedscope, any other an SVG",
+)
 def profile_actions(
-    script: str, script_args: tuple[str, ...], output: str | None
+    script: str,
+    script_args: tuple[str, ...],
+    output: str | None,
+    flame_graph: str | None,
 ) -> None:
     """Measure the time, CPU and memory of the actions a script performs.
 
@@ -574,12 +584,21 @@ def profile_actions(
     It is an error if the script marks none. Actions in processes that the script
     starts are not seen.
 
+    With --flame-graph, the thread of each action is sampled while the action runs,
+    about every 5 ms if it computes, and the peak memory is read with every sample. An
+    action shorter than that may get no sample.
+
     Examples:
 
         qontinui-devtools profile action workflow.py --output profile.json
+
+        qontinui-devtools profile action workflow.py --flame-graph actions.svg
     """
-    _check_outputs(script, output)
-    exit_code, data = _run_script("action", script, script_args)
+    _check_outputs(script, output, flame_graph)
+    exit_code, data = _run_script(
+        "action", script, script_args, sample_stacks=flame_graph is not None
+    )
+    samples = data.pop("stack_samples", [])
     profiles = [ActionProfile(**action) for action in data["profiles"]]
     if not profiles:
         _fail_if_script_failed(script, exit_code)
@@ -592,7 +611,19 @@ def profile_actions(
     if output:
         text = json.dumps(data, indent=2)
         _save("Profile", output, lambda path: Path(path).write_text(text))
+    if flame_graph and samples:
+        form = "json" if flame_graph.endswith(".json") else "svg"
+        _save(
+            "Flame graph",
+            flame_graph,
+            lambda path: generate_flame_graph(samples, path, format=form),
+        )
     _fail_if_script_failed(script, exit_code)
+    if flame_graph and not samples:
+        _fail(
+            "There is no flame graph. No action ran long enough to be sampled "
+            "outside a suspended coroutine or generator"
+        )
 
 
 def _print_action_metrics(profiles: list[ActionProfile]) -> None:

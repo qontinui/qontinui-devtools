@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `security scan` reports MD5 and SHA-1 created with PyCryptodome or `cryptography`, so
   projects that create them see new findings. A `cryptography` hash passed straight to
   HMAC, HOTP, TOTP, MGF1 or OAEP is not reported.
+- `ActionProfiler(enable_stack_sampling=True)` samples the call stacks of each action, and
+  reads the peak memory with every sample. Before, it did nothing, and
+  `generate_flame_graph()` always failed.
+- `aggregate_stacks()` and `get_hot_paths()` of the flame graphs take samples as
+  `(seconds, stack)` and report seconds, not numbers of samples.
+- `profile action --flame-graph` draws a flame graph of the actions, as SVG or for
+  speedscope.
 
 ### Changed
 
@@ -32,8 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - `profile memory`: `--duration` and `--tracemalloc/--no-tracemalloc`
-- `profile action`: `--flame-graph`, `--format`, `--sample-interval` and
-  `--enable-stack-sampling`
+- `profile action`: `--format`, `--sample-interval` and `--enable-stack-sampling`
 - `trace events`: `--duration`
 - `brobot_migration` `migrate`: `--enable-mocks`, `--no-mocks`, `--parallel` and
   `--no-parallel`, which had no effect
@@ -67,6 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MemoryProfiler.generate_report()` of a profile with a single snapshot
 - `brobot_migration` `migrate --preserve-structure` and `--no-preserve-structure` override
   a `--config` file. Before, they had no effect with one.
+- Flame graphs draw each call above its caller, show names such as `<module>` instead of
+  writing a broken SVG, and give speedscope the outermost frame first
 - Names of events are shown as text in the HTML timeline. They could run as script.
 
 ## [1.1.0] - 2025-10-28
