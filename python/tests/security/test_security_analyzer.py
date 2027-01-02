@@ -799,6 +799,9 @@ def parse_xml(xml_str) -> Any:
         ("from xml.etree.ElementTree import *", "parse(f)"),
         ("from xml.dom.minidom import *", "parseString(f)"),
         ("import xml.etree.ElementTree as ET", "ET.XML(f)"),
+        ("from .compat import etree", "etree.fromstring(f)"),
+        ("from .compat import ElementTree", "ElementTree.parse(f)"),
+        ("from project.compat import etree as parser", "parser.parse(f)"),
         ("from xml.etree.ElementTree import *", "XML(f)"),
         ("from lxml.etree import *", "XML(f)"),
         (
@@ -826,6 +829,8 @@ def test_xxe_import_styles(
         ("from defusedxml import ElementTree", "ElementTree.parse(f)"),
         ("from .etree import parse", "parse(f)"),
         ("from json_tools import parse", "parse(f)"),
+        ("from defusedxml import ElementTree as etree", "etree.parse(f)"),
+        ("from .compat import tools", "tools.parse(f)"),
         ("import lxml.html", "lxml.html.parse(f)"),
         ("from lxml import html", "html.fromstring(f)"),
         ("from json_tools import *", "parse(f)"),

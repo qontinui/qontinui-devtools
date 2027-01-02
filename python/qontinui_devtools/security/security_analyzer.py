@@ -571,11 +571,13 @@ class SecurityAnalyzer:
         aliases = self._collect_import_aliases(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
+                attribute = self._get_func_name(node.func).partition(".")[2]
                 func_name = next(
                     (
                         name
                         for name in self._resolve_func_names(node.func, aliases)
                         if self._is_xml_parser(name)
+                        or self._is_reexported_xml_parser(name, attribute)
                     ),
                     None,
                 )
@@ -612,6 +614,16 @@ class SecurityAnalyzer:
         ) and func_name.endswith(
             tuple(parser.split(".")[-1] for parser in self.XML_PARSERS)
         )
+
+    def _is_reexported_xml_parser(self, func_name: str, attribute: str) -> bool:
+        """Check for a parser of a module that another module passes on.
+
+        An example is ``etree.parse`` after ``from .compat import etree``.
+        """
+        if not attribute or func_name.split(".")[0] == "defusedxml":
+            return False
+        module = func_name.removesuffix(f".{attribute}").rpartition(".")[2]
+        return self._is_xml_parser(f"{module}.{attribute}")
 
     def _get_func_name(self, node: ast.AST) -> str:
         """Extract full function name from AST node."""
