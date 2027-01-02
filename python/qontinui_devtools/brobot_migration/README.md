@@ -4,6 +4,8 @@
 
 This module provides a comprehensive suite of tools for migrating Java unit and integration tests from the Brobot library to equivalent Python tests in the Qontinui project.
 
+**`migrate` does not produce a runnable translation yet.** From the command line it translates nothing: it writes a skipped test for each Java class, lists the class as not migrated and exits with 1. See [Known Limitations](#known-limitations).
+
 ## Migration from qontinui Core Library
 
 **Status:** Migrated from `qontinui.test_migration` to `qontinui_devtools.brobot_migration` (Phase 2: Core Library Cleanup)
@@ -44,7 +46,9 @@ python -m qontinui_devtools.brobot_migration.cli config --create --output migrat
 python -m qontinui_devtools.brobot_migration.cli config --validate --input migration_config.json
 ```
 
-`-h` after a command lists its options. `-v`, `-vv` and `-vvv`, before the command, raise the log level; `-vvv` also prints the traceback of an unexpected error.
+`-h` after a command lists its options. `-v`, `-vv` and `-vvv`, before the command, raise the log level; `-vvv` also prints the traceback of a command that fails.
+
+`migrate` exits with 1 if it finds no Java test, if a file is not translated or if a migrated test fails. `validate` exits with 1 if a test fails or none passes.
 
 ### Programmatic API
 
@@ -119,7 +123,11 @@ brobot_migration/
 
 ## Known Limitations
 
-- The command line has no option for an LLM client. Without one, a test class is migrated to a placeholder: pass a client to `HybridTestTranslator` for a real translation
+- The command line has no option for an LLM client, and the rule-based translator gets no test methods from the scanner. Without a client, every test class becomes a placeholder that calls `pytest.skip`
+- In Python, a client can be set with `orchestrator.translator = HybridTestTranslator(llm_client)`. It gets the Java code of each class
+- The generated code imports `qontinui.core`, which the installed qontinui does not have, so a translated file fails when pytest collects it. This is also true with an LLM client
+- The mock mappings name modules and classes that do not exist, for example in `config.py`
+- A Java assertion or mock setup whose meaning is not certain stays as it is in the Python code, where it fails
 - Complex Java generics may require manual review
 - Some Brobot-specific patterns may not have direct Qontinui equivalents
 - Integration tests with external dependencies need manual configuration
