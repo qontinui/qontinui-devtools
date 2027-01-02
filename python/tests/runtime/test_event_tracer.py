@@ -1,6 +1,7 @@
 """Tests for event tracer functionality."""
 
 import json
+import statistics
 import threading
 import time
 from pathlib import Path
@@ -422,18 +423,17 @@ class TestLatencyAnalyzer:
 
     def test_find_bottleneck(self) -> None:
         """Test bottleneck detection."""
-        tracer = EventTracer()
+        tracer = EventTracer(enable_metadata=False)
 
         # Create traces with slow stage
         for i in range(5):
-            tracer.start_trace(f"evt_{i}", "click")
-            tracer.checkpoint(f"evt_{i}", "frontend_emit")
-            time.sleep(0.001)
-            tracer.checkpoint(f"evt_{i}", "tauri_receive")
-            time.sleep(0.05)  # Slow stage
-            tracer.checkpoint(f"evt_{i}", "python_receive")
-            time.sleep(0.001)
-            tracer.checkpoint(f"evt_{i}", "executor_complete")
+            trace = tracer.start_trace(f"evt_{i}", "click")
+            start = trace.created_at
+            trace.add_checkpoint("frontend_emit", timestamp=start)
+            trace.add_checkpoint("tauri_receive", timestamp=start + 0.001)
+            # Slow stage
+            trace.add_checkpoint("python_receive", timestamp=start + 0.051)
+            trace.add_checkpoint("executor_complete", timestamp=start + 0.052)
             tracer.complete_trace(f"evt_{i}")
 
         traces = tracer.get_all_traces()
@@ -443,30 +443,29 @@ class TestLatencyAnalyzer:
 
     def test_detect_anomalies(self) -> None:
         """Test anomaly detection."""
-        tracer = EventTracer()
+        tracer = EventTracer(enable_metadata=False)
 
         # Create normal traces
         for i in range(5):
-            tracer.start_trace(f"evt_{i}", "click")
-            tracer.checkpoint(f"evt_{i}", "frontend_emit")
-            time.sleep(0.01)
-            tracer.checkpoint(f"evt_{i}", "tauri_receive")
+            trace = tracer.start_trace(f"evt_{i}", "click")
+            trace.add_checkpoint("frontend_emit", timestamp=trace.created_at)
+            trace.add_checkpoint("tauri_receive", timestamp=trace.created_at + 0.01)
             tracer.complete_trace(f"evt_{i}")
 
         # Create anomalous trace
-        tracer.start_trace("evt_slow", "click")
-        tracer.checkpoint("evt_slow", "frontend_emit")
-        time.sleep(0.1)  # 10x slower
-        tracer.checkpoint("evt_slow", "tauri_receive")
+        trace = tracer.start_trace("evt_slow", "click")
+        trace.add_checkpoint("frontend_emit", timestamp=trace.created_at)
+        # 10x slower
+        trace.add_checkpoint("tauri_receive", timestamp=trace.created_at + 0.1)
         tracer.complete_trace("evt_slow")
 
         traces = tracer.get_all_traces()
         anomalies = detect_anomalies(traces, threshold=2.0)
 
         # Should detect the slow trace
-        assert len(anomalies) >= 1
-        anomaly_ids = [event_id for event_id, _, _ in anomalies]
-        assert "evt_slow" in anomaly_ids
+        assert [(event_id, stage) for event_id, _, stage in anomalies] == [
+            ("evt_slow", "frontend_emit -> tauri_receive")
+        ]
 
 
 class TestChromeTraceExport:
@@ -507,66 +506,72 @@ class TestChromeTraceExport:
             assert "tid" in event
 
 
+# A trace with two checkpoints took 10 to 12 us of CPU time, and 21 to 26 us under
+# coverage (medians on Python 3.12).
+MAX_TRACE_CPU_SECONDS = 250e-6
+# CPU time leaves out sleeping and waiting for a lock. Elapsed time includes them, but
+# also the time other processes take, so this applies to the fastest batch only.
+MAX_TRACE_SECONDS = 2.5e-3
+
+
 class TestPerformance:
     """Performance tests for event tracer."""
 
     def test_tracer_overhead(self) -> None:
         """Test that tracer has minimal overhead."""
         tracer = EventTracer()
+        costs: list[float] = []
+        durations: list[float] = []
 
-        # Measure without tracing
-        start = time.time()
-        for _i in range(1000):
-            pass  # Do nothing
-        baseline = time.time() - start
+        for batch in range(50):
+            start = time.perf_counter()
+            cpu_start = time.thread_time()
+            for i in range(20):
+                event_id = f"evt_{batch}_{i}"
+                tracer.start_trace(event_id, "test")
+                tracer.checkpoint(event_id, "checkpoint1")
+                tracer.checkpoint(event_id, "checkpoint2")
+                tracer.complete_trace(event_id)
+            costs.append((time.thread_time() - cpu_start) / 20)
+            durations.append((time.perf_counter() - start) / 20)
 
-        # Measure with tracing
-        start = time.time()
-        for i in range(1000):
-            tracer.start_trace(f"evt_{i}", "test")
-            tracer.checkpoint(f"evt_{i}", "checkpoint1")
-            tracer.checkpoint(f"evt_{i}", "checkpoint2")
-            tracer.complete_trace(f"evt_{i}")
-        traced = time.time() - start
-
-        # Overhead should be small (allow 100x for safety)
-        overhead_pct = (traced - baseline) / traced * 100 if traced > 0 else 0
-        print(
-            f"Baseline: {baseline:.4f}s, Traced: {traced:.4f}s, Overhead: {overhead_pct:.1f}%"
-        )
-
-        # Should be reasonably fast
-        assert traced < 1.0  # Less than 1 second for 1000 traces
+        assert statistics.median(costs) < MAX_TRACE_CPU_SECONDS
+        assert min(durations) < MAX_TRACE_SECONDS
 
     def test_concurrent_performance(self) -> None:
-        """Test concurrent tracing performance."""
-        tracer = EventTracer()
+        """Test that threads do not make tracing more expensive."""
         num_threads = 10
-        traces_per_thread = 100
+        traces_per_thread = 20
+        costs: list[float] = []
+        durations: list[float] = []
 
-        def worker() -> None:
+        def worker(tracer: EventTracer, number: int) -> None:
             for i in range(traces_per_thread):
-                event_id = f"evt_{threading.get_ident()}_{i}"
+                event_id = f"evt_{number}_{i}"
                 tracer.start_trace(event_id, "test")
                 tracer.checkpoint(event_id, "checkpoint1")
                 tracer.checkpoint(event_id, "checkpoint2")
                 tracer.complete_trace(event_id)
 
-        start = time.time()
+        # Several rounds, because a single one can cost 30 times the median
+        for _ in range(11):
+            tracer = EventTracer()
+            threads = [
+                threading.Thread(target=worker, args=(tracer, number))
+                for number in range(num_threads)
+            ]
+            start = time.perf_counter()
+            cpu_start = time.process_time()
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            cpu_time = time.process_time() - cpu_start
+            costs.append(cpu_time / (num_threads * traces_per_thread))
+            # Per trace of one thread: the threads can sleep at the same time
+            durations.append((time.perf_counter() - start) / traces_per_thread)
 
-        threads: list[Any] = []
-        for _ in range(num_threads):
-            thread = threading.Thread(target=worker)
-            threads.append(thread)
-            thread.start()
+            assert len(tracer.get_all_traces()) == num_threads * traces_per_thread
 
-        for thread in threads:
-            thread.join()
-
-        elapsed = time.time() - start
-
-        # Should complete in reasonable time
-        assert elapsed < 5.0
-        print(
-            f"Concurrent tracing: {num_threads * traces_per_thread} traces in {elapsed:.2f}s"
-        )
+        assert statistics.median(costs) < MAX_TRACE_CPU_SECONDS
+        assert min(durations) < MAX_TRACE_SECONDS

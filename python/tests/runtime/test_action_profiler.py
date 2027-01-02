@@ -1,6 +1,7 @@
 """Tests for action profiler."""
 
 import json
+import statistics
 import time
 from pathlib import Path
 
@@ -518,32 +519,35 @@ class TestMetrics:
         assert format_memory(512) == "512 B"
 
 
+# An empty action took 85 to 90 us of CPU time, and 107 to 126 us under coverage
+# (medians on Python 3.12).
+MAX_ACTION_CPU_SECONDS = 500e-6
+# CPU time leaves out sleeping and waiting for a lock. Elapsed time includes them, but
+# also the time other processes take, so this applies to the fastest batch only.
+MAX_ACTION_SECONDS = 2.5e-3
+
+
 class TestPerformanceOverhead:
     """Tests to measure profiler overhead."""
 
     def test_profiler_overhead(self) -> None:
-        """Test that profiler overhead is minimal."""
-        # Baseline: measure time without profiler
-        start = time.perf_counter()
-        for _ in range(100):
-            time.sleep(0.001)  # 1ms per iteration
-        baseline_duration = time.perf_counter() - start
-
-        # With profiler
+        """Test that profiling an action costs little time of its own."""
         profiler = ActionProfiler()
         profiler.start_session()
+        costs: list[float] = []
+        durations: list[float] = []
 
-        start = time.perf_counter()
-        for i in range(100):
-            with profiler.profile_action("test", f"action_{i}"):
-                time.sleep(0.001)
-        profiled_duration = time.perf_counter() - start
+        for _ in range(50):
+            start = time.perf_counter()
+            cpu_start = time.thread_time()
+            for i in range(20):
+                with profiler.profile_action("test", f"action_{i}"):
+                    pass
+            costs.append((time.thread_time() - cpu_start) / 20)
+            durations.append((time.perf_counter() - start) / 20)
 
-        profiler.end_session()
+        session = profiler.end_session()
 
-        # Calculate overhead percentage
-        overhead = ((profiled_duration - baseline_duration) / baseline_duration) * 100
-
-        # Overhead should be less than 15% (accounts for context manager overhead,
-        # memory tracking, and CPU time measurement in various environments)
-        assert overhead < 15, f"Overhead was {overhead:.1f}%, expected < 15%"
+        assert session.get_action_count() == 1000
+        assert statistics.median(costs) < MAX_ACTION_CPU_SECONDS
+        assert min(durations) < MAX_ACTION_SECONDS

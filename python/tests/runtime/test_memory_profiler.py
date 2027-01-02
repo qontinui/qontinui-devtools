@@ -7,6 +7,20 @@ from typing import Any
 import pytest
 from qontinui_devtools.runtime import MemoryLeak, MemoryProfiler, MemorySnapshot
 
+# Where process memory must rise. The C library gives a block of more than 32 MB pages
+# of its own, while smaller ones can come from memory that the process already holds.
+LARGE_BLOCK_BYTES = 64 * 1024 * 1024
+
+
+def space_evenly(profiler: MemoryProfiler) -> None:
+    """Put the snapshots one second apart.
+
+    Leaks are found by fitting a line through counts over time. On a busy machine the
+    time between snapshots varies so much that steady growth does not fit one.
+    """
+    for second, snapshot in enumerate(profiler.snapshots):
+        snapshot.timestamp = float(second)
+
 
 class TestMemorySnapshot:
     """Test MemorySnapshot dataclass."""
@@ -203,7 +217,7 @@ class TestMemoryProfiler:
 
     def test_detect_leak_with_intentional_leak(self) -> None:
         """Test detecting an intentional memory leak."""
-        profiler = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.2)
+        profiler = MemoryProfiler(enable_tracemalloc=False)
         profiler.start()
 
         # Create intentional leak
@@ -214,7 +228,8 @@ class TestMemoryProfiler:
 
             # Leak memory by creating many dicts
             leaky_list.extend([{"data": f"x{j}" * 100} for j in range(500)])
-            time.sleep(0.2)
+
+        space_evenly(profiler)
 
         # Detect leaks
         leaks = profiler.detect_leaks(
@@ -432,7 +447,7 @@ class TestMemoryProfilerIntegration:
 
     def test_full_profiling_session(self) -> None:
         """Test a complete profiling session."""
-        profiler = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.2)
+        profiler = MemoryProfiler(enable_tracemalloc=False)
         profiler.start()
 
         baseline = profiler.baseline
@@ -447,12 +462,14 @@ class TestMemoryProfilerIntegration:
 
             # Do some work
             cache.extend(
-                [{"iteration": iteration, "data": "x" * 1000} for _ in range(200)]
+                [{"iteration": iteration, "data": f"{i}" * 100} for i in range(200)]
             )
-            time.sleep(0.2)
+
+        block = b"x" * LARGE_BLOCK_BYTES
 
         # Final snapshot
         final = profiler.take_snapshot()
+        space_evenly(profiler)
 
         # Detect leaks
         leaks = profiler.detect_leaks(min_samples=3)
@@ -465,11 +482,11 @@ class TestMemoryProfilerIntegration:
         # Assertions
         assert len(profiler.snapshots) >= 6  # baseline + 5 + final
         assert final.total_mb > baseline.total_mb
-        assert len(leaks) > 0
+        assert "dict" in [leak.object_type for leak in leaks]
         assert "MEMORY PROFILING REPORT" in report
 
         # Clean up
-        del cache
+        del cache, block
         gc.collect()
 
     def test_memory_growth_detection(self) -> None:
@@ -487,20 +504,23 @@ class TestMemoryProfilerIntegration:
 
             # Add more items each iteration
             cache.extend([f"item{i}_{j}" * 10 for j in range(100)])
-            time.sleep(0.1)
+
+        block = b"x" * LARGE_BLOCK_BYTES
+        snapshots.append(profiler.take_snapshot())
 
         # Check memory growth
         memory_values = [s.total_mb for s in snapshots]
         assert memory_values[-1] > memory_values[0]
 
         # Detect leaks
+        space_evenly(profiler)
         leaks = profiler.detect_leaks(min_samples=3)
-        assert len(leaks) > 0
+        assert "str" in [leak.object_type for leak in leaks]
 
         profiler.stop()
 
         # Clean up
-        del cache
+        del cache, block
         gc.collect()
 
     def test_stable_memory_no_leaks(self) -> None:
