@@ -1,7 +1,10 @@
 """Tests of the runtime tools in a long or concurrent run, each for one tool alone."""
 
 import asyncio
+import gc
+import os
 import queue
+import signal
 import socket
 import subprocess
 import sys
@@ -19,6 +22,7 @@ from qontinui_devtools.runtime import (
     ActionProfiler,
     DashboardServer,
     EventTracer,
+    MemoryProfiler,
     MetricsCollector,
     metrics_collector,
 )
@@ -518,3 +522,173 @@ def test_latency_of_an_event_ends_with_its_completion() -> None:
     trace.checkpoints[0].timestamp -= 5
     assert trace.total_latency == 0
     assert tracer.complete_trace("a").total_latency >= 5
+
+
+def test_profilers_do_not_count_each_others_walks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    walking = threading.Lock()
+    overlaps: list[bool] = []
+    count_types = MemoryProfiler._count_types
+
+    def count() -> Any:
+        alone = walking.acquire(blocking=False)
+        overlaps.append(not alone)
+        try:
+            return count_types()
+        finally:
+            if alone:
+                # Give the other thread the time to get here
+                time.sleep(0.2)
+                walking.release()
+
+    monkeypatch.setattr(MemoryProfiler, "_count_types", staticmethod(count))
+    profilers = [MemoryProfiler(enable_tracemalloc=False) for _ in range(2)]
+    threads = [
+        threading.Thread(target=profiler.take_snapshot, daemon=True) for profiler in profilers
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(LIMIT)
+    assert overlaps == [False, False]
+    assert [len(profiler.snapshots) for profiler in profilers] == [1, 1]
+
+
+class WatchedLock:
+    """A lock that tells if the thread to watch is waiting for it."""
+
+    def __init__(self) -> None:
+        self.watched: threading.Thread | None = None
+        self.waiting = threading.Event()
+        self._lock = threading.RLock()
+
+    def acquire(self, blocking: bool = True) -> bool:
+        watched = threading.current_thread() is self.watched
+        if watched:
+            self.waiting.set()
+        acquired = self._lock.acquire(blocking)
+        if watched:
+            self.waiting.clear()
+        return acquired
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def __enter__(self) -> None:
+        self.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.release()
+
+    def _is_owned(self) -> bool:
+        return self._lock._is_owned()
+
+
+@pytest.mark.parametrize("method", ["stop", "take_snapshot"])
+def test_finalizer_of_a_walked_object_can_use_another_profiler(
+    method: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = WatchedLock()
+    monkeypatch.setattr(MemoryProfiler, "_walk_lock", lock)
+    walker = MemoryProfiler(enable_tracemalloc=False)
+    other = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.01)
+    finalized = threading.Event()
+
+    class Owner:
+        def __del__(self) -> None:
+            getattr(other, method)()
+            finalized.set()
+
+    owners = [Owner()]
+    get_referents = gc.get_referents
+
+    def drop_owner(*objects: Any) -> list[Any]:
+        if threading.current_thread() is thread and owners:
+            # The walk of the walker has listed the owner, and keeps it alive from here
+            assert lock.waiting.wait(LIMIT)
+            owners.clear()
+        return get_referents(*objects)
+
+    monkeypatch.setattr(gc, "get_referents", drop_owner)
+    thread = threading.Thread(target=walker.take_snapshot, daemon=True)
+    other.start()
+    lock.watched = other._sampler
+    thread.start()
+    thread.join(LIMIT)
+    assert not thread.is_alive(), "the finalizer and the other profiler wait for each other"
+    assert finalized.wait(LIMIT)
+    other.stop()
+    assert len(walker.snapshots) == 1
+
+
+@pytest.mark.parametrize("held", ["own", "other"])
+def test_signal_handler_in_a_snapshot_does_not_wait_for_the_sampler(
+    held: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = WatchedLock()
+    profiler = MemoryProfiler(snapshot_interval=0.01)
+    if held == "own":  # The handler interrupts a snapshot of the same profiler
+        monkeypatch.setattr(profiler, "_snapshot_lock", lock)
+    else:
+        monkeypatch.setattr(MemoryProfiler, "_walk_lock", lock)
+    profiler.start()
+    sampler = lock.watched = profiler._sampler
+    assert sampler is not None
+    refused: list[str] = []
+
+    def interrupted() -> None:
+        with lock:
+            assert lock.waiting.wait(LIMIT)
+            if held == "other":
+                try:
+                    profiler.take_snapshot()
+                except RuntimeError as e:
+                    refused.append(str(e))
+            profiler.stop()
+            assert profiler.is_running  # The background snapshot is not complete
+
+    thread = in_thread(interrupted)
+    thread.join(20)
+    assert not thread.is_alive(), "the handler and the sampler wait for each other"
+    assert len(refused) == (held == "other")
+    sampler.join(LIMIT)
+    assert not sampler.is_alive()
+    assert not profiler.is_running
+    profiler.start()
+    profiler.stop()
+    assert not profiler.is_running
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="this system has no fork")
+@pytest.mark.filterwarnings("ignore:This process:DeprecationWarning")
+def test_forked_process_does_not_wait_for_a_walk_of_its_parent() -> None:
+    profiler = MemoryProfiler(enable_tracemalloc=False)
+    walking, forked = threading.Event(), threading.Event()
+
+    def walk() -> None:
+        with MemoryProfiler._walk_lock:
+            walking.set()
+            forked.wait(LIMIT)
+
+    thread = threading.Thread(target=walk, daemon=True)
+    thread.start()
+    assert walking.wait(LIMIT)
+    child = os.fork()
+    if child == 0:
+        code = 1
+        try:
+            profiler.take_snapshot()
+            code = 0
+        finally:
+            os._exit(code)
+    forked.set()
+    thread.join(LIMIT)
+    deadline = time.monotonic() + LIMIT
+    while (ended := os.waitpid(child, os.WNOHANG))[0] == 0:
+        if time.monotonic() > deadline:
+            os.kill(child, signal.SIGKILL)
+            os.waitpid(child, 0)
+            pytest.fail("the forked process waits for a thread that it does not have")
+        time.sleep(0.01)
+    assert os.waitstatus_to_exitcode(ended[1]) == 0
