@@ -60,7 +60,7 @@ We pledge to make participation in our project a harassment-free experience for 
 
 ### Prerequisites
 
-- Python 3.11 or higher
+- Python 3.12 or higher
 - Git
 - Poetry (for dependency management)
 - (Optional) Graphviz for visualization features
@@ -79,7 +79,7 @@ curl -sSL https://install.python-poetry.org | python3 -
 poetry install --with dev
 
 # Activate virtual environment
-poetry shell
+eval $(poetry env activate)
 
 # Verify installation
 qontinui-devtools --version

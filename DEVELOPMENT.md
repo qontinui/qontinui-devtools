@@ -4,21 +4,21 @@ Welcome to qontinui-devtools development! This guide will help you set up your d
 
 ## Prerequisites
 
-- Python 3.11 or higher
+- Python 3.12 or higher
 - Poetry 2.4 or higher
 - Git
 - (Optional) Graphviz for graph visualizations
 
 ### Installing Prerequisites
 
-**Python 3.11+**
+**Python 3.12+**
 ```bash
 # Check version
 python --version
 
 # Install via pyenv (recommended)
-pyenv install 3.11.0
-pyenv local 3.11.0
+pyenv install 3.12
+pyenv local 3.12
 ```
 
 **Poetry**
@@ -68,7 +68,7 @@ poetry install --extras all
 
 ```bash
 # Activate Poetry shell
-poetry shell
+eval $(poetry env activate)
 
 # Or prefix commands with `poetry run`
 poetry run pytest
