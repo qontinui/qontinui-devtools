@@ -67,6 +67,9 @@ We pledge to make participation in our project a harassment-free experience for 
 
 ### Quick Start
 
+Clone `qontinui`, `qontinui-schemas` and `multistate` beside this repository first; see
+[Installation](README.md#installation).
+
 ```bash
 # Clone the repository
 git clone https://github.com/qontinui/qontinui-devtools.git
@@ -93,6 +96,9 @@ pytest
 ## Development Setup
 
 ### 1. Fork and Clone
+
+Clone `qontinui`, `qontinui-schemas` and `multistate` beside this repository first; see
+[Installation](README.md#installation).
 
 ```bash
 # Fork the repository on GitHub

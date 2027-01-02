@@ -38,6 +38,7 @@ qontinui-devtools --version
 
 ```bash
 # Clone repository
+# It needs its sibling repositories beside it; see "Installation" in ../../README.md.
 git clone https://github.com/qontinui/qontinui-devtools.git
 cd qontinui-devtools
 

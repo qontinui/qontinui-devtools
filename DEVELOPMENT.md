@@ -49,6 +49,9 @@ choco install graphviz
 
 ### 1. Clone the Repository
 
+Clone `qontinui`, `qontinui-schemas` and `multistate` beside this repository first; see
+[Installation](README.md#installation).
+
 ```bash
 git clone https://github.com/qontinui/qontinui-devtools.git
 cd qontinui-devtools

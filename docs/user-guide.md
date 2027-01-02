@@ -38,9 +38,13 @@ pip install qontinui-devtools
 ### Install from Source
 
 ```bash
-git clone https://github.com/qontinui/qontinui-devtools.git
+# This repository needs its sibling repositories beside it; see "Installation" in README.md.
+for repo in qontinui-devtools qontinui qontinui-schemas multistate; do
+  git clone https://github.com/qontinui/$repo.git
+done
 cd qontinui-devtools
 poetry install
+eval $(poetry env activate)
 ```
 
 ### Install with Optional Features
