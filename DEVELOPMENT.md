@@ -5,7 +5,7 @@ Welcome to qontinui-devtools development! This guide will help you set up your d
 ## Prerequisites
 
 - Python 3.11 or higher
-- Poetry 1.5 or higher
+- Poetry 2.4 or higher
 - Git
 - (Optional) Graphviz for graph visualizations
 
