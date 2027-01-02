@@ -14,58 +14,81 @@ CPU profile shows the script and not the imports of the package.
 """
 
 import atexit
+import builtins
 import json
 import os
 import sys
+import time
 import types
 from collections.abc import Callable
 from importlib.machinery import SourceFileLoader
 from typing import Any
 
+# Gets what a tool recorded, given the time at which the code of the script ended
+Collect = Callable[[float], Any]
 
-def _start_trace() -> Callable[[], Any]:
+
+def _start_trace() -> Collect:
     from qontinui_devtools.runtime.script_tools import get_tracer
     from qontinui_devtools.runtime.trace_file import trace_to_dict
 
     tracer = get_tracer()
-    return lambda: [trace_to_dict(trace) for trace in tracer.get_all_traces()]
+    return lambda _ended: [trace_to_dict(trace) for trace in tracer.get_all_traces()]
 
 
-def _start_action() -> Callable[[], Any]:
+def _start_action() -> Collect:
     from qontinui_devtools.runtime.script_tools import get_profiler
 
-    return get_profiler().to_dict
+    profiler = get_profiler()
+    return lambda _ended: profiler.to_dict()
 
 
 def _start_memory(
     interval: float, min_samples: int, growth_threshold: float
-) -> Callable[[], Any]:
+) -> Collect:
     from qontinui_devtools.runtime import MemoryProfiler
 
     # The stored snapshots of tracemalloc would themselves look like a leak of tuples
     profiler = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=interval)
     profiler.start()
 
-    def collect() -> Any:
+    def collect(ended: float) -> Any:
+        # The variables of a function such as main() are gone when the code ends, and
+        # those of a thread when that ends. So the growth is judged without the later
+        # snapshots too. The first snapshot is older than the script.
+        running = profiler.snapshots[1:]
+        before = [snapshot for snapshot in running if snapshot.timestamp <= ended]
         try:
             profiler.take_snapshot()
         finally:
             profiler.stop()
-        leaks = profiler.detect_leaks(min_samples, growth_threshold)
+        leaks: dict[str, dict[str, Any]] = {}
+        for series in (None, running, before):
+            for leak in profiler.detect_leaks(
+                min_samples, growth_threshold, snapshots=series
+            ):
+                leaks[leak.object_type] = vars(leak)
         return {
             "snapshots": [vars(snapshot) for snapshot in profiler.snapshots],
-            "leaks": [vars(leak) for leak in leaks],
+            "leaks": sorted(
+                leaks.values(),
+                key=lambda leak: (leak["confidence"], leak["growth_rate"]),
+                reverse=True,
+            ),
+            # To rule a leak out takes enough snapshots before the code ended, or after
+            # it while threads went on
+            "samples": max(len(before), len(running) - len(before)),
             "errors": profiler.sampling_errors,
         }
 
     return collect
 
 
-def _start_nothing() -> Callable[[], Any]:
-    return lambda: None
+def _start_nothing() -> Collect:
+    return lambda _ended: None
 
 
-_TOOLS: dict[str, Callable[..., Callable[[], Any]]] = {
+_TOOLS: dict[str, Callable[..., Collect]] = {
     "trace": _start_trace,
     "action": _start_action,
     "memory": _start_memory,
@@ -91,7 +114,8 @@ def _save(result: str, process: int, outcome: dict[str, Any]) -> None:
     """Write the result file. It appears complete or not at all."""
     if os.getpid() != process:
         return  # A process that the script forked has the exit handlers too
-    content = {"exit_code": outcome["exit_code"], "data": outcome["collect"]()}
+    data = outcome["collect"](outcome["ended"])
+    content = {"exit_code": outcome["exit_code"], "data": data}
     with open(result + ".part", "w", encoding="utf-8") as f:
         json.dump(content, f, default=str)
     os.replace(result + ".part", result)
@@ -114,6 +138,7 @@ def _prepare() -> tuple[SourceFileLoader, types.ModuleType, dict[str, Any]]:
         sys.path.pop(0)
     outcome = {
         "exit_code": 0,
+        "ended": 0.0,
         "collect": _TOOLS[request["tool"]](**request["options"]),
     }
     atexit.register(_save, request["result"], os.getpid(), outcome)
@@ -124,7 +149,11 @@ def _prepare() -> tuple[SourceFileLoader, types.ModuleType, dict[str, Any]]:
         sys.path.insert(0, os.path.dirname(os.path.realpath(path)))
     loader = SourceFileLoader("__main__", path)
     module = types.ModuleType("__main__")
-    vars(module).update(__file__=path, __loader__=loader, __cached__=None)
+    vars(module).update(
+        __file__=path, __loader__=loader, __cached__=None, __builtins__=builtins
+    )
+    if sys.version_info < (3, 14):
+        vars(module)["__annotations__"] = {}
     sys.modules["__main__"] = module
     return loader, module, outcome
 
@@ -140,3 +169,5 @@ if __name__ == "__main__":
     except BaseException as _error:
         _outcome["exit_code"] = _exit_code(_error)
         raise
+    finally:
+        _outcome["ended"] = time.time()

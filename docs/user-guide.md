@@ -352,6 +352,7 @@ data.
 - Press Ctrl+C once to stop the script and keep what was recorded, twice to discard it.
 - A command writes only the files you name. Without `--output` it only prints, except
   `profile cpu`, which needs `--output`.
+- The script must be source code. Zip applications and `.pyc` files are refused.
 - What happens in other processes that the script starts is not recorded.
 - A command that is terminated (SIGTERM) ends the script and removes its temporary files.
 - The script can import its neighbours, as with `python script.py`. The modules that the
@@ -363,7 +364,7 @@ data.
 | Code | Meaning |
 |---|---|
 | 0 | The script succeeded and something was recorded |
-| The script's own code | The script failed, or its exit handlers did. What it recorded before is still shown and saved. 130 after Ctrl+C, and 128 + N after signal N |
+| The script's own code | The script failed, or its exit handlers did. What it recorded before is still shown and saved. 128 + N after signal N, and 130 after Ctrl+C. As with `python script.py`, Ctrl+C has no effect on the code if only threads were still running |
 | 1 | The tool failed. Examples: the script recorded nothing, a file cannot be read or written, py-spy failed |
 | 2 | The command line is wrong, or the script does not exist (1 in `profile cpu`) |
 
@@ -409,9 +410,13 @@ A snapshot stops the script while it counts every object, for up to a few second
 there are millions. The pause after a snapshot is at least as long as the snapshot took,
 so a short interval cannot stop the script for more than about half of the time.
 
+The snapshots that were taken before the script's code ended are also judged alone. So a
+growing list is found even if it is a variable of a function such as `main()`, which is
+gone when the last snapshot is taken.
+
 A detected leak does not change the exit code. The code is 1 if a snapshot failed, or if
-the script ended before there were enough snapshots for leak detection
-(`--min-samples`, 3 by default).
+no leak was found and there were too few snapshots while the script ran to rule one out
+(`--min-samples`, 3 by default). Snapshots before and after the script do not count.
 
 In your own code, `MemoryProfiler(snapshot_interval=1.0)` does the same between `start()`
 and `stop()`.

@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
+import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -183,10 +184,20 @@ def _child_command(
     return [sys.executable, str(_CHILD), json.dumps(request), script, *script_args]
 
 
+def _check_source(script: str) -> None:
+    """Refuse a script that is not source code, which is all that the child can run."""
+    if zipfile.is_zipfile(script) or script.endswith(".pyc"):
+        _fail(
+            f"{script} is a zip application or compiled code. "
+            "Only the source code of a script can be profiled"
+        )
+
+
 def _run_script(
     tool: str, script: str, script_args: tuple[str, ...], **options: Any
 ) -> tuple[int, Any]:
     """Run a script under a tool. Return its exit code and what the tool recorded."""
+    _check_source(script)
     console.print(f"[bold cyan]Running[/bold cyan] {_text(script)}", soft_wrap=True)
     with TemporaryDirectory(prefix="qontinui-devtools-") as folder:
         result = Path(folder) / "result.json"
@@ -371,6 +382,7 @@ def _profile_script(
     if not Path(script).is_file():
         _fail(f"There is no script {script}. Write a process as pid:NUMBER")
     _check_outputs(script, output)
+    _check_source(script)
     _check_py_spy_version(py_spy)
     console.print(f"[bold cyan]Profiling[/bold cyan] {_text(script)}", soft_wrap=True)
     with TemporaryDirectory(prefix="qontinui-devtools-") as folder:
@@ -402,8 +414,9 @@ def _profile_script(
         if not recording.succeeded:
             if result.exists() and not recording.denied:
                 _fail(
-                    f"{script} succeeded, but there is no profile: it ended too soon, "
-                    "or used the CPU too little, for py-spy to see it at work"
+                    f"{script} succeeded, but there is no profile. It ended too soon, "
+                    "or used the CPU too little, for py-spy to see it at work, or py-spy "
+                    "may not trace it. See: qontinui-devtools profile cpu --help"
                 )
             _fail_as_py_spy(recording)
         if not result.exists():
@@ -446,7 +459,7 @@ def _own_streams() -> Iterator[list[tuple[int, int]]]:
     "--min-samples",
     default=3,
     type=click.IntRange(min=2),
-    help="Snapshots that leak detection needs (default: 3)",
+    help="Snapshots of the running script that leak detection needs (default: 3)",
 )
 @click.option(
     "--growth-threshold",
@@ -467,8 +480,8 @@ def profile_memory(
 
     Takes a snapshot before the script, at every interval while it runs, and after it.
     Reports the types whose number of objects keeps growing. A detected leak does not
-    change the exit code. A failed snapshot, or fewer snapshots than leak detection
-    needs, does.
+    change the exit code. A failed snapshot does, and so does a script that runs for
+    fewer intervals than leak detection needs snapshots.
 
     Examples:
 
@@ -494,7 +507,7 @@ def profile_memory(
     )
     snapshots = [MemorySnapshot(**snapshot) for snapshot in data["snapshots"]]
     leaks = [MemoryLeak(**leak) for leak in data["leaks"]]
-    enough = len(snapshots) >= min_samples
+    enough = bool(leaks) or data["samples"] >= min_samples
 
     first, last = snapshots[0], snapshots[-1]
     console.print(f"Snapshots: {len(snapshots)}")
@@ -519,8 +532,8 @@ def profile_memory(
         _fail(f"{len(data['errors'])} snapshots failed, the last with: {data['errors'][-1]}")
     if not enough:
         _fail(
-            f"Leak detection needs {min_samples} snapshots and the script ended after "
-            f"{len(snapshots)}. Use a shorter --interval"
+            f"Leak detection needs {min_samples} snapshots while the script runs, and "
+            f"there are {data['samples']}. Use a shorter --interval"
         )
 
 

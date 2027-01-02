@@ -2,6 +2,7 @@
 
 import json
 import os
+import py_compile
 import re
 import shutil
 import signal
@@ -9,6 +10,7 @@ import stat
 import subprocess
 import sys
 import sysconfig
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -191,6 +193,9 @@ def at_exit():
 os.chdir("/")
 assert os.path.exists(__file__)
 assert __package__ is None and __spec__ is None
+assert __builtins__.len is len
+if sys.version_info < (3, 14):
+    assert __annotations__ == {}
 assert sys.argv == ["app.py", "--fast"]
 assert sys.modules["__main__"].Order is Order
 atexit.register(at_exit)
@@ -210,6 +215,25 @@ def test_script_runs_as_under_python(
     assert code == 0, printed
     assert printed.count("worked") == 2
     assert "Total events: 1" in printed
+
+
+@pytest.mark.parametrize("name", ["app.pyz", "app.pyc"])
+@pytest.mark.parametrize("command", ["trace events", "profile action", "profile cpu"])
+@pytest.mark.usefixtures("py_spy")
+def test_script_that_is_not_source_code(
+    run: Run, tmp_path: Path, name: str, command: str
+) -> None:
+    (tmp_path / "__main__.py").write_text("print('ran')\n")
+    if name == "app.pyz":
+        with zipfile.ZipFile(name, "w") as application:
+            application.write("__main__.py")
+    else:
+        py_compile.compile("__main__.py", name)
+    code, printed = run(*command.split(), name, "--output", "out")
+    assert code == 1
+    assert f"{name} is a zip application or compiled code" in printed
+    assert "ran" not in printed.split()
+    assert not (tmp_path / "out").exists()
 
 
 def test_script_has_its_own_excepthook(run: Run, tmp_path: Path) -> None:
@@ -401,6 +425,22 @@ def test_profile_action_of_a_failing_action(
     assert [action["error"] for action in data["profiles"]] == [None] * 3 + [error]
 
 
+def test_actions_whose_names_are_not_text(run: Run, tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(
+        "from qontinui_devtools.runtime import get_profiler\n"
+        "with get_profiler().profile_action(7, 5) as action:\n"
+        "    action.phases[(1, 2)] = 0.25\n"
+        "with get_profiler().profile_action(None):\n"
+        "    pass\n"
+    )
+    code, printed = run("profile", "action", "app.py", "--output", "profile.json")
+    assert code == 0, printed
+    actions = json.loads((tmp_path / "profile.json").read_text())["profiles"]
+    names = [(action["action_type"], action["action_id"]) for action in actions]
+    assert names == [("7", "5"), ("None", "None_1")]
+    assert actions[0]["phases"] == {"(1, 2)": 0.25}
+
+
 # ---- profile memory ----------------------------------------------------------------
 
 # Ends when the profiler is in the awaited state, however long that takes. The deadline
@@ -466,12 +506,83 @@ def test_profile_memory_names_the_leaking_class(run: Run, tmp_path: Path) -> Non
     assert {p.name for p in tmp_path.iterdir()} == {"app.py", "memory.html"}
 
 
+IN_MAIN = """
+def main():
+    receipts = []
+    while len(profiler.snapshots) < {snapshots}:
+        while len(receipts) < 2000 * (time.monotonic() - began):
+            receipts.append(Receipt())
+        wait()
+    {last}
+"""
+
+
+@pytest.mark.parametrize(
+    ("last", "call"),
+    [
+        ("return", "main()"),
+        ("sys.exit(0)", "main()"),
+        ("return", "threading.Thread(target=main).start()"),
+    ],
+)
+def test_profile_memory_finds_a_leak_in_a_function(
+    run: Run, tmp_path: Path, last: str, call: str
+) -> None:
+    source = MEMORY + IN_MAIN.format(snapshots=7, last=last)
+    (tmp_path / "app.py").write_text(f"import sys, threading\n{source}{call}\n")
+    code, printed = run("profile", "memory", "app.py", "--interval", "0.2")
+    assert code == 0, printed
+    assert ". Receipt " in printed
+    assert "No memory leaks" not in printed
+
+
+def test_profile_memory_gives_no_verdict_on_a_short_leak(
+    run: Run, tmp_path: Path
+) -> None:
+    # Two snapshots of the growth, and the two around the script, are four
+    source = MEMORY + IN_MAIN.format(snapshots=3, last="return")
+    (tmp_path / "app.py").write_text(source + "main()\n")
+    command = ["profile", "memory", "app.py", "--interval", "0.5", "--min-samples", "4"]
+    code, printed = run(*command, "--output", "memory.html")
+    assert code == 1, printed
+    assert "needs 4 snapshots while the script runs, and there are " in printed
+    assert "No memory leaks" not in printed
+    assert not (tmp_path / "memory.html").exists()
+
+
+# The number of objects goes up and down. It is set just before each snapshot counts.
+STEADY = """
+import itertools
+walk = profiler._count_objects_by_type
+sizes = itertools.cycle([3000, 500])
+def count():
+    receipts[:] = [Receipt() for _ in range(next(sizes))]
+    return walk()
+profiler._count_objects_by_type = count
+def work():
+    while len(profiler.snapshots) < 9:
+        wait()
+"""
+
+
+@pytest.mark.parametrize(
+    "end", ["work()", "import threading; threading.Thread(target=work).start()"]
+)
+def test_profile_memory_of_a_script_without_a_leak(
+    run: Run, tmp_path: Path, end: str
+) -> None:
+    (tmp_path / "app.py").write_text(MEMORY + STEADY + end)
+    code, printed = run("profile", "memory", "app.py", "--interval", "0.1")
+    assert code == 0, printed
+    assert "No memory leaks detected" in printed
+
+
 def test_profile_memory_with_too_few_snapshots(run: Run, tmp_path: Path) -> None:
     (tmp_path / "app.py").write_text("")
     command = ["profile", "memory", "app.py", "--interval", "100000"]
     code, printed = run(*command, "--output", "memory.html")
     assert code == 1
-    assert "needs 3 snapshots and the script ended after 2" in printed
+    assert "needs 3 snapshots while the script runs, and there are 0" in printed
     assert "No memory leaks" not in printed
     assert not (tmp_path / "memory.html").exists()
 
@@ -496,11 +607,12 @@ def test_profile_memory_does_not_replace_plots(run: Run, tmp_path: Path) -> None
 def test_profile_memory_keeps_the_mode_of_the_plot_directory(
     run: Run, tmp_path: Path
 ) -> None:
-    (tmp_path / "app.py").write_text("")
+    wait = "while len(profiler.snapshots) < 4: wait()\n"
+    (tmp_path / "app.py").write_text(MEMORY + wait)
     plots = tmp_path / "plots"
     plots.mkdir()
     plots.chmod(0o755)
-    command = ["profile", "memory", "app.py", "--min-samples", "2"]
+    command = ["profile", "memory", "app.py", "--interval", "0.1"]
     code, printed = run(*command, "--output", "memory.html", "--plot-dir", "plots")
     assert code == 0, printed
     assert list(plots.glob("*.png"))
@@ -524,9 +636,9 @@ count_the_receipts()
 def test_profile_cpu_of_a_script(run: Run, tmp_path: Path) -> None:
     (tmp_path / "app.py").write_text(BURN)
     code, printed = run("profile", "cpu", "app.py", "--output", "profile.svg")
-    # The words of py-spy itself. This command adds only "See the permissions in".
-    denied = re.search("permission denied|operation not permitted", printed.lower())
-    if code == 1 and denied:
+    # Only the words of py-spy itself count. Any other refusal is a failure.
+    said = printed.partition("py-spy recorded no profile. It says:")[2].lower()
+    if code == 1 and re.search("permission denied|operation not permitted", said):
         pytest.skip("py-spy says that it lacks the permission to trace a process here")
     assert code == 0, printed
     assert "count_the_receipts" in (tmp_path / "profile.svg").read_text()
@@ -646,6 +758,7 @@ def test_profile_cpu_of_a_script_that_is_killed_near_the_duration(
     [
         ("raise SystemExit(3)", 3, "app.py failed with exit code 3"),
         ("print('ran')", 1, "app.py succeeded, but there is no profile"),
+        ("print('ran')", 1, "or py-spy may not trace it"),
         ("import os; os._exit(4)", 1, "app.py ended early"),
     ],
 )
