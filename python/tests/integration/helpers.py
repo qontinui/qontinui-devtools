@@ -18,7 +18,7 @@ from qontinui_devtools.runtime import (
 
 # Seconds after which a test gives up. Below the time limit of a test, so that the
 # failure names what was awaited. No test needs more than a fraction of it.
-PATIENCE = 50
+PATIENCE = 40
 
 # The sample action sleeps this long for each kind of operation, and after each
 OPERATION_SECONDS = {"screen_capture": 0.005, "pattern_match": 0.008, "input": 0.003}
@@ -139,9 +139,15 @@ class Viewer:
 
     def receive(self) -> dict[str, Any]:
         """Get the next metrics that the server sends by itself."""
-        metrics: dict[str, Any] = self._runner.run(
-            self._socket.receive_json(timeout=PATIENCE)
-        )
+        return self._runner.run(self._receive())
+
+    async def _receive(self) -> dict[str, Any]:
+        try:
+            # The timeout of receive_json starts again at each ping of the server
+            async with asyncio.timeout(PATIENCE):
+                metrics: dict[str, Any] = await self._socket.receive_json()
+        except TimeoutError:
+            raise AssertionError(f"no metrics after {PATIENCE} seconds") from None
         return metrics
 
     def receive_until(self, condition: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
