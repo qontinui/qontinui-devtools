@@ -21,7 +21,6 @@ def test_snapshot_overhead(benchmark: Any) -> Any:
     result = benchmark(take_snapshot)
     profiler.stop()
 
-    # Should be fast (< 100ms)
     assert result.timestamp > 0
 
 

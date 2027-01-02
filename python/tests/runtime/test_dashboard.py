@@ -23,6 +23,12 @@ from qontinui_devtools.runtime import (
     SystemMetrics,
 )
 
+# The library is named in lower case in its address and nowhere else on the page
+CHART_SCRIPT = '<script src="https://cdn.jsdelivr.net/npm/chart.js@4'
+
+# For waits that end as soon as a condition holds. Only a failure takes this long.
+DEADLINE_SECONDS = 30.0
+
 
 class TestMetricsCollector:
     """Test suite for MetricsCollector."""
@@ -162,14 +168,11 @@ class TestMetricsCollector:
         collector = MetricsCollector(sample_interval=0.1)
 
         collector.start()
-        time.sleep(0.3)  # Let it collect samples
+        metrics = collector.get_metrics_from_queue(timeout=DEADLINE_SECONDS)
+        collector.stop()
 
-        # Should have metrics in queue
-        metrics = collector.get_metrics_from_queue(timeout=1.0)
         assert metrics is not None
         assert "system" in metrics
-
-        collector.stop()
 
     def test_action_history_limit(self) -> None:
         """Test that action history respects size limit."""
@@ -228,11 +231,12 @@ class TestDashboardServer(AioHTTPTestCase):
 
     async def get_application(self):  # type: ignore[no-untyped-def]
         """Create application for testing."""
+        # Not named `server`, which AioHTTPTestCase sets to its own test server
         self.collector = MetricsCollector(sample_interval=0.1)
-        self.server = DashboardServer(
+        self.dashboard = DashboardServer(
             host="localhost", port=8765, metrics_collector=self.collector
         )
-        return self.server.app
+        return self.dashboard.app
 
     @unittest_run_loop
     async def test_index_handler(self) -> None:
@@ -242,7 +246,7 @@ class TestDashboardServer(AioHTTPTestCase):
 
         text = await resp.text()
         assert "Qontinui Performance Dashboard" in text
-        assert "Chart.js" in text
+        assert CHART_SCRIPT in text
 
     @unittest_run_loop
     async def test_websocket_connection(self) -> None:
@@ -326,21 +330,22 @@ class TestDashboardServer(AioHTTPTestCase):
     @unittest_run_loop
     async def test_client_tracking(self) -> None:
         """Test that server tracks connected clients."""
-        initial_count = len(self.server.clients)
+        initial_count = len(self.dashboard.clients)
 
         # Connect client
         ws = await self.client.ws_connect("/ws")
         await ws.receive()  # Wait for initial metrics
 
         # Should have one more client
-        assert len(self.server.clients) == initial_count + 1
+        assert len(self.dashboard.clients) == initial_count + 1
 
         # Disconnect
         await ws.close()
-        await asyncio.sleep(0.1)  # Give time for cleanup
+        async with asyncio.timeout(DEADLINE_SECONDS):
+            while len(self.dashboard.clients) > initial_count:
+                await asyncio.sleep(0.01)
 
-        # Should be back to initial count
-        assert len(self.server.clients) == initial_count
+        assert len(self.dashboard.clients) == initial_count
 
     @unittest_run_loop
     async def test_metrics_with_data(self) -> None:
@@ -382,7 +387,7 @@ class TestDashboardServer(AioHTTPTestCase):
 
         assert "<!DOCTYPE html>" in html
         assert "Qontinui Performance Dashboard" in html
-        assert "Chart.js" in html
+        assert CHART_SCRIPT in html
         assert "WebSocket" in html
 
 
