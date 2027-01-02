@@ -349,6 +349,31 @@ assertEquals(expected, actual);"""
 
         assert result == ["assert True", 'service.load("true or null", None)']
 
+    def test_convert_method_body_comment_after_code(self) -> None:
+        """Test that the code before a comment is converted as without it."""
+        assert self.generator._convert_method_body(
+            'store.open("http://x"); // the store\n// alone\n'
+            "assertEquals(42L, total); // not 41L\n"
+            "assertThrows(IOException.class, () -> store.read()); // closed\n"
+        ) == [
+            'store.open("http://x")  # the store',
+            "assert total == 42  # not 41L",
+            "with pytest.raises(IOException):  # closed",
+            "    store.read()",
+        ]
+        # A line of a text block is no comment
+        assert self.generator._convert_method_body('f("""\nhttp://x\n""");')[1] == (
+            "http://x"
+        )
+
+    def test_convert_method_body_numbers_and_classes(self) -> None:
+        """Test literals that would make the whole file a syntax error."""
+        result = self.generator._convert_method_body(
+            "assertEquals(42L, total);\nassertEquals(User.class, store.type());"
+        )
+
+        assert result == ["assert total == 42", "assert store.type() == User"]
+
     def test_convert_method_body_empty(self) -> None:
         """Test empty method body conversion."""
         result = self.generator._convert_method_body("")

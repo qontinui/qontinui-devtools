@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.interfaces import TestTranslator
-from ..core.java_literals import convert_java_literals
+from ..core.java_literals import append_comment, convert_java_literals, split_comments
 from ..core.models import Dependency, TestFile, TestMethod, TestType
 from ..core.python_names import python_class_name, python_test_name
 from ..core.unique_names import unique_names
@@ -317,13 +317,10 @@ class PythonTestGenerator(TestTranslator):
 
     def _convert_method_body(self, java_body: str) -> list[str]:
         """Convert Java method body to Python."""
-        lines = java_body.split("\n")
         python_lines: list[Any] = []
 
-        for line in lines:
-            # Basic conversions
-            line = line.strip()
-            if not line or line.startswith("//"):
+        for line, comment in split_comments(java_body):
+            if not line:
                 continue
 
             # Remove semicolons first
@@ -349,7 +346,7 @@ class PythonTestGenerator(TestTranslator):
 
             line = convert_java_literals(line)
 
-            python_lines.extend(line.split("\n"))
+            python_lines.extend(append_comment(line, comment))
 
         return python_lines if python_lines else ["pass"]
 

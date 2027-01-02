@@ -289,6 +289,26 @@ class TestJavaToPythonTranslator:
                 first + "raised.run();", service=service, raised=Mock()
             )
 
+    def test_numbers_and_classes_in_a_body(self) -> None:
+        """Test literals that would make the whole file a syntax error."""
+        assert self.translator._translate_method_body(
+            "long total = 42L;\nassertEquals(42L, total);\n"
+            "assertEquals(User.class, userStore.type());"
+        ) == ["total = 42", "assert total == 42", "assert user_store.type() == User"]
+
+    def test_comment_after_code(self) -> None:
+        """Test that the code before a comment is translated as without it."""
+        assert self.translator._translate_method_body(
+            'userStore.open("http://x"); // the userStore\n'
+            "assertEquals(42L, total); // not 41L\n"
+            "assertThrows(IOException.class, () -> store.read()); // closed\n"
+        ) == [
+            'user_store.open("http://x")  # the userStore',
+            "assert total == 42  # not 41L",
+            "with pytest.raises(IOException):  # closed",
+            "    store.read()",
+        ]
+
     def test_comment_only_body_is_valid_python(self) -> None:
         """Test that a body of comments still makes a block."""
         assert self.translator._translate_method_body("// test code") == [
