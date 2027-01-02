@@ -410,13 +410,14 @@ A snapshot stops the script while it counts every object, for up to a few second
 there are millions. The pause after a snapshot is at least as long as the snapshot took,
 so a short interval cannot stop the script for more than about half of the time.
 
-The snapshots that were taken before the script's code ended are also judged alone. So a
-growing list is found even if it is a variable of a function such as `main()`, which is
-gone when the last snapshot is taken.
+Only the snapshots that were taken while the script ran are judged. So a growing list is
+found even if it is a variable of a function such as `main()`, which is gone when the last
+snapshot is taken. A script that collects a large list for its whole run and frees it at
+the end is reported too, because the tool cannot tell it from a leak.
 
 A detected leak does not change the exit code. The code is 1 if a snapshot failed, or if
 no leak was found and there were too few snapshots while the script ran to rule one out
-(`--min-samples`, 3 by default). Snapshots before and after the script do not count.
+(`--min-samples`, 3 by default).
 
 In your own code, `MemoryProfiler(snapshot_interval=1.0)` does the same between `start()`
 and `stop()`.

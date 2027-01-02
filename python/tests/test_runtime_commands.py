@@ -550,6 +550,52 @@ def test_profile_memory_gives_no_verdict_on_a_short_leak(
     assert not (tmp_path / "memory.html").exists()
 
 
+# The counts and the times are given, so the verdict does not depend on the machine. The
+# snapshots are 100 s apart. The code of the script ends before number 0.
+COUNTS = """
+import threading
+count = 0
+profiler._count_objects_by_type = lambda: ({"Receipt": count}, count)
+now = time.time()
+def take(number, counts):
+    global count
+    for count in counts:
+        profiler.take_snapshot().timestamp = now + 50 + 100 * number
+        number += 1
+"""
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # Gone in the snapshot after the code ended
+        "take(-4, [5000, 10000, 15000, 20000])\n"
+        "threading.Thread(target=take, args=(0, [0])).start()",
+        # Grows only in the thread, after a long time without growth
+        "take(-12, [0] * 12)\n"
+        "threading.Thread(target=take, args=(0, range(5000, 35000, 5000))).start()",
+    ],
+    ids=["before", "after"],
+)
+def test_profile_memory_judges_each_part_of_the_run(
+    run: Run, tmp_path: Path, script: str
+) -> None:
+    (tmp_path / "app.py").write_text(MEMORY + COUNTS + script)
+    code, printed = run("profile", "memory", "app.py", "--interval", "100000")
+    assert code == 0, printed
+    assert ". Receipt " in printed
+
+
+def test_profile_memory_of_objects_created_once(run: Run, tmp_path: Path) -> None:
+    once = "count = 20000\nprofiler.take_snapshot()\n"
+    (tmp_path / "app.py").write_text(MEMORY + COUNTS + once)
+    code, printed = run("profile", "memory", "app.py", "--interval", "100000")
+    assert code == 1, printed
+    assert "needs 3 snapshots while the script runs, and there are 1" in printed
+    assert "Receipt" not in printed
+    assert "No memory leaks" not in printed
+
+
 # The number of objects goes up and down. It is set just before each snapshot counts.
 STEADY = """
 import itertools

@@ -54,8 +54,8 @@ def _start_memory(
 
     def collect(ended: float) -> Any:
         # The variables of a function such as main() are gone when the code ends, and
-        # those of a thread when that ends. So the growth is judged without the later
-        # snapshots too. The first snapshot is older than the script.
+        # threads can go on after it. So both parts are judged alone too. The snapshots
+        # before and after the script would show what it creates once as growth.
         running = profiler.snapshots[1:]
         before = [snapshot for snapshot in running if snapshot.timestamp <= ended]
         try:
@@ -63,7 +63,7 @@ def _start_memory(
         finally:
             profiler.stop()
         leaks: dict[str, dict[str, Any]] = {}
-        for series in (None, running, before):
+        for series in (running, before, running[len(before) :]):
             for leak in profiler.detect_leaks(
                 min_samples, growth_threshold, snapshots=series
             ):
