@@ -323,6 +323,7 @@ class TestCLIEndToEnd:
 
         before = listening()
         seen: list[dict[str, Any]] = []
+        urls: list[str] = []
         errors: list[BaseException] = []
         ended = threading.Event()
 
@@ -330,6 +331,7 @@ class TestCLIEndToEnd:
             try:
                 wait_until(lambda: listening() - before, "open port")
                 url = f"http://127.0.0.1:{(listening() - before).pop()}"
+                urls.append(url)
                 seen.append(view(url))
                 with subprocess.Popen(
                     [sys.executable, "-c", "input()"], stdin=subprocess.PIPE
@@ -355,6 +357,8 @@ class TestCLIEndToEnd:
 
         assert errors == []
         assert result.exit_code == 0, result.output
+        running = f"[OK] Dashboard running at {urls[0]}\n"
+        assert result.output.index(running) < result.output.index("[OK] Dashboard stopped")
         assert listening() == before
         alone, with_child = (metrics["system"] for metrics in seen)
         assert with_child["process_count"] == alone["process_count"] + 1

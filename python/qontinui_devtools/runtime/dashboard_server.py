@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import threading
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
@@ -72,6 +73,12 @@ class DashboardServer:
         self._stop_early = False  # stop() was called before the server was running
         self._stopped = asyncio.Event()  # A new one for each run
         self._stop_task: asyncio.Task[None] | None = None
+
+    @property
+    def address(self) -> str:
+        """The address of the page. Port 0 is replaced by the one that the system chose."""
+        served = self._runner.addresses if self._runner else []
+        return f"http://{self.host}:{served[0][1] if served else self.port}"
 
     def _setup_routes(self) -> None:
         """Setup HTTP and WebSocket routes."""
@@ -607,7 +614,7 @@ class DashboardServer:
             await self._end_run()
             raise
 
-        logger.info(f"Dashboard server started at http://{self.host}:{self.port}")
+        logger.info(f"Dashboard server started at {self.address}")
         if self._stop_early:
             await self._end_run()
         else:
@@ -656,24 +663,30 @@ class DashboardServer:
 
         logger.info("Dashboard server stopped")
 
-    def start(self) -> None:
+    def start(self, on_started: Callable[[], object] | None = None) -> None:
         """Start the dashboard server (blocking).
 
         This is the main entry point for running the server.
         It will block until interrupted, or until stop() is called.
 
+        Args:
+            on_started: Called when the server accepts connections
+
         Raises:
             RuntimeError: If the server runs already
+            OSError: If the address cannot be used, for example because it is in use
         """
         try:
-            asyncio.run(self._serve())
+            asyncio.run(self._serve(on_started))
         except KeyboardInterrupt:
             logger.info("Received interrupt signal")
 
-    async def _serve(self) -> None:
+    async def _serve(self, on_started: Callable[[], object] | None = None) -> None:
         """Run the server until it is stopped."""
         await self.start_async()
         try:
+            if on_started is not None and self._state == "running":
+                on_started()
             await self._stopped.wait()
         finally:
             if not self._stopped.is_set():  # Ctrl+C

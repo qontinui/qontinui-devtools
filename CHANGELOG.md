@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   profiled the tool itself, and the other two showed simulated data.
 - `trace analyze` and `trace report` read the file that `trace events` saves.
 - `MemoryProfiler(snapshot_interval=...)` takes snapshots in the background.
+- `DashboardServer.start(on_started=...)` calls a function once the server runs.
 - `ActionProfiler(enable_stack_sampling=True)` samples the call stacks of each action, and
   reads the peak memory with every sample. Before, it did nothing, and
   `generate_flame_graph()` always failed.
@@ -95,6 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before, only the last one was. `EventTrace.get_latency()` works for such events.
 - `actions_per_minute`, `avg_duration` and `success_rate` of `MetricsCollector` cover all
   actions of the last minute. Before, they saw at most `history_size` of them.
+- `dashboard` says that it runs only once it does, names a port that is in use, and says
+  when it has stopped. Its help tells that it monitors its own process only.
 
 ## [1.1.0] - 2025-10-28
 

@@ -2377,24 +2377,22 @@ def analyze(
 
 @main.command("dashboard")
 @click.option("--host", default="localhost", help="Server host address")
-@click.option("--port", default=8765, type=int, help="Server port number")
+@click.option(
+    "--port", default=8765, type=click.IntRange(0, 65535), help="Server port number"
+)
 @click.option(
     "--interval", default=1.0, type=float, help="Metrics collection interval in seconds"
 )
 def start_dashboard(host: str, port: int, interval: float) -> None:
     """Start real-time performance dashboard.
 
-    Launches a web-based dashboard that displays real-time system and application
-    metrics via WebSocket streaming. The dashboard shows:
+    Launches a web page that shows the CPU and memory usage and the number of
+    threads and processes, updated every second. Several viewers can open it.
 
-    - CPU and memory usage
-    - Action execution statistics
-    - Event processing metrics
-    - Queue depths
-    - Error rates
-
-    The dashboard updates automatically every second and supports multiple
-    concurrent viewers.
+    It monitors its own process only, not another application. The figures for
+    actions, events, queues and errors on the page therefore stay zero. To see those
+    of your application, run a DashboardServer in it, and record them with its
+    MetricsCollector.
 
     Examples:
 
@@ -2414,6 +2412,7 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
         sys.exit(1)
 
     # Check for aiohttp
+    import errno
     import importlib.util
 
     if importlib.util.find_spec("aiohttp") is None:
@@ -2428,7 +2427,6 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
             f"  Host: {host}\n"
             f"  Port: {port}\n"
             f"  Update Interval: {interval}s\n\n"
-            f"[blue]Open in browser:[/blue] http://{host}:{port}\n"
             f"[yellow]Press Ctrl+C to stop[/yellow]",
             title="Dashboard",
             border_style="cyan",
@@ -2441,18 +2439,17 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
     # Create and start server
     server = DashboardServer(host=host, port=port, metrics_collector=collector)
 
-    try:
+    def show_address() -> None:
         console.print(
-            f"\n[green][OK] Dashboard running at http://{host}:{port}[/green]"
+            f"\n[green][OK] Dashboard running at {server.address}[/green]"
         )
         console.print("[dim]Waiting for connections...[/dim]\n")
-        server.start()
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Stopping dashboard...[/yellow]")
-        collector.stop()
-        console.print("[green][OK] Dashboard stopped[/green]")
+
+    try:
+        server.start(on_started=show_address)  # Returns after Ctrl+C
+        console.print("\n[green][OK] Dashboard stopped[/green]")
     except OSError as e:
-        if "Address already in use" in str(e):
+        if e.errno == errno.EADDRINUSE:
             console.print(f"[red]Error: Port {port} is already in use[/red]")
             console.print(
                 "[yellow]Try a different port with --port <port_number>[/yellow]"

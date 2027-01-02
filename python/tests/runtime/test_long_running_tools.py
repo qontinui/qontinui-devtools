@@ -389,6 +389,27 @@ def test_stop_before_or_while_a_dashboard_starts_is_not_lost() -> None:
         assert not server.collector._running
 
 
+def test_start_tells_when_the_dashboard_serves() -> None:
+    addresses: list[Any] = []
+
+    def started() -> None:
+        assert server._runner is not None
+        addresses.extend(server._runner.addresses)
+        server.stop()
+
+    server = DashboardServer("127.0.0.1", 0, StartHook())
+    thread = in_thread(lambda: server.start(started))
+    thread.join(LIMIT)
+    assert not thread.is_alive()
+    assert len(addresses) == 1
+
+    ended_early = DashboardServer("127.0.0.1", 0, StartHook(lambda: ended_early.stop()))
+    thread = in_thread(lambda: ended_early.start(lambda: addresses.append("served")))
+    thread.join(LIMIT)
+    assert not thread.is_alive()
+    assert len(addresses) == 1
+
+
 def test_second_start_leaves_the_first_run_as_it_is() -> None:
     server = DashboardServer("127.0.0.1", 0, StartHook())
     thread = in_thread(server.start)
