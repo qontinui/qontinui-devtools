@@ -163,7 +163,15 @@ class PythonTestGenerator(TestTranslator):
         for dependency in test_file.dependencies:
             python_equivalent = self._get_python_equivalent(dependency)
             if python_equivalent and python_equivalent not in imported_modules:
-                if python_equivalent.startswith("typing."):
+                if python_equivalent == dependency.java_import:
+                    # The scanner hands back an unmapped import unchanged
+                    imports.append(f"# No Python equivalent for: {python_equivalent}")
+                    imported_modules.add(python_equivalent)
+                elif python_equivalent.startswith("unittest.mock."):
+                    name = python_equivalent.removeprefix("unittest.mock.")
+                    imports.append(f"from unittest.mock import {name}")
+                    imported_modules.add(python_equivalent)
+                elif python_equivalent.startswith("typing."):
                     typing_imports.add(python_equivalent.split(".", 1)[1])
                 elif not python_equivalent.startswith("#"):
                     imports.append(f"import {python_equivalent}")

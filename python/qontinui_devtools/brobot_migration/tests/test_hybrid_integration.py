@@ -7,11 +7,13 @@ from pathlib import Path
 import pytest
 
 from qontinui_devtools.brobot_migration.core.models import (
+    Dependency,
     MockUsage,
     TestFile,
     TestMethod,
     TestType,
 )
+from qontinui_devtools.brobot_migration.discovery.scanner import BrobotTestScanner
 from qontinui_devtools.brobot_migration.execution.hybrid_test_translator import (
     HybridTestTranslator,
 )
@@ -55,6 +57,29 @@ class TestHybridTranslationIntegration:
             code = "\n".join(self.utility_translator._generate_imports(test_file))
 
         exec(code, {})
+
+    def test_generated_imports_of_java_dependencies_resolve(self) -> None:
+        java_imports = [
+            "org.junit.jupiter.api.Assertions.*",
+            "com.example.Calculator",
+            "org.mockito.Mock",
+            "java.util.List",
+        ]
+        scanner = BrobotTestScanner()
+        test_file = TestFile(
+            path=Path("CalculatorTest.java"),
+            test_type=TestType.UNIT,
+            class_name="CalculatorTest",
+            dependencies=[
+                Dependency(name, scanner._map_to_python_equivalent(name))
+                for name in java_imports
+            ],
+        )
+
+        code = "\n".join(self.utility_translator._generate_imports(test_file))
+
+        exec(code, {})
+        assert "# No Python equivalent for: com.example.Calculator" in code
 
     def test_simple_test_translation_end_to_end(self) -> None:
         """Test complete translation of a simple test file."""

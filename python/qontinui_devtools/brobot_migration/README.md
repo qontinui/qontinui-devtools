@@ -130,6 +130,7 @@ brobot_migration/
 - The command line has no option for an LLM client, and the rule-based translator gets no test methods from the scanner. Without a client, every test class becomes a placeholder that calls `pytest.skip`
 - In Python, a client can be set with `orchestrator.translator = HybridTestTranslator(llm_client)`. It gets the Java code of each class
 - The mock mappings name modules and classes that do not exist, for example in `config.py`
+- `QontinuiMockGenerator.create_equivalent_mock` is written against an older qontinui API. Its `StateManager` and `Element` imports do not resolve, and `ActionResult(success=True)` is not how a result is built today
 - A Java assertion or mock setup whose meaning is not certain stays as it is in the Python code, where it fails
 - Complex Java generics may require manual review
 - Some Brobot-specific patterns may not have direct Qontinui equivalents
