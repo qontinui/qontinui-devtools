@@ -165,7 +165,12 @@ class MemoryProfiler:
                     name="memory-sampler",
                     daemon=True,
                 )
-                self._sampler.start()
+                try:
+                    self._sampler.start()
+                except RuntimeError:  # The system allows no more threads
+                    self._sampler = None
+                    self._finish()
+                    raise
 
     def stop(self) -> None:
         """Stop memory profiling. Waits for a background snapshot in progress.

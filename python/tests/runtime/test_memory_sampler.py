@@ -255,6 +255,25 @@ def test_forked_process_does_not_wait_for_the_sampler() -> None:
         profiler.stop()
 
 
+def test_profiler_can_start_after_its_thread_could_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    profiler = MemoryProfiler(enable_tracemalloc=True, snapshot_interval=100)
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", fail)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            profiler.start()
+    assert not profiler.is_running
+    assert not tracemalloc.is_tracing()
+    profiler.stop()
+    profiler.start()
+    assert sampler_of(profiler).is_alive()
+    profiler.stop()
+
+
 @pytest.mark.parametrize("before_start_ends", [True, False])
 def test_stop_from_a_snapshot_in_the_background(
     monkeypatch: pytest.MonkeyPatch, before_start_ends: bool
