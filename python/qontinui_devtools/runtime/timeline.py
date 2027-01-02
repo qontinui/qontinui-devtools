@@ -199,6 +199,7 @@ def export_timeline_html(traces: list["EventTrace"], output_path: str) -> None:
             border-radius: 4px;
             font-size: 12px;
             pointer-events: none;
+            white-space: pre;
             opacity: 0;
             transition: opacity 0.2s;
         }
@@ -364,12 +365,12 @@ def export_timeline_html(traces: list["EventTrace"], output_path: str) -> None:
                 .on('mouseover', function(event) {
                     tooltip
                         .style('opacity', 1)
-                        .html(`
-                            <strong>${trace.event_id}</strong><br>
-                            Type: ${trace.event_type}<br>
-                            Latency: ${(trace.total_latency * 1000).toFixed(2)}ms<br>
-                            Status: ${trace.completed ? 'Completed' : 'Incomplete'}
-                        `)
+                        .text([
+                            trace.event_id,
+                            `Type: ${trace.event_type}`,
+                            `Latency: ${(trace.total_latency * 1000).toFixed(2)}ms`,
+                            `Status: ${trace.completed ? 'Completed' : 'Incomplete'}`
+                        ].join('\\n'))
                         .style('left', (event.pageX + 10) + 'px')
                         .style('top', (event.pageY - 10) + 'px');
                 })
@@ -387,10 +388,10 @@ def export_timeline_html(traces: list["EventTrace"], output_path: str) -> None:
                     .on('mouseover', function(event) {
                         tooltip
                             .style('opacity', 1)
-                            .html(`
-                                <strong>${checkpoint.name}</strong><br>
-                                Time: ${((checkpoint.timestamp - startTime) * 1000).toFixed(2)}ms
-                            `)
+                            .text([
+                                checkpoint.name,
+                                `Time: ${((checkpoint.timestamp - startTime) * 1000).toFixed(2)}ms`
+                            ].join('\\n'))
                             .style('left', (event.pageX + 10) + 'px')
                             .style('top', (event.pageY - 10) + 'px');
                     })
@@ -406,7 +407,9 @@ def export_timeline_html(traces: list["EventTrace"], output_path: str) -> None:
     traces_data = [trace_to_dict(trace) for trace in traces]
 
     # Replace placeholder with actual data
-    html_content = html_template.replace("TRACES_DATA", json.dumps(traces_data))
+    # Without "<", a name cannot end the script element
+    data = json.dumps(traces_data).replace("<", "\\u003c")
+    html_content = html_template.replace("TRACES_DATA", data)
 
-    with open(output_path, "w") as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         f.write(html_content)

@@ -11,11 +11,13 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import sysconfig
-import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, NoReturn
@@ -50,14 +52,30 @@ from .runtime import (
 from .runtime.memory_viz import REPORT_PLOTS
 from .runtime.trace_file import trace_from_dict
 
-console = Console()
+# The names in a trace may contain ":100:", which is not an emoji
+console = Console(emoji=False)
 
 _CHILD = Path(__file__).parent / "runtime" / "script_child.py"
+
+# The first version that can read Python 3.14. Keep it equal to that in pyproject.toml.
+_MIN_PY_SPY = (0, 4, 2)
+
+
+def _printable(text: str) -> str:
+    """Replace control characters, which could change the terminal, but keep the lines."""
+    return re.sub(
+        r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", lambda found: repr(found[0])[1:-1], text
+    )
+
+
+def _text(text: str) -> str:
+    """Make text from a script or a file safe to print in a styled line."""
+    return escape(_printable(text))
 
 
 def _fail(message: str, exit_code: int = 1) -> NoReturn:
     """Print an error and end the command."""
-    console.print(f"[red]Error:[/red] {escape(message)}", soft_wrap=True)
+    console.print(f"[red]Error:[/red] {_text(message)}", soft_wrap=True)
     sys.exit(exit_code)
 
 
@@ -95,11 +113,34 @@ def _save(label: str, output: str, write: Callable[[str], object]) -> None:
     except Exception as e:  # The libraries that draw a report raise many types
         _fail(f"Could not write {output}: {e}")
     console.print(
-        f"[green][OK][/green] {label} saved to: {escape(output)}", soft_wrap=True
+        f"[green][OK][/green] {label} saved to: {_text(output)}", soft_wrap=True
     )
 
 
-def _execute(command: list[str]) -> tuple[int, bool]:
+@contextmanager
+def _terminable() -> Iterator[None]:
+    """Turn SIGTERM into an exit, so that the script and the temporary files go too."""
+
+    def end(_number: int, _frame: Any) -> NoReturn:
+        sys.exit(128 + signal.SIGTERM)
+
+    previous = signal.signal(signal.SIGTERM, end)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _kill(process: subprocess.Popen[bytes]) -> None:
+    """Kill a process and all it started. py-spy alone would leave the script behind."""
+    with suppress(psutil.NoSuchProcess):
+        for descendant in psutil.Process(process.pid).children(recursive=True):
+            with suppress(psutil.NoSuchProcess):
+                descendant.kill()
+    process.kill()
+
+
+def _execute(command: list[str], **options: Any) -> tuple[int, bool]:
     """Run a command to its end.
 
     Returns:
@@ -107,7 +148,7 @@ def _execute(command: list[str]) -> tuple[int, bool]:
     """
     sys.stdout.flush()
     interrupted = False
-    with subprocess.Popen(command) as process:
+    with _terminable(), subprocess.Popen(command, **options) as process:
         try:
             try:
                 code = process.wait()
@@ -116,16 +157,29 @@ def _execute(command: list[str]) -> tuple[int, bool]:
                 interrupted = True
                 code = process.wait()
         except BaseException:
-            process.kill()
+            _kill(process)
             raise
     return 128 - code if code < 0 else code, interrupted
 
 
 def _child_command(
-    tool: str, result: Path, script: str, script_args: tuple[str, ...], options: Any
+    tool: str,
+    result: Path,
+    script: str,
+    script_args: tuple[str, ...],
+    options: dict[str, Any],
+    streams: list[tuple[int, int]],
 ) -> list[str]:
-    """Build the command that runs a script under a tool."""
-    request = {"tool": tool, "result": str(result), "options": options}
+    """Build the command that runs a script under a tool.
+
+    ``streams`` pairs a standard stream with the file descriptor to restore it from.
+    """
+    request = {
+        "tool": tool,
+        "options": options,
+        "result": str(result),
+        "streams": streams,
+    }
     return [sys.executable, str(_CHILD), json.dumps(request), script, *script_args]
 
 
@@ -133,18 +187,21 @@ def _run_script(
     tool: str, script: str, script_args: tuple[str, ...], **options: Any
 ) -> tuple[int, Any]:
     """Run a script under a tool. Return its exit code and what the tool recorded."""
-    console.print(f"[bold cyan]Running[/bold cyan] {escape(script)}", soft_wrap=True)
+    console.print(f"[bold cyan]Running[/bold cyan] {_text(script)}", soft_wrap=True)
     with TemporaryDirectory(prefix="qontinui-devtools-") as folder:
         result = Path(folder) / "result.json"
-        code, _ = _execute(_child_command(tool, result, script, script_args, options))
+        # The exit code is that of the process: a script can fail as late as in an
+        # exit handler, after the tool saved the result
+        code, _ = _execute(
+            _child_command(tool, result, script, script_args, options, streams=[])
+        )
         if not result.exists():
             _fail(
                 f"The process of {script} ended early, with exit code {code}. "
                 "Nothing was recorded.",
                 code or 1,
             )
-        content = json.loads(result.read_bytes())
-    return content["exit_code"], content["data"]
+        return code, json.loads(result.read_bytes())["data"]
 
 
 def _script_arguments(command: Callable[..., None]) -> Callable[..., None]:
@@ -175,7 +232,7 @@ def _find_py_spy() -> str:
     places = [sysconfig.get_path("scripts"), os.environ.get("PATH", os.defpath)]
     py_spy = shutil.which("py-spy", path=os.pathsep.join(places))
     if py_spy is None:
-        _fail("py-spy is not installed. Install it with: pip install 'py-spy>=0.4'")
+        _fail("py-spy is not installed. Install it with: pip install 'py-spy>=0.4.2'")
     return py_spy
 
 
@@ -196,9 +253,14 @@ def profile_cpu(
 ) -> None:
     """Draw a flame graph of a script, or of a running process given as pid:NUMBER.
 
-    Uses py-spy, which must be version 0.4 or newer to profile a script. Profiling a
-    running process needs the permission to trace it: on Linux, run as root, or set
-    kernel.yama.ptrace_scope to 0 for your own processes. A script needs none.
+    Uses py-spy, which starts the script and needs the permission to trace it. Linux
+    gives that by default, unless a container or kernel.yama.ptrace_scope 2 or 3 forbids
+    it. macOS gives it only to root. For a running process, Linux also needs root, or
+    ptrace_scope 0 and a process of your own.
+
+    py-spy hides how the process of the script ended. The exit code is the one the
+    script asked for, or 1 after an uncaught error. A later failure, such as a crash
+    while Python shuts down, is not seen.
 
     Examples:
 
@@ -216,7 +278,7 @@ def profile_cpu(
 
 
 def _check_py_spy_version(py_spy: str) -> None:
-    """Refuse a py-spy that cannot read the Python that will run the script.
+    """Refuse a py-spy that cannot read every Python that this package supports.
 
     The one this package installs can, but another one may be found on PATH. The error of
     an old one depends on when the script ends, and can claim that no process is running.
@@ -225,38 +287,57 @@ def _check_py_spy_version(py_spy: str) -> None:
         answer = subprocess.run([py_spy, "--version"], capture_output=True, text=True)
     except OSError as e:
         _fail(f"Could not start py-spy: {e}")
-    if re.match(r"py-spy 0\.[0-3]\.", answer.stdout):
-        python = f"{sys.version_info.major}.{sys.version_info.minor}"
+    version = re.match(r"py-spy (\d+)\.(\d+)\.(\d+)", answer.stdout)
+    if version and tuple(map(int, version.groups())) < _MIN_PY_SPY:
+        needed = ".".join(map(str, _MIN_PY_SPY))
         _fail(
-            f"{answer.stdout.strip()} cannot profile a script under Python {python}. "
-            "Python 3.12 and newer need py-spy 0.4 or newer"
+            f"{py_spy} is {answer.stdout.strip()}. "
+            f"Profiling a script needs version {needed} or newer"
         )
 
 
-def _record(py_spy: str, duration: int | None, graph: Path, target: list[str]) -> bool:
-    """Run py-spy, which prints its own errors. End the command if it fails.
+@dataclass
+class _Recording:
+    """What py-spy did."""
 
-    Returns:
-        Whether Ctrl+C ended the recording
-    """
+    succeeded: bool
+    said: str
+    interrupted: bool
+
+    @property
+    def denied(self) -> bool:
+        """Tell if py-spy may not trace. The words depend on when it finds out."""
+        denial = r"permission denied|operation not permitted"
+        return re.search(denial, self.said, re.IGNORECASE) is not None
+
+
+def _record(
+    py_spy: str, duration: int | None, graph: Path, target: list[str], **options: Any
+) -> _Recording:
+    """Run py-spy. It writes to a file, because what it says decides what happened."""
     limit = ["--duration", str(duration)] if duration else []
-    try:
-        code, interrupted = _execute(
-            [py_spy, "record", "--output", str(graph), *limit, *target]
-        )
-    except OSError as e:
-        _fail(f"Could not start py-spy: {e}")
-    if code or not graph.exists():
-        hint = (
-            "Profiling a running process needs the permission to trace it. "
-            if target[0] == "--pid"
-            else ""
-        )
-        _fail(
-            f"py-spy recorded no profile and ended with exit code {code}. "
-            f"Its message is above. {hint}"
-        )
-    return interrupted
+    command = [py_spy, "record", "--output", str(graph), *limit, *target]
+    log = graph.with_suffix(".log")
+    with log.open("wb") as output:
+        try:
+            code, interrupted = _execute(
+                command, stdout=output, stderr=subprocess.STDOUT, **options
+            )
+        except OSError as e:
+            _fail(f"Could not start py-spy: {e}")
+    said = log.read_text(encoding="utf-8", errors="replace")
+    return _Recording(code == 0 and graph.exists(), said, interrupted)
+
+
+def _fail_as_py_spy(recording: _Recording) -> NoReturn:
+    """End the command with the error of py-spy."""
+    hint = (
+        " See the permissions in: qontinui-devtools profile cpu --help"
+        if recording.denied
+        else ""
+    )
+    error = recording.said.partition("Stack backtrace:")[0].strip()
+    _fail(f"py-spy recorded no profile. It says: {error}{hint}")
 
 
 def _profile_process(py_spy: str, pid: str, duration: int, output: str) -> None:
@@ -270,9 +351,12 @@ def _profile_process(py_spy: str, pid: str, duration: int, output: str) -> None:
     if not exists:
         _fail(f"There is no process with id {pid}")
     _check_outputs(None, output)
+    console.print(f"[bold cyan]Profiling[/bold cyan] process {pid}")
     with TemporaryDirectory(prefix="qontinui-devtools-") as folder:
         graph = Path(folder) / "profile.svg"
-        _record(py_spy, duration, graph, ["--pid", pid])
+        recording = _record(py_spy, duration, graph, ["--pid", pid])
+        if not recording.succeeded:
+            _fail_as_py_spy(recording)
         _save("Flame graph", output, lambda path: shutil.copyfile(graph, path))
 
 
@@ -288,27 +372,60 @@ def _profile_script(
         _fail(f"There is no script {script}. Write a process as pid:NUMBER")
     _check_outputs(script, output)
     _check_py_spy_version(py_spy)
+    console.print(f"[bold cyan]Profiling[/bold cyan] {_text(script)}", soft_wrap=True)
     with TemporaryDirectory(prefix="qontinui-devtools-") as folder:
         graph = Path(folder) / "profile.svg"
         result = Path(folder) / "result.json"
-        child = _child_command("none", result, script, script_args, {})
-        began = time.monotonic()
-        interrupted = _record(py_spy, duration, graph, ["--", *child])
-        stopped = duration is not None and time.monotonic() - began >= duration
-        _save("Flame graph", output, lambda path: shutil.copyfile(graph, path))
+        with _own_streams() as streams:
+            child = _child_command("none", result, script, script_args, {}, streams)
+            recording = _record(
+                py_spy,
+                duration,
+                graph,
+                ["--", *child],
+                pass_fds=[original for _, original in streams],
+            )
+        if not streams:
+            click.echo(recording.said)
+        if recording.succeeded:
+            _save("Flame graph", output, lambda path: shutil.copyfile(graph, path))
 
         # py-spy succeeds even if the script fails, so the child reports the exit code
         if result.exists():
-            _fail_if_script_failed(
-                script, json.loads(result.read_bytes())["exit_code"]
-            )
-        elif interrupted:
+            _fail_if_script_failed(script, json.loads(result.read_bytes())["exit_code"])
+        if recording.interrupted:
             # After Ctrl+C, py-spy does not wait for the child
             _fail(f"{script} was stopped with Ctrl+C", 130)
-        elif stopped:
+        ended = "process exited" in recording.said
+        if not result.exists() and (ended or (recording.succeeded and not duration)):
+            _fail(f"The process of {script} ended early. py-spy hides its exit code")
+        if not recording.succeeded:
+            if result.exists() and not recording.denied:
+                _fail(
+                    f"{script} succeeded, but there is no profile: it ended too soon, "
+                    "or used the CPU too little, for py-spy to see it at work"
+                )
+            _fail_as_py_spy(recording)
+        if not result.exists():
             console.print(f"Stopped the script after {duration} seconds")
-        else:
-            _fail(f"The process of {script} ended early")
+
+
+@contextmanager
+def _own_streams() -> Iterator[list[tuple[int, int]]]:
+    """Duplicate the output streams of this command, for the script under py-spy.
+
+    Windows cannot hand them over. The command shows the output at the end there.
+    """
+    if os.name != "posix":
+        yield []
+        return
+    sys.stdout.flush()
+    streams = [(stream, os.dup(stream)) for stream in (1, 2)]
+    try:
+        yield streams
+    finally:
+        for _, original in streams:
+            os.close(original)
 
 
 @profile.command("memory")
@@ -416,13 +533,13 @@ def _print_leaks(leaks: list[MemoryLeak]) -> None:
             leak.count_increase, leak.size_increase_mb, leak.growth_rate
         )
         color = colors.get(severity, "white")
-        console.print(f"  [{color}]{i}. {escape(leak.object_type)}[/{color}] ({severity})")
+        console.print(f"  [{color}]{i}. {_text(leak.object_type)}[/{color}] ({severity})")
         console.print(f"     Growth: +{leak.count_increase:,} objects")
         console.print(f"     Size: +{leak.size_increase_mb:.2f} MB (estimate)")
         console.print(f"     Rate: {leak.growth_rate:.1f} obj/s")
         console.print(f"     Confidence: {leak.confidence:.1%}")
         for fix in suggest_fixes(leak.object_type)[:2]:
-            console.print(f"       • {escape(fix)}")
+            console.print(f"       • {_text(fix)}")
 
 
 @profile.command("action")
@@ -472,14 +589,14 @@ def _print_action_metrics(profiles: list[ActionProfile]) -> None:
 
     console.print("[bold]Slowest Actions:[/bold]")
     for action_id, duration in metrics.slowest_actions[:5]:
-        console.print(f"  • {escape(action_id)}: {format_duration(duration)}")
+        console.print(f"  • {_text(action_id)}: {format_duration(duration)}")
 
     phases = calculate_phase_metrics(profiles)
     if phases:
         table = Table("Phase", "Count", "Avg", "Min", "Max", "P95", title="Phases")
         for name, phase in phases.items():
             times = [format_duration(phase[key]) for key in ("avg", "min", "max", "p95")]
-            table.add_row(escape(name), str(int(phase["count"])), *times)
+            table.add_row(_text(name), str(int(phase["count"])), *times)
         console.print(table)
 
     types = calculate_action_type_metrics(profiles)
@@ -487,7 +604,7 @@ def _print_action_metrics(profiles: list[ActionProfile]) -> None:
         table = Table("Type", "Count", "Avg", "Total", title="Action Types")
         for name, of_type in types.items():
             table.add_row(
-                escape(name),
+                _text(name),
                 str(of_type.total_actions),
                 format_duration(of_type.avg_duration),
                 format_duration(of_type.total_duration),
@@ -574,6 +691,7 @@ def trace_events(
     try:
         traces = [trace_from_dict(event) for event in data]
     except ValueError as e:
+        _fail_if_script_failed(script, exit_code)
         _fail(f"{script} reported an invalid event: {e}")
 
     _print_flow(EventTracer.from_traces(traces))
@@ -597,12 +715,12 @@ def _print_flow(tracer: EventTracer) -> None:
         console.print(f"  Avg latency: {flow.avg_latency * 1000:.2f}ms")
         console.print(f"  P95 latency: {flow.p95_latency * 1000:.2f}ms")
         console.print(f"  P99 latency: {flow.p99_latency * 1000:.2f}ms")
-    console.print(f"  Bottleneck: {escape(flow.bottleneck_stage)}", soft_wrap=True)
+    console.print(f"  Bottleneck: {_text(flow.bottleneck_stage)}", soft_wrap=True)
     if flow.stage_latencies:
         console.print("[bold]Slowest Stages (average):[/bold]")
         stages = sorted(flow.stage_latencies.items(), key=lambda x: x[1], reverse=True)
         for stage, latency in stages[:5]:
-            console.print(f"  {escape(stage)}: {latency * 1000:.2f}ms", soft_wrap=True)
+            console.print(f"  {_text(stage)}: {latency * 1000:.2f}ms", soft_wrap=True)
 
 
 def _load(trace_file: str) -> EventTracer:
@@ -639,7 +757,7 @@ def analyze_trace(trace_file: str, threshold: float) -> None:
     for event_id, event, stage in anomalies:
         latency = event.get_stage_latencies()[stage]
         console.print(
-            f"  {escape(event_id)}: {escape(stage)} took {latency * 1000:.2f}ms",
+            f"  {_text(event_id)}: {_text(stage)} took {latency * 1000:.2f}ms",
             soft_wrap=True,
         )
 
@@ -655,7 +773,7 @@ def trace_report(trace_file: str, output: str | None) -> None:
         qontinui-devtools trace report events.json --output report.txt
     """
     _check_outputs(trace_file, output)
-    report = generate_latency_report(_load(trace_file).get_all_traces())
+    report = _printable(generate_latency_report(_load(trace_file).get_all_traces()))
     if output:
         _save("Report", output, lambda p: Path(p).write_text(report, encoding="utf-8"))
     else:

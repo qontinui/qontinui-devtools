@@ -424,7 +424,10 @@ def generate_html_report(
     with TemporaryDirectory() as temporary:
         plots = _plot_images(snapshots, Path(temporary))
         if plot_dir is not None:
-            shutil.copytree(temporary, plot_dir, dirs_exist_ok=True)
+            # Not copytree: it would give the directory the mode of the temporary one
+            Path(plot_dir).mkdir(parents=True, exist_ok=True)
+            for plot in Path(temporary).iterdir():
+                shutil.copyfile(plot, Path(plot_dir) / plot.name)
 
     # Generate HTML
     first = snapshots[0]

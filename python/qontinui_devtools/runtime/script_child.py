@@ -3,21 +3,23 @@
     python script_child.py REQUEST SCRIPT [ARGS...]
 
 REQUEST is JSON: the ``tool`` to record with, its ``options``, and the ``result`` file.
-The result holds what was recorded and the exit code of the script, which is the exit
-code of this process too. Without a result, the process ended early: the script called
-``os._exit``, or a signal ended it.
+
+The script runs as ``__main__`` of this process, and Python ends it as usual: it prints
+the error, waits for the threads, and calls the exit handlers. The last exit handler
+saves what was recorded. Without a result, the process ended before that: the script
+called ``os._exit``, or a signal ended it.
 
 This file is run by path and imports the package only if the tool needs it, so that a
 CPU profile shows the script and not the imports of the package.
 """
 
+import atexit
 import json
 import os
-import runpy
 import sys
-import threading
-import traceback
+import types
 from collections.abc import Callable
+from importlib.machinery import SourceFileLoader
 from typing import Any
 
 
@@ -71,69 +73,70 @@ _TOOLS: dict[str, Callable[..., Callable[[], Any]]] = {
 }
 
 
-def _run(function: Callable[[], object]) -> tuple[int, object]:
-    """Run a function of the script.
+def _exit_code(error: BaseException) -> int:
+    """Get the exit code with which Python ends after an error.
 
-    Returns:
-        The exit code Python would give a script that does this, and what the function
-        leaves behind: its result, or the exception that ended it, which refers to the
-        local variables of the script
+    Only for py-spy, which hides the exit code of this process.
     """
-    try:
-        return 0, function()
-    except SystemExit as e:
-        if e.code is None or e.code == 0:
-            return 0, e
-        if isinstance(e.code, int):
-            # The system keeps 8 bits, which would turn 256 into a success
-            return e.code & 0xFF or 1, e
-        print(e.code, file=sys.stderr)
-        return 1, e
-    except BaseException as e:
-        traceback.print_exc()
-        return 130 if isinstance(e, KeyboardInterrupt) else 1, e
+    if isinstance(error, KeyboardInterrupt):
+        return 130
+    if not isinstance(error, SystemExit):
+        return 1
+    if error.code is None:
+        return 0
+    return error.code & 0xFF if isinstance(error.code, int) else 1
 
 
-def _join_threads() -> None:
-    """Wait for the threads that Python waits for before it exits."""
-    while threads := [
-        thread
-        for thread in threading.enumerate()
-        if thread is not threading.current_thread() and not thread.daemon
-    ]:
-        threads[0].join()
+def _save(result: str, process: int, outcome: dict[str, Any]) -> None:
+    """Write the result file. It appears complete or not at all."""
+    if os.getpid() != process:
+        return  # A process that the script forked has the exit handlers too
+    content = {"exit_code": outcome["exit_code"], "data": outcome["collect"]()}
+    with open(result + ".part", "w", encoding="utf-8") as f:
+        json.dump(content, f, default=str)
+    os.replace(result + ".part", result)
 
 
-def main() -> None:
-    """Run the script and save the result."""
+def _prepare() -> tuple[SourceFileLoader, types.ModuleType, dict[str, Any]]:
+    """Start the tool, and make this process look as if Python had started the script."""
     request = json.loads(sys.argv[1])
-    script = sys.argv[2]
+    for stream, original in request["streams"]:
+        # py-spy writes to files that the command reads. The script does not.
+        os.dup2(original, stream)
+        os.close(original)
+        if stream == 1:
+            # Python chose the buffering for the file
+            sys.stdout.reconfigure(line_buffering=sys.stdout.isatty())  # type: ignore[union-attr]
 
     # Python put the directory of this file first. The script needs its own there,
     # but only after the tool is imported, so that its modules cannot replace ours.
     if not sys.flags.safe_path:
         sys.path.pop(0)
-    collect = _TOOLS[request["tool"]](**request["options"])
-    if not sys.flags.safe_path:
-        sys.path.insert(0, os.path.dirname(os.path.realpath(script)))
+    outcome = {
+        "exit_code": 0,
+        "collect": _TOOLS[request["tool"]](**request["options"]),
+    }
+    atexit.register(_save, request["result"], os.getpid(), outcome)
+
     sys.argv = sys.argv[2:]
-
-    process = os.getpid()
-    # Held until the end, because the last memory snapshot must still find the objects
-    outcome = _run(lambda: runpy.run_path(script, run_name="__main__"))
-    code = outcome[0]
-    if os.getpid() != process:
-        # A process the script forked reaches this point too
-        sys.exit(code)
-    code = _run(_join_threads)[0] or code
-
-    content = json.dumps({"exit_code": code, "data": collect()}, default=str)
-    partial = request["result"] + ".part"
-    with open(partial, "w", encoding="utf-8") as f:
-        f.write(content)
-    os.replace(partial, request["result"])
-    sys.exit(code)
+    path = os.path.abspath(sys.argv[0])
+    if not sys.flags.safe_path:
+        sys.path.insert(0, os.path.dirname(os.path.realpath(path)))
+    loader = SourceFileLoader("__main__", path)
+    module = types.ModuleType("__main__")
+    vars(module).update(__file__=path, __loader__=loader, __cached__=None)
+    sys.modules["__main__"] = module
+    return loader, module, outcome
 
 
 if __name__ == "__main__":
-    main()
+    _loader, _module, _outcome = _prepare()
+    try:
+        # At the top level, to add a single line to the tracebacks of the script
+        exec(
+            _loader.source_to_code(_loader.get_data(_loader.path), _loader.path),
+            vars(_module),
+        )
+    except BaseException as _error:
+        _outcome["exit_code"] = _exit_code(_error)
+        raise

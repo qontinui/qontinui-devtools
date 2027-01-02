@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `profile cpu`, `profile memory`, `profile action` and `trace events` run the script you
+  name and record what it does. Before, `profile cpu` did nothing, `profile memory`
+  profiled the tool itself, and the other two showed simulated data.
+- `trace analyze` and `trace report` read the file that `trace events` saves.
+- `MemoryProfiler(snapshot_interval=...)` takes snapshots in the background.
+
+### Changed
+
+- `snapshot_interval` of `MemoryProfiler` is `None` by default, which takes no snapshots
+  in the background. It was 5.0 and had no effect.
+- `profile cpu` needs py-spy 0.4.2 or newer.
+- `profile cpu` needs `--output`. The other commands write a file only if you name one.
+- The commands end with the exit code of the script if that fails.
+
+### Removed
+
+- `profile memory`: `--duration` and `--tracemalloc/--no-tracemalloc`
+- `profile action`: `--flame-graph`, `--format`, `--sample-interval` and
+  `--enable-stack-sampling`
+- `trace events`: `--duration`
+
+### Fixed
+
+- `MemoryProfiler.generate_report()` of a profile with a single snapshot
+- Names of events are shown as text in the HTML timeline. They could run as script.
+
 ## [1.1.0] - 2025-10-28
 
 ### Added

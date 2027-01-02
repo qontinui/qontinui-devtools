@@ -361,13 +361,17 @@ data.
 - A command writes only the files you name. Without `--output` it only prints, except
   `profile cpu`, which needs `--output`.
 - What happens in other processes that the script starts is not recorded.
+- A command that is terminated (SIGTERM) ends the script and removes its temporary files.
+- The script can import its neighbours, as with `python script.py`. The modules that the
+  tool itself uses are loaded before, so a neighbour with the same name as one of them,
+  such as `psutil.py`, is not imported. `profile cpu` loads only standard modules.
 
 **Exit codes**
 
 | Code | Meaning |
 |---|---|
 | 0 | The script succeeded and something was recorded |
-| The script's own code | The script failed. What it recorded before is still shown and saved. 130 after Ctrl+C, and 128 + N after signal N |
+| The script's own code | The script failed, or its exit handlers did. What it recorded before is still shown and saved. 130 after Ctrl+C, and 128 + N after signal N |
 | 1 | The tool failed. Examples: the script recorded nothing, a file cannot be read or written, py-spy failed |
 | 2 | The command line is wrong, or the script does not exist (1 in `profile cpu`) |
 
@@ -384,11 +388,21 @@ qontinui-devtools profile cpu pid:1234 --output profile.svg
 ```
 
 This package installs a py-spy that can read the supported versions of Python. If another
-one is found on `PATH` instead, it must be version 0.4 or newer.
+one is found on `PATH` instead, it must be version 0.4.2 or newer.
 
-Profiling a running process needs the permission to trace it. On Linux, run the command
-as root, or set `kernel.yama.ptrace_scope` to 0 for your own processes. A script needs no
-permission, because py-spy starts it.
+py-spy needs the permission to trace the process:
+
+| | A script | A running process |
+|---|---|---|
+| Linux | Given by default. A container may forbid it, and so does `kernel.yama.ptrace_scope` 2 or 3 | Run the command as root, or set `kernel.yama.ptrace_scope` to 0 for your own processes |
+| macOS | Run the command as root | Run the command as root |
+
+py-spy does not tell how the process of the script ended. The exit code is therefore the
+one the script asked for, or 1 after an uncaught error or if the process ended early. A
+later failure, such as a crash while Python shuts down, is not seen.
+
+A script that ends within a few milliseconds, or only waits, gives no samples. There is no
+flame graph then, and the exit code is 1, or the script's own if that failed.
 
 ### Memory Profiling
 
