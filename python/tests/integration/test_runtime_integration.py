@@ -117,8 +117,8 @@ class TestProfilerEventTracerIntegration:
 class TestMemoryProfilerIntegration:
     """Test integration of MemoryProfiler with other tools.
 
-    The memory intensive action creates a list with an integer for every 8 bytes of
-    the given size. The list and its integers take 5 times that size.
+    The memory intensive action allocates 64 MB. Half of it is the limit, because the
+    process may return or take other memory meanwhile.
     """
 
     def test_memory_profiler_with_action_profiler(
@@ -132,22 +132,20 @@ class TestMemoryProfilerIntegration:
         assert baseline is not None
 
         with profiler.profile_action("allocate") as allocate:
-            count = memory_intensive_action.execute(size_mb=10)
+            count = memory_intensive_action.execute()
         full = memory.take_snapshot()
         with profiler.profile_action("release") as release:
             memory_intensive_action.cleanup()
         empty = memory.take_snapshot()
         memory.stop()
 
-        size = 10 * 1024 * 1024
-        assert count == size // 8
-        assert allocate.memory_delta > size
-        assert release.memory_delta < -size
+        assert allocate.memory_delta > 32 * 1024 * 1024
+        assert release.memory_delta < -32 * 1024 * 1024
         allocated = memory.compare_snapshots(baseline, full)
-        assert allocated["memory_diff_mb"] > 10
+        assert allocated["memory_diff_mb"] > 32
         assert allocated["type_diffs"]["int"] == pytest.approx(count, rel=0.01)
         released = memory.compare_snapshots(full, empty)
-        assert released["memory_diff_mb"] < -10
+        assert released["memory_diff_mb"] < -32
         assert released["type_diffs"]["int"] == pytest.approx(-count, rel=0.01)
         usage = memory.get_memory_usage()
         assert usage["peak_mb"] == full.total_mb
@@ -162,7 +160,7 @@ class TestMemoryProfilerIntegration:
         memory.start()
 
         tracer.start_trace("allocation", "memory", memory.get_memory_usage())
-        memory_intensive_action.execute(size_mb=10)
+        memory_intensive_action.execute()
         memory.take_snapshot()
         tracer.checkpoint("allocation", "allocated", memory.get_memory_usage())
         tracer.complete_trace("allocation")
@@ -172,7 +170,7 @@ class TestMemoryProfilerIntegration:
         save_traces(tracer.get_all_traces(), path)
         before, after = (cp.metadata for cp in load_traces(path)[0].checkpoints)
         assert (before["snapshots"], after["snapshots"]) == (1, 2)
-        assert after["current_mb"] > before["current_mb"] + 10
+        assert after["current_mb"] > before["current_mb"] + 32
         assert after["current_mb"] == memory.snapshots[1].total_mb
 
 
@@ -199,7 +197,7 @@ class TestDashboardIntegration:
                 report_action(collector, profile)
             for trace in tracer.get_all_traces():
                 collector.record_event(trace.total_latency, trace.completed)
-            memory_intensive_action.execute(size_mb=10)
+            memory_intensive_action.execute()
             shown = view(url)
         memory.stop()
 
@@ -214,7 +212,7 @@ class TestDashboardIntegration:
             tracer.analyze_flow().avg_latency
         )
         assert memory.baseline is not None
-        assert shown["system"]["memory_mb"] > memory.baseline.rss_mb + 10
+        assert shown["system"]["memory_mb"] > memory.baseline.rss_mb + 32
 
     def test_dashboard_live_updates(self, sample_action_instance: Any) -> None:
         """Test that an open dashboard shows each action soon after it ends."""

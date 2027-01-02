@@ -192,7 +192,7 @@ class TestFullMonitoringWorkflow:
         tracer = EventTracer()
         actions = {
             "normal": lambda: sample_action_instance.execute(iterations=5),
-            "memory": lambda: memory_intensive_action.execute(size_mb=10),
+            "memory": lambda: memory_intensive_action.execute(),
             "concurrent": lambda: concurrent_action.execute_threaded(0, iterations=5),
         }
         for repetition in range(2):
@@ -209,7 +209,7 @@ class TestFullMonitoringWorkflow:
         )
         assert types["normal"].min_duration >= 0.029 + 5 * 0.01
         # The first list is released only when the second one exists
-        assert types["memory"].total_memory_delta > 10 * 1024 * 1024
+        assert types["memory"].total_memory_delta > 32 * 1024 * 1024
         assert types["memory"].total_memory_delta > types["normal"].total_memory_delta
 
         durations = [m.avg_duration for m in types.values()]
