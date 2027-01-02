@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from .ts_utils import extract_exports, extract_imports, find_ts_js_files
@@ -64,7 +65,7 @@ class DeadCodeDetector:
         """
         self.root_path = Path(root_path).resolve()
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
 
         # State
         self.files: list[Path] = []
@@ -79,7 +80,7 @@ class DeadCodeDetector:
         """
         if self.verbose:
             self.console.print(
-                f"\n[bold]Analyzing TypeScript/JavaScript project:[/bold] {self.root_path}"
+                f"\n[bold]Analyzing TypeScript/JavaScript project:[/bold] {escape(str(self.root_path))}"
             )
 
         # Step 1: Find all files
@@ -278,12 +279,12 @@ class DeadCodeDetector:
 
             for code in codes:
                 table.add_row(
-                    str(rel_path),
-                    code.name,
+                    escape(str(rel_path)),
+                    escape(code.name),
                     code.type,
                     str(code.line_number),
                     f"{code.confidence:.0%}",
-                    code.reason,
+                    escape(code.reason),
                 )
 
         self.console.print(table)

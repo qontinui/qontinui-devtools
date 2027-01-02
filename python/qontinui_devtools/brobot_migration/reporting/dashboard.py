@@ -245,16 +245,18 @@ class MigrationReportingDashboard:
         self, report_data: dict[str, Any], output_file: Path, template_file: Path | None
     ) -> None:
         """Save HTML report."""
+        # Simple template substitution
+        data = json.dumps(report_data, indent=2, default=str)
         if template_file and template_file.exists():
             template_content = template_file.read_text()
+            # A custom template may put the data in a script element, which does not
+            # decode HTML entities. JSON escapes keep it inert there and in markup
+            for char in "<>&":
+                data = data.replace(char, f"\\u{ord(char):04x}")
         else:
             template_content = self._get_default_html_template()
-
-        # Simple template substitution. JSON escapes instead of HTML entities keep
-        # the data inert in both markup and a custom template's script element
-        data = json.dumps(report_data, indent=2, default=str)
-        for char in "<>&":
-            data = data.replace(char, f"\\u{ord(char):04x}")
+            # The default template shows the data as text, where entities are decoded
+            data = escape(data, quote=False)
         html_content = template_content.replace("{{REPORT_DATA}}", data)
 
         html_content = html_content.replace(

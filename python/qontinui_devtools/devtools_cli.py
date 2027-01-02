@@ -20,7 +20,8 @@ for _stream in (sys.stdout, sys.stderr):
     if _reconfigure is not None:
         _reconfigure(encoding="utf-8", errors="replace")
 
-console = Console()
+# Names such as "a::b::c" hold emoji codes, which rich would replace
+console = Console(emoji=False)
 
 
 @click.group()
@@ -121,8 +122,8 @@ def check_imports(path: str, strict: bool, output: str | None, format: str) -> N
 
     except Exception as e:
         console.print(f"[red]Error during analysis:[/red] {escape(str(e))}")
-        if strict:
-            sys.exit(1)
+        # A check that did not run must not pass, with or without --strict
+        sys.exit(1)
 
 
 @import_cmd.command("trace")
@@ -174,7 +175,7 @@ def trace_imports(
         if cycles:
             console.print("[red][FAIL] Circular dependencies detected:[/red]")
             for cycle in cycles:
-                console.print(f"  {' → '.join(cycle)}")
+                console.print(f"  {escape(' → '.join(cycle))}")
         else:
             console.print("[green][OK] No circular dependencies[/green]")
 
@@ -271,7 +272,7 @@ def check_concurrency(
 
         for file_path, error in detector.parse_errors.items():
             console.print(
-                f"[yellow]Not analyzed: {escape(file_path)}: {escape(error)}[/yellow]"
+                f"[yellow]{escape(f'Not analyzed: {file_path}: {error}')}[/yellow]"
             )
 
         # Filter by severity
@@ -295,21 +296,21 @@ def check_concurrency(
                 color = severity_colors[race.severity]
                 panel_content = [
                     f"[{color}]Severity:[/{color}] {race.severity.upper()}",
-                    f"[cyan]Description:[/cyan] {race.description}",
-                    f"[cyan]State:[/cyan] {race.shared_state.name}",
-                    f"[cyan]Location:[/cyan] {race.shared_state.file_path}:{race.shared_state.line_number}",
+                    f"[cyan]Description:[/cyan] {escape(race.description)}",
+                    f"[cyan]State:[/cyan] {escape(race.shared_state.name)}",
+                    f"[cyan]Location:[/cyan] {escape(str(race.shared_state.file_path))}:{race.shared_state.line_number}",
                 ]
 
                 if detailed:
                     panel_content.extend(
-                        ["\n[green]Suggestion:[/green]", race.suggestion]
+                        ["\n[green]Suggestion:[/green]", escape(race.suggestion)]
                     )
 
                 console.print(
                     Panel(
                         "\n".join(panel_content),
                         border_style=color,
-                        title=f"Race Condition in {race.shared_state.name}",
+                        title=f"Race Condition in {escape(race.shared_state.name)}",
                     )
                 )
                 console.print()
@@ -394,7 +395,7 @@ def test_race(threads: int, iterations: int, target: str, timeout: int) -> None:
         Panel(
             f"[cyan]Threads:[/cyan] {threads}\n"
             f"[cyan]Iterations:[/cyan] {iterations}\n"
-            f"[cyan]Target:[/cyan] {target}\n"
+            f"[cyan]Target:[/cyan] {escape(target)}\n"
             f"[cyan]Timeout:[/cyan] {timeout}s",
             title="Race Condition Test Configuration",
             border_style="blue",
@@ -441,9 +442,8 @@ def test_race(threads: int, iterations: int, target: str, timeout: int) -> None:
             console.print(
                 Panel(
                     "[red][FAIL] Race condition detected![/red]\n\n"
-                    + "\n".join(
-                        f"• {escape(detail)}" for detail in result.failure_details
-                    ),
+                    # Escaped whole: brackets of two details could form a tag
+                    + escape("\n".join(f"• {d}" for d in result.failure_details)),
                     border_style="red",
                     title="Race Condition",
                 )
@@ -556,7 +556,7 @@ def detect_god_classes(
         color = {"critical": "red", "high": "yellow", "medium": "blue"}[cls.severity]
 
         console.print(
-            f"[{color}]{i}. {cls.name}[/{color}] ({cls.line_count} lines, {cls.method_count} methods)"
+            f"[{color}]{i}. {escape(cls.name)}[/{color}] ({cls.line_count} lines, {cls.method_count} methods)"
         )
         console.print(f"   File: {escape(str(cls.file_path))}:{cls.line_start}")
         console.print(f"   Cohesion (LCOM): {cls.lcom:.2f} (higher is worse)")
@@ -565,7 +565,7 @@ def detect_god_classes(
             if cls.responsibilities:
                 console.print("   Responsibilities:")
                 for resp in cls.responsibilities:
-                    console.print(f"     - {resp}")
+                    console.print(f"     - {escape(resp)}")
 
         if detail == "high":
             suggestions = detector.suggest_extractions(cls)
@@ -573,7 +573,7 @@ def detect_god_classes(
                 console.print("   Extraction suggestions:")
                 for sug in suggestions[:3]:  # Show top 3
                     console.print(
-                        f"     → {sug.new_class_name}: {len(sug.methods_to_extract)} methods "
+                        f"     → {escape(sug.new_class_name)}: {len(sug.methods_to_extract)} methods "
                         f"({sug.estimated_lines} lines)"
                     )
 
@@ -650,33 +650,33 @@ def analyze_srp(path: str, detail: str, min_methods: int, output: str | None) ->
 
         for violation in by_severity[severity]:
             console.print(
-                f"[{severity_color}]{violation.class_name}[/{severity_color}] has {len(violation.clusters)} distinct responsibilities:"
+                f"[{severity_color}]{escape(violation.class_name)}[/{severity_color}] has {len(violation.clusters)} distinct responsibilities:"
             )
             console.print(f"  File: {escape(str(violation.file_path))}:{violation.line_number}")
             console.print()
 
             for i, cluster in enumerate(violation.clusters, 1):
                 console.print(
-                    f"  {i}. [{severity_color}]{cluster.name}[/{severity_color}] "
+                    f"  {i}. [{severity_color}]{escape(cluster.name)}[/{severity_color}] "
                     f"({len(cluster.methods)} methods, confidence: {cluster.confidence:.2f})"
                 )
 
                 if detail == "high":
                     for method in cluster.methods:
-                        console.print(f"      • {method}")
+                        console.print(f"      • {escape(method)}")
                 else:
                     # Show first 3 methods
                     for method in cluster.methods[:3]:
-                        console.print(f"      • {method}")
+                        console.print(f"      • {escape(method)}")
                     if len(cluster.methods) > 3:
                         console.print(f"      ... and {len(cluster.methods) - 3} more")
 
             console.print()
-            console.print(f"  [cyan]Recommendation:[/cyan] {violation.recommendation}")
+            console.print(f"  [cyan]Recommendation:[/cyan] {escape(violation.recommendation)}")
             console.print()
             console.print("  [cyan]Suggested Refactorings:[/cyan]")
             for suggestion in violation.suggested_refactorings:
-                console.print(f"    → {suggestion}")
+                console.print(f"    → {escape(suggestion)}")
             console.print()
             console.print("-" * 80)
             console.print()
@@ -854,7 +854,7 @@ def _display_coupling_section(
     for c in coupling_to_show[:20]:
         color = score_colors[c.coupling_score]
         table.add_row(
-            c.name,
+            escape(c.name),
             str(c.afferent_coupling),
             str(c.efferent_coupling),
             f"{c.instability:.2f}",
@@ -888,7 +888,7 @@ def _display_cohesion_section(cohesion: list[Any]) -> None:
     }
     for cls in sorted(poor_cohesion, key=lambda x: x.lcom, reverse=True)[:10]:
         color = score_colors[cls.cohesion_score]
-        console.print(f"[{color}]{cls.name}[/{color}]:")
+        console.print(f"[{color}]{escape(cls.name)}[/{color}]:")
         console.print(f"  File: {escape(str(cls.file_path))}")
         console.print(f"  LCOM: {cls.lcom:.2f} (lower is better)")
         console.print(f"  LCOM4: {cls.lcom4:.1f} (1 is ideal)")
@@ -1041,11 +1041,11 @@ def _display_dead_code_results(dead_code: list[Any], min_confidence: float) -> N
                 else "yellow" if dc.confidence > 0.6 else "blue"
             )
             console.print(
-                f"  [{confidence_color}]• {dc.name}[/{confidence_color}] "
+                f"  [{confidence_color}]• {escape(dc.name)}[/{confidence_color}] "
                 f"(confidence: {dc.confidence:.2f})"
             )
             console.print(f"    {escape(str(dc.file_path))}:{dc.line_number}")
-            console.print(f"    [dim]{dc.reason}[/dim]")
+            console.print(f"    [dim]{escape(dc.reason)}[/dim]")
         if len(items) > 10:
             console.print(f"  [dim]... and {len(items) - 10} more[/dim]")
         console.print()
@@ -1564,9 +1564,8 @@ def check_regression(path: str, baseline: str | None) -> None:
     if regressions:
         console.print(f"[red]Found {len(regressions)} regressions:[/red]\n")
         for reg in regressions:
-            console.print(
-                f"[yellow]• {reg.change_type.value}: {reg.description}[/yellow]"
-            )
+            description = f"• {reg.change_type.value}: {reg.description}"
+            console.print(f"[yellow]{escape(description)}[/yellow]")
     else:
         console.print("[green]No regressions detected![/green]")
 
@@ -1635,13 +1634,14 @@ def type_coverage(path: str, suggest: bool) -> None:
         sorted_items = report.get_sorted_untyped_items(limit=10)
         for item in sorted_items:
             console.print(f"  {escape(str(item.file_path))}:{item.line_number}")
-            console.print(f"    {item.get_full_name()} - {item.item_type}")
+            console.print(escape(f"    {item.get_full_name()} - {item.item_type}"))
             if item.suggested_type:
                 console.print(
-                    f"    Suggestion: {item.suggested_type} (confidence: {item.confidence:.2f})"
+                    escape(f"    Suggestion: {item.suggested_type} ")
+                    + f"(confidence: {item.confidence:.2f})"
                 )
                 if item.reason:
-                    console.print(f"    Reason: {item.reason}")
+                    console.print(f"    Reason: {escape(item.reason)}")
             console.print("")
 
 
@@ -1696,9 +1696,12 @@ def check_deps(path: str, update: bool) -> None:
         outdated_deps = health.get_outdated_dependencies()
         for dep in outdated_deps:
             console.print(
-                f"  # Update {dep.name} from {dep.current_version} to {dep.latest_version}"
+                escape(
+                    f"  # Update {dep.name} from {dep.current_version} "
+                    f"to {dep.latest_version}"
+                )
             )
-            console.print(f"  poetry add {dep.name}@^{dep.latest_version}")
+            console.print(escape(f"  poetry add {dep.name}@^{dep.latest_version}"))
 
 
 @main.group()
@@ -2346,10 +2349,10 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
         Panel.fit(
             f"[bold cyan]Qontinui Performance Dashboard[/bold cyan]\n\n"
             f"[green]Starting dashboard server...[/green]\n"
-            f"  Host: {host}\n"
+            f"  Host: {escape(host)}\n"
             f"  Port: {port}\n"
             f"  Update Interval: {interval}s\n\n"
-            f"[blue]Open in browser:[/blue] http://{host}:{port}\n"
+            f"[blue]Open in browser:[/blue] http://{escape(host)}:{port}\n"
             f"[yellow]Press Ctrl+C to stop[/yellow]",
             title="Dashboard",
             border_style="cyan",
@@ -2364,7 +2367,7 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
 
     try:
         console.print(
-            f"\n[green][OK] Dashboard running at http://{host}:{port}[/green]"
+            f"\n[green][OK] Dashboard running at http://{escape(host)}:{port}[/green]"
         )
         console.print("[dim]Waiting for connections...[/dim]\n")
         server.start()
@@ -2995,8 +2998,8 @@ def rust_dead_code(
                 for item in items[:20]:  # Limit to top 20 per type
                     rel_path = Path(item.file_path).relative_to(path)
                     table.add_row(
-                        item.name,
-                        item.visibility,
+                        escape(item.name),
+                        escape(item.visibility),
                         f"{item.confidence:.0%}",
                         f"{escape(str(rel_path))}:{item.line_number}",
                     )

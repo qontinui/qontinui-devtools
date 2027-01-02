@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 
@@ -59,7 +60,7 @@ class UnsafeAnalyzer:
         """
         self.root_path = Path(root_path)
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
         self._unsafe_blocks: list[UnsafeBlock] = []
 
     def _find_rust_files(self) -> list[Path]:
@@ -232,7 +233,7 @@ class UnsafeAnalyzer:
         except (UnicodeDecodeError, PermissionError) as e:
             if self.verbose:
                 self.console.print(
-                    f"[yellow]Warning: Could not read {file_path}: {e}[/yellow]"
+                    f"[yellow]{escape(f'Warning: Could not read {file_path}: {e}')}[/yellow]"
                 )
 
     def analyze(self) -> list[UnsafeBlock]:
@@ -243,7 +244,7 @@ class UnsafeAnalyzer:
         """
         if self.verbose:
             self.console.print(
-                f"\n[bold]Analyzing unsafe code:[/bold] {self.root_path}"
+                f"\n[bold]Analyzing unsafe code:[/bold] {escape(str(self.root_path))}"
             )
 
         rust_files = self._find_rust_files()
@@ -390,5 +391,5 @@ class UnsafeAnalyzer:
         # Top files
         self.console.print("[bold]Top Files with Unsafe Code:[/bold]")
         for file_path, count in stats["top_files"][:5]:
-            self.console.print(f"  {file_path}: [yellow]{count}[/yellow] blocks")
+            self.console.print(f"  {escape(str(file_path))}: [yellow]{count}[/yellow] blocks")
         self.console.print()

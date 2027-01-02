@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 
 HAS_NETWORKX = importlib.util.find_spec("networkx") is not None
 
@@ -60,7 +61,7 @@ class CircularDependencyDetector:
         """
         self.root_path = Path(root_path).resolve()
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
 
         # State populated during analysis
         self.file_map: dict[str, str] = {}  # module -> file path
@@ -77,7 +78,7 @@ class CircularDependencyDetector:
         """
         if self.verbose:
             self.console.print(
-                f"\n[bold]Analyzing Rust project:[/bold] {self.root_path}"
+                f"\n[bold]Analyzing Rust project:[/bold] {escape(str(self.root_path))}"
             )
 
         # Step 1: Scan directory for Rust files
@@ -137,7 +138,7 @@ class CircularDependencyDetector:
         except (UnicodeDecodeError, PermissionError) as e:
             if self.verbose:
                 self.console.print(
-                    f"[yellow]Warning: Could not read {file_path}: {e}[/yellow]"
+                    f"[yellow]{escape(f'Warning: Could not read {file_path}: {e}')}[/yellow]"
                 )
 
     def _get_module_name(self, file_path: Path) -> str | None:
@@ -322,7 +323,7 @@ class CircularDependencyDetector:
                     dfs(node)
         except Exception as e:
             if self.verbose:
-                self.console.print(f"[red]Error finding cycles: {e}[/red]")
+                self.console.print(f"[red]Error finding cycles: {escape(str(e))}[/red]")
             self.cycles = []
 
     def _create_circular_dependencies(self) -> list[RustCircularDependency]:
@@ -432,12 +433,12 @@ class CircularDependencyDetector:
             )
 
             cycle_display = " -> ".join(cycle.cycle)
-            self.console.print(f"  [cyan]{cycle_display}[/cyan]")
+            self.console.print(f"  [cyan]{escape(cycle_display)}[/cyan]")
 
             self.console.print("\n  [bold]Files involved:[/bold]")
             for file in cycle.files:
                 rel_path = Path(file).relative_to(self.root_path)
-                self.console.print(f"    {rel_path}")
+                self.console.print(f"    {escape(str(rel_path))}")
             self.console.print("")
 
     def get_statistics(self) -> dict[str, Any]:

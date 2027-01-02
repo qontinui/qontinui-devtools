@@ -68,6 +68,14 @@ FAULTY_ON_PURPOSE = {
         "        with self._lock:\n            _data[key] = 3\n",
     ): "a part: the module it is added to imports threading",
     (
+        "test_console_escaping.py",
+        "def broken(:\n",
+    ): "the report must name a file with a syntax error in a folder like markup",
+    (
+        "test_console_escaping.py",
+        "def f(:\n",
+    ): "the hook must name a file with a syntax error in a folder like markup",
+    (
         "documentation/test_doc_generator.py",
         "def foo(",
     ): "the documentation generator must survive a syntax error",

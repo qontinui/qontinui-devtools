@@ -45,6 +45,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The HTML reports and pages escape the names, paths and messages they take from a scanned
   project, and output paths containing `[...]` are printed as they are.
+- Console output prints names, paths, source text and error messages containing `[...]` as
+  they are, such as a Next.js `app/[id]/page.ts` or a `list[str]` suggestion. Before, they
+  were read as styling, which dropped text or crashed the command. Names such as `a::b::c`
+  are no longer turned into emoji.
+- `import check` exits with 1 when the analysis fails. Before, it exited with 0 unless
+  `--strict` was given.
+- The migration dashboard's default page shows `<`, `>` and `&` in the report data as they
+  are, not as `\u003c` and the like.
 - The quality report lists god classes by name. Before, it printed each object's text.
 - `security scan` names the files it could not read or parse, and lists them in the report.
   Before, a broken file read as a clean one and counted as scanned.

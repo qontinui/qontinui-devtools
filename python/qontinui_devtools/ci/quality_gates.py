@@ -10,10 +10,11 @@ from pathlib import Path
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-console = Console()
+console = Console(emoji=False)
 
 
 class QualityGate:
@@ -64,9 +65,9 @@ class QualityGateChecker:
                     f"Review and refactor to reduce coupling."
                 )
         except FileNotFoundError:
-            console.print(f"[yellow]Warning: {file_path} not found[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} not found[/yellow]")
         except json.JSONDecodeError:
-            console.print(f"[yellow]Warning: {file_path} is not valid JSON[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} is not valid JSON[/yellow]")
 
     def check_god_classes(self, file_path: str, max_allowed: int) -> None:
         """Check god class count."""
@@ -84,9 +85,9 @@ class QualityGateChecker:
                     f"Consider splitting large classes into smaller, focused components."
                 )
         except FileNotFoundError:
-            console.print(f"[yellow]Warning: {file_path} not found[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} not found[/yellow]")
         except json.JSONDecodeError:
-            console.print(f"[yellow]Warning: {file_path} is not valid JSON[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} is not valid JSON[/yellow]")
 
     def check_race_conditions(
         self, file_path: str, max_critical: int, max_high: int
@@ -121,9 +122,9 @@ class QualityGateChecker:
                     f"Review and add proper synchronization."
                 )
         except FileNotFoundError:
-            console.print(f"[yellow]Warning: {file_path} not found[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} not found[/yellow]")
         except json.JSONDecodeError:
-            console.print(f"[yellow]Warning: {file_path} is not valid JSON[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} is not valid JSON[/yellow]")
 
     def check_code_coverage(self, file_path: str, min_coverage: float) -> None:
         """Check code coverage percentage."""
@@ -143,9 +144,9 @@ class QualityGateChecker:
                     f"Add more tests to improve coverage."
                 )
         except FileNotFoundError:
-            console.print(f"[yellow]Warning: {file_path} not found[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} not found[/yellow]")
         except json.JSONDecodeError:
-            console.print(f"[yellow]Warning: {file_path} is not valid JSON[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} is not valid JSON[/yellow]")
 
     def check_complexity(
         self,
@@ -178,9 +179,9 @@ class QualityGateChecker:
                 )
                 self.add_gate(gate)
         except FileNotFoundError:
-            console.print(f"[yellow]Warning: {file_path} not found[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} not found[/yellow]")
         except json.JSONDecodeError:
-            console.print(f"[yellow]Warning: {file_path} is not valid JSON[/yellow]")
+            console.print(f"[yellow]Warning: {escape(file_path)} is not valid JSON[/yellow]")
 
     def print_results(self) -> None:
         """Print quality gate results in a formatted table."""

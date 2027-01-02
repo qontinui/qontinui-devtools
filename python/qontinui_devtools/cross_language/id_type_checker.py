@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -101,7 +102,7 @@ class IDTypeChecker:
             verbose: Enable verbose output
         """
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
         self.id_fields: list[IDField] = []
         self.issues: list[IDTypeIssue] = []
         self.parseint_usages: list[ParseIntUsage] = []
@@ -600,10 +601,10 @@ class IDTypeChecker:
 
             table.add_row(
                 severity_style,
-                file_loc,
-                field_name,
-                issue.message,
-                issue.suggestion,
+                escape(file_loc),
+                escape(field_name),
+                escape(issue.message),
+                escape(issue.suggestion),
             )
 
         self.console.print(table)

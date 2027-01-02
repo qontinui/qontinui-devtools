@@ -11,6 +11,7 @@ from typing import Any
 
 import networkx as nx
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from .ast_utils import (
@@ -71,7 +72,7 @@ class CircularDependencyDetector:
         """
         self.root_path = Path(root_path).resolve()
         self.verbose = verbose
-        self.console = Console()
+        self.console = Console(emoji=False)
 
         # State populated during analysis
         self.file_map: dict[str, str] = {}  # module -> file path
@@ -88,7 +89,7 @@ class CircularDependencyDetector:
         start_time = time.time()
 
         if self.verbose:
-            self.console.print(f"\n[bold]Analyzing project:[/bold] {self.root_path}")
+            self.console.print(f"\n[bold]Analyzing project:[/bold] {escape(str(self.root_path))}")
 
         # Step 1: Scan directory for Python files
         self._scan_directory()
@@ -159,7 +160,7 @@ class CircularDependencyDetector:
         except (SyntaxError, ValueError) as e:
             if self.verbose:
                 self.console.print(
-                    f"[yellow]Warning: Could not parse {file_path}: {e}[/yellow]"
+                    f"[yellow]{escape(f'Warning: Could not parse {file_path}: {e}')}[/yellow]"
                 )
 
     def _build_dependency_graph(self) -> None:
@@ -209,7 +210,7 @@ class CircularDependencyDetector:
             self.cycles = list(nx.simple_cycles(self.graph))
         except Exception as e:
             if self.verbose:
-                self.console.print(f"[red]Error finding cycles: {e}[/red]")
+                self.console.print(f"[red]Error finding cycles: {escape(str(e))}[/red]")
             self.cycles = []
 
     def _analyze_cycles(self) -> list[CircularDependency]:
@@ -366,33 +367,34 @@ class CircularDependencyDetector:
 
             # Cycle path
             cycle_display = " → ".join(cycle.cycle)
-            self.console.print(f"  [cyan]{cycle_display}[/cyan]")
+            self.console.print(f"  [cyan]{escape(cycle_display)}[/cyan]")
 
             # Import details
             self.console.print("\n  [bold]Import chain:[/bold]")
             for imp in cycle.import_chain:
                 file_rel = Path(imp.file_path).relative_to(self.root_path)
                 self.console.print(
-                    f"    {file_rel}:{imp.line_number}: [dim]{imp}[/dim]"
+                    f"    {escape(str(file_rel))}:{imp.line_number}: "
+                    f"[dim]{escape(str(imp))}[/dim]"
                 )
 
             # Suggestion
             self.console.print(
-                f"\n  [bold]Fix type:[/bold] {cycle.suggestion.fix_type}"
+                f"\n  [bold]Fix type:[/bold] {escape(cycle.suggestion.fix_type)}"
             )
             self.console.print(
-                f"  [bold]Description:[/bold] {cycle.suggestion.description}"
+                f"  [bold]Description:[/bold] {escape(cycle.suggestion.description)}"
             )
 
             if cycle.suggestion.code_example:
                 self.console.print("\n  [bold]Example fix:[/bold]")
                 # Indent the example
                 for line in cycle.suggestion.code_example.split("\n"):
-                    self.console.print(f"    [dim]{line}[/dim]")
+                    self.console.print(f"    [dim]{escape(line)}[/dim]")
 
             # Break point suggestion
             break_point = suggest_best_break_point(cycle.cycle, self.import_map)
-            self.console.print(f"\n  [yellow]{break_point}[/yellow]")
+            self.console.print(f"\n  [yellow]{escape(break_point)}[/yellow]")
             self.console.print("")
 
     def get_statistics(self) -> dict[str, Any]:
@@ -445,8 +447,8 @@ class CircularDependencyDetector:
                 raise ValueError(f"Unsupported format: {suffix}")
 
             if self.verbose:
-                self.console.print(f"[green]Graph exported to {output_path}[/green]")
+                self.console.print(f"[green]Graph exported to {escape(str(output_path))}[/green]")
 
         except Exception as e:
             if self.verbose:
-                self.console.print(f"[red]Error exporting graph: {e}[/red]")
+                self.console.print(f"[red]Error exporting graph: {escape(str(e))}[/red]")

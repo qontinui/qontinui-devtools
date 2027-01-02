@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -120,6 +121,26 @@ def test_migration_dashboard_escapes_report_data(tmp_path: Path) -> None:
     assert BREAKOUT not in page
     assert TAG not in page
     data = page.split("<pre>")[1].split("</pre>")[0]
+    # What a browser shows is the data itself, not JSON escapes of it
+    assert "\\u00" not in data
+    assert json.loads(unescape(data)) == report
+
+
+def test_migration_dashboard_keeps_data_inert_in_a_custom_script(
+    tmp_path: Path,
+) -> None:
+    template = tmp_path / "template.html"
+    template.write_text("<script>const data = {{REPORT_DATA}};</script>")
+    output = tmp_path / "migration.html"
+    report = {"metadata": {"generated_at": "now"}, "file": BREAKOUT + "a&b"}
+
+    MigrationReportingDashboard(tmp_path, tmp_path).save_report(
+        report, output, template_file=template
+    )
+
+    data = output.read_text().removeprefix("<script>const data = ")
+    data = data.removesuffix(";</script>")
+    assert "<" not in data and "&" not in data
     assert json.loads(data) == report
 
 

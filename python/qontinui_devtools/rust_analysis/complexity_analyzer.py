@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 
@@ -64,7 +65,7 @@ class ComplexityAnalyzer:
         self.root_path = Path(root_path)
         self.verbose = verbose
         self.complexity_threshold = complexity_threshold
-        self.console = Console()
+        self.console = Console(emoji=False)
         self._metrics: list[ComplexityMetrics] = []
 
     def _find_rust_files(self) -> list[Path]:
@@ -242,7 +243,7 @@ class ComplexityAnalyzer:
         except (UnicodeDecodeError, PermissionError) as e:
             if self.verbose:
                 self.console.print(
-                    f"[yellow]Warning: Could not read {file_path}: {e}[/yellow]"
+                    f"[yellow]{escape(f'Warning: Could not read {file_path}: {e}')}[/yellow]"
                 )
 
     def analyze(self) -> list[ComplexityMetrics]:
@@ -252,7 +253,7 @@ class ComplexityAnalyzer:
             List of ComplexityMetrics objects
         """
         if self.verbose:
-            self.console.print(f"\n[bold]Analyzing complexity:[/bold] {self.root_path}")
+            self.console.print(f"\n[bold]Analyzing complexity:[/bold] {escape(str(self.root_path))}")
 
         rust_files = self._find_rust_files()
 
@@ -409,7 +410,9 @@ class ComplexityAnalyzer:
 
             for item in stats["most_complex"][:10]:
                 complex_table.add_row(
-                    item["name"], str(item["complexity"]), str(item["lines"])
+                    escape(item["name"]),
+                    str(item["complexity"]),
+                    str(item["lines"]),
                 )
 
             self.console.print(complex_table)
