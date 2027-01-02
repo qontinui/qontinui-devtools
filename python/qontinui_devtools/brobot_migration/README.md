@@ -17,7 +17,7 @@ This migration tool was originally part of the qontinui core library but has bee
 - **Test Discovery**: Scan Java test files and classify them by type
 - **Code Translation**: Convert Java test code to Python using hybrid LLM + rule-based approach
 - **Mock Generation**: Automatically generate Qontinui mocks for Brobot APIs
-- **Validation**: Run the migrated Python tests and name each failure. The Java tests are not run: the Java side of the behavior comparator is a fixed result
+- **Validation**: Run the migrated Python tests and name each failure. The Java tests are not run: the Java side of the behavior comparator is a fixed result. Two outputs are equal if their words, numbers and operators are the same; punctuation, quotes, white space, times such as `2026-01-31 10:00:00`, numbers such as `0x1F` and the first directory of an absolute path make no difference
 - **Coverage Analysis**: Track migration progress and test coverage
 - **Reporting**: Generate detailed migration reports
 

@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the background. It was 5.0 and had no effect.
 - `profile cpu` needs py-spy 0.4.2 or newer.
 - `profile cpu` needs `--output`. The other commands write a file only if you name one.
+- `brobot_migration` takes the outputs of two tests for equal only if their words, numbers
+  and operators are the same. Punctuation, quotes, white space, times of day with a date,
+  numbers such as `0x1F` and the first directory of a path make no difference.
+  Before, outputs that are 90 % or 95 % alike were equal, such as "passed" and "failed" at
+  the end of a long text.
 - The commands end with the exit code of the script if that fails.
 
 ### Removed
@@ -40,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `brobot_migration.config` module and the `enable_mock_migration`,
   `parallel_execution` and `comparison_mode` settings, which nothing read. A configuration
   file that holds them still loads.
+- `brobot_migration`: `tolerance_threshold` of `BehavioralEquivalenceConfig` and
+  `AssertionValidator.apply_tolerance_threshold()`
 
 ### Fixed
 
