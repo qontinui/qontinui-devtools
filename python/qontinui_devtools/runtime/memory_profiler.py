@@ -530,9 +530,10 @@ class MemoryProfiler:
             f"Memory: {first.total_mb:.1f} MB → {last.total_mb:.1f} MB "
             f"({last.total_mb - first.total_mb:+.1f} MB)"
         )
-        lines.append(
-            f"Rate: {(last.total_mb - first.total_mb) / duration:.2f} MB/second"
-        )
+        if duration > 0:  # A single snapshot has no rate
+            lines.append(
+                f"Rate: {(last.total_mb - first.total_mb) / duration:.2f} MB/second"
+            )
         lines.append("")
 
         # Detect leaks
