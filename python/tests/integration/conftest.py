@@ -22,21 +22,23 @@ def sample_qontinui_action(temp_test_dir: Path) -> Path:
     """
     action_file = temp_test_dir / "sample_action.py"
     action_file.write_text("""
+import asyncio
+import threading
 import time
-from typing import Optional
+from typing import Any, Dict, Optional
 
 
 class SampleAction:
     '''Sample action for testing runtime monitoring.'''
 
-    def __init__(self) -> None:
+    def __init__(self):
         self.hal = None
-        self.state: dict[Any, Any] = {}
+        self.state = {}
         self.counter = 0
 
     def execute(self, iterations: int = 10) -> Dict[str, Any]:
         '''Execute the action.'''
-        results: list[Any] = []
+        results = []
 
         for i in range(iterations):
             # Simulate HAL operations
@@ -84,7 +86,7 @@ class SampleAction:
 
     async def execute_async(self, iterations: int = 5) -> Dict[str, Any]:
         '''Execute action asynchronously.'''
-        results: list[Any] = []
+        results = []
 
         for i in range(iterations):
             result = await self._process_iteration_async(i)
@@ -105,8 +107,8 @@ class SampleAction:
 class MemoryIntensiveAction:
     '''Action that allocates memory for testing memory profiler.'''
 
-    def __init__(self) -> None:
-        self.data: list[Any] = []
+    def __init__(self):
+        self.data = []
 
     def execute(self, size_mb: int = 10) -> int:
         '''Allocate memory.'''
@@ -123,14 +125,14 @@ class MemoryIntensiveAction:
 class ConcurrentAction:
     '''Action for testing concurrent execution.'''
 
-    def __init__(self) -> None:
+    def __init__(self):
         self.lock = threading.Lock()
         self.shared_counter = 0
-        self.thread_results: list[Any] = []
+        self.thread_results = []
 
     def execute_threaded(self, thread_id: int, iterations: int = 10) -> Dict[str, Any]:
         '''Execute action in a thread.'''
-        results: list[Any] = []
+        results = []
 
         for i in range(iterations):
             with self.lock:
@@ -165,7 +167,7 @@ from actions import action_a, action_b
 from utils import helper
 
 
-def main() -> Any:
+def main():
     '''Main entry point.'''
     helper.setup()
     result_a = action_a.execute()
@@ -186,7 +188,7 @@ if __name__ == '__main__':
 import time
 
 
-def execute() -> Any:
+def execute():
     '''Execute action A.'''
     time.sleep(0.01)
     return {'status': 'success', 'action': 'A'}
@@ -196,7 +198,7 @@ def execute() -> Any:
 import time
 
 
-def execute() -> Any:
+def execute():
     '''Execute action B.'''
     time.sleep(0.02)
     return {'status': 'success', 'action': 'B'}
@@ -208,7 +210,7 @@ def execute() -> Any:
     (utils_dir / "__init__.py").write_text("")
 
     (utils_dir / "helper.py").write_text("""
-def setup() -> Any:
+def setup():
     '''Setup helper.'''
     print("Setup complete")
 """)

@@ -15,12 +15,12 @@ class TestRaceDetectorBasics:
         """Test detection of class variable without lock."""
         test_code = """
 class Cache:
-    _data={},
+    _data = {}
 
-    def get(self, key)) -> Any:
+    def get(self, key):
         return self._data.get(key)
 
-    def set(self, key, value) -> None:
+    def set(self, key, value):
         self._data[key] = value  # Race condition!
 """
         test_file = tmp_path / "cache.py"
@@ -40,7 +40,7 @@ class Cache:
         test_code = """
 _instances = {}
 
-def get_instance(key) -> Any:
+def get_instance(key):
     if key not in _instances:  # Check
         _instances[key] = create()  # Act - Race condition!
     return _instances[key]
@@ -63,11 +63,11 @@ def get_instance(key) -> Any:
 import threading
 
 class Cache:
-    def __init__(self) -> None:
-        self._data: dict[Any, Any] = {}
+    def __init__(self):
+        self._data = {}
         self._lock = threading.Lock()
 
-    def set(self, key, value) -> None:
+    def set(self, key, value):
         with self._lock:
             self._data[key] = value  # Properly locked!
 """
@@ -90,7 +90,7 @@ class Config:
     MAX_SIZE = 100  # Immutable int
     API_URL = "https://api.example.com"  # Immutable str
 
-    def get_max(self) -> Any:
+    def get_max(self):
         return self.MAX_SIZE
 """
         test_file = tmp_path / "config.py"
@@ -110,9 +110,9 @@ class TestRacePatterns:
         """Test detection of check-then-act race condition."""
         test_code = """
 class Cache:
-    _cache={},
+    _cache = {}
 
-    def get_or_create(self, key)) -> Any:
+    def get_or_create(self, key):
         if key not in self._cache:  # Check
             self._cache[key] = expensive_operation()  # Act
         return self._cache[key]
@@ -137,7 +137,7 @@ class Singleton:
     _lock = threading.Lock()
 
     @classmethod
-    def get_instance(cls) -> Any:
+    def get_instance(cls):
         if cls._instance is None:  # First check (unprotected)
             with cls._lock:
                 if cls._instance is None:  # Second check (protected)
@@ -162,10 +162,10 @@ class Singleton:
 class Counter:
     _count = 0
 
-    def increment(self) -> None:
+    def increment(self):
         self._count += 1  # Write
 
-    def decrement(self) -> None:
+    def decrement(self):
         self._count -= 1  # Write
 """
         test_file = tmp_path / "counter.py"
@@ -184,10 +184,10 @@ class Counter:
 class SharedBuffer:
     _buffer = []
 
-    def add(self, item) -> None:
+    def add(self, item):
         self._buffer.append(item)  # Write
 
-    def get_all(self) -> Any:
+    def get_all(self):
         return self._buffer[:]  # Read
 """
         test_file = tmp_path / "buffer.py"
@@ -209,7 +209,7 @@ class TestLockDetection:
 import threading
 
 class ThreadSafe:
-    def __init__(self) -> None:
+    def __init__(self):
         self._lock = threading.Lock()
         self._rlock = threading.RLock()
         self._semaphore = threading.Semaphore(5)
@@ -231,11 +231,11 @@ class ThreadSafe:
 import threading
 
 class SafeCounter:
-    def __init__(self) -> None:
+    def __init__(self):
         self._count = 0
         self._lock = threading.Lock()
 
-    def increment(self) -> None:
+    def increment(self):
         with self._lock:
             self._count += 1  # Protected
 """
@@ -260,7 +260,7 @@ import threading
 
 _local = threading.local()
 
-def get_connection() -> Any:
+def get_connection():
     if not hasattr(_local, 'conn'):
         _local.conn = create_connection()
     return _local.conn
@@ -283,10 +283,10 @@ from queue import Queue
 class TaskManager:
     _tasks = Queue()
 
-    def add_task(self, task) -> None:
+    def add_task(self, task):
         self._tasks.put(task)  # Thread-safe
 
-    def get_task(self) -> Any:
+    def get_task(self):
         return self._tasks.get()  # Thread-safe
 """
         test_file = tmp_path / "queue.py"
@@ -305,7 +305,7 @@ class TaskManager:
 MAX_CONNECTIONS = 100
 API_TIMEOUT = 30.0
 
-def get_max() -> Any:
+def get_max():
     return MAX_CONNECTIONS
 """
         test_file = tmp_path / "constants.py"
@@ -325,9 +325,9 @@ class TestReporting:
         """Test report generation."""
         test_code = """
 class BadCache:
-    _data={},
+    _data = {}
 
-    def set(self, key, value) -> None:
+    def set(self, key, value):
         self._data[key] = value
 """
         test_file = tmp_path / "report.py"
@@ -347,12 +347,12 @@ class BadCache:
         test_code = """
 class Stats:
     _counter = 0
-    _cache={},
+    _cache = {}
 
-    def increment(self) -> None:
+    def increment(self):
         self._counter += 1
 
-    def cache_set(self, key, value) -> None:
+    def cache_set(self, key, value):
         self._cache[key] = value
 """
         test_file = tmp_path / "stats.py"
@@ -379,7 +379,7 @@ class Database:
     _instance = None
 
     @classmethod
-    def get_instance(cls) -> Any:
+    def get_instance(cls):
         if cls._instance is None:
             cls._instance = Database()
         return cls._instance
@@ -398,16 +398,16 @@ class Database:
         """Test detection of HALFactory-like race conditions."""
         test_code = """
 class HALFactory:
-    _instances={},
+    _instances = {}
 
     @classmethod
-    def get_hal(cls, hal_type) -> Any:
+    def get_hal(cls, hal_type):
         if hal_type not in cls._instances:
             cls._instances[hal_type] = cls._create_hal(hal_type)
         return cls._instances[hal_type]
 
     @classmethod
-    def _create_hal(cls, hal_type) -> None:
+    def _create_hal(cls, hal_type):
         # Create HAL instance
         pass
 """
@@ -428,9 +428,9 @@ class HALFactory:
         file1 = tmp_path / "module1.py"
         file1.write_text("""
 class Cache1:
-    _data={},
+    _data = {}
 
-    def set(self, k, v) -> None:
+    def set(self, k, v):
         self._data[k] = v
 """)
 
@@ -439,7 +439,7 @@ class Cache1:
 class Cache2:
     _data = []
 
-    def append(self, item) -> None:
+    def append(self, item):
         self._data.append(item)
 """)
 
@@ -461,9 +461,9 @@ class TestExclusions:
         test_file = tmp_path / "example.py"
         test_file.write_text("""
 class TestCache:
-    _data={},
+    _data = {}
 
-    def test_set(self) -> None:
+    def test_set(self):
         self._data['key'] = 'value'
 """)
 
@@ -483,7 +483,7 @@ class TestCache:
         venv_file.write_text("""
 _data = {}
 
-def unsafe() -> None:
+def unsafe():
     _data['key'] = 'value'
 """)
 
@@ -491,7 +491,7 @@ def unsafe() -> None:
         main_file.write_text("""
 _cache = {}
 
-def process() -> None:
+def process():
     _cache['key'] = 'value'
 """)
 
@@ -512,13 +512,13 @@ class TestSeverityCalculation:
 class MultiWrite:
     _value = 0
 
-    def increment(self) -> None:
+    def increment(self):
         self._value += 1
 
-    def decrement(self) -> None:
+    def decrement(self):
         self._value -= 1
 
-    def reset(self) -> None:
+    def reset(self):
         self._value = 0
 """
         test_file = tmp_path / "multiwrite.py"
@@ -536,7 +536,7 @@ class MultiWrite:
 class SingleWrite:
     _data = []
 
-    def append(self, item) -> None:
+    def append(self, item):
         self._data.append(item)
 """
         test_file = tmp_path / "single.py"

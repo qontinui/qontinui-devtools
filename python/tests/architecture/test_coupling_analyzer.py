@@ -24,13 +24,13 @@ class TestCohesionMetrics:
         """Test LCOM calculation for low cohesion class."""
         code = """
 class LowCohesion:
-    def method_a(self) -> None:
+    def method_a(self):
         self.attr_a = 1
 
-    def method_b(self) -> None:
+    def method_b(self):
         self.attr_b = 2
 
-    def method_c(self) -> None:
+    def method_c(self):
         self.attr_c = 3
 """
         tree = ast.parse(code)
@@ -46,19 +46,19 @@ class LowCohesion:
         """Test LCOM calculation for high cohesion class."""
         code = """
 class HighCohesion:
-    def __init__(self) -> None:
-        self.data: list[Any] = []
+    def __init__(self):
+        self.data = []
         self.count = 0
 
-    def add(self, item) -> None:
+    def add(self, item):
         self.data.append(item)
         self.count += 1
 
-    def remove(self, item) -> None:
+    def remove(self, item):
         self.data.remove(item)
         self.count -= 1
 
-    def size(self) -> Any:
+    def size(self):
         return self.count
 """
         tree = ast.parse(code)
@@ -74,13 +74,13 @@ class HighCohesion:
         """Test LCOM4 for perfect cohesion (all methods connected)."""
         code = """
 class PerfectCohesion:
-    def method_a(self) -> None:
+    def method_a(self):
         self.shared = 1
 
-    def method_b(self) -> Any:
+    def method_b(self):
         return self.shared * 2
 
-    def method_c(self) -> None:
+    def method_c(self):
         self.shared += 3
 """
         tree = ast.parse(code)
@@ -96,13 +96,13 @@ class PerfectCohesion:
         """Test LCOM4 for completely disconnected methods."""
         code = """
 class Disconnected:
-    def method_a(self) -> None:
+    def method_a(self):
         self.attr_a = 1
 
-    def method_b(self) -> None:
+    def method_b(self):
         self.attr_b = 2
 
-    def method_c(self) -> None:
+    def method_c(self):
         self.attr_c = 3
 """
         tree = ast.parse(code)
@@ -118,14 +118,14 @@ class Disconnected:
         """Test TCC for perfect tight cohesion."""
         code = """
 class TightlyCoupled:
-    def method_a(self) -> None:
+    def method_a(self):
         self.x = 1
         self.y = 2
 
-    def method_b(self) -> Any:
+    def method_b(self):
         return self.x + self.y
 
-    def method_c(self) -> Any:
+    def method_c(self):
         return self.x * self.y
 """
         tree = ast.parse(code)
@@ -141,10 +141,10 @@ class TightlyCoupled:
         """Test TCC for no connections."""
         code = """
 class NoConnections:
-    def method_a(self) -> None:
+    def method_a(self):
         self.a = 1
 
-    def method_b(self) -> None:
+    def method_b(self):
         self.b = 2
 """
         tree = ast.parse(code)
@@ -160,14 +160,14 @@ class NoConnections:
         """Test LCC includes indirect connections."""
         code = """
 class IndirectConnections:
-    def method_a(self) -> None:
+    def method_a(self):
         self.x = 1
 
-    def method_b(self) -> None:
+    def method_b(self):
         self.x = 2
         self.y = 3
 
-    def method_c(self) -> None:
+    def method_c(self):
         self.y = 4
 """
         tree = ast.parse(code)
@@ -183,7 +183,7 @@ class IndirectConnections:
         """Test metrics for class with single method."""
         code = """
 class SingleMethod:
-    def method(self) -> None:
+    def method(self):
         self.x = 1
 """
         tree = ast.parse(code)
@@ -274,11 +274,11 @@ from abc import ABC, abstractmethod
 
 class AbstractBase(ABC):
     @abstractmethod
-    def abstract_method(self) -> None:
+    def abstract_method(self):
         pass
 
 class ConcreteClass:
-    def method(self) -> None:
+    def method(self):
         pass
 """)
             f.flush()
@@ -298,10 +298,10 @@ from abc import abstractmethod
 
 class SemiAbstract:
     @abstractmethod
-    def abstract_method(self) -> None:
+    def abstract_method(self):
         pass
 
-    def concrete_method(self) -> None:
+    def concrete_method(self):
         pass
 """)
             f.flush()
@@ -318,11 +318,11 @@ class SemiAbstract:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
             f.write("""
 class ConcreteA:
-    def method(self) -> None:
+    def method(self):
         pass
 
 class ConcreteB:
-    def method(self) -> None:
+    def method(self):
         pass
 """)
             f.flush()
