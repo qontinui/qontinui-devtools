@@ -189,6 +189,17 @@ def test_program_gets_as_much_time_as_a_slow_snapshot() -> None:
     assert all(pause >= 0.05 for pause in pauses[1:])
 
 
+def test_report_of_a_profile_that_ended_after_the_baseline() -> None:
+    profiler = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=3600)
+    profiler.start()
+    profiler.stop()
+    report = profiler.generate_report()
+
+    assert "Snapshots: 1" in report
+    assert "Duration: 0.0 seconds" in report
+    assert "Rate:" not in report
+
+
 @pytest.mark.parametrize("interval", [0, -1.0, math.nan, math.inf])
 def test_interval_must_be_a_time(interval: Any) -> None:
     with pytest.raises(ValueError, match="snapshot_interval"):
