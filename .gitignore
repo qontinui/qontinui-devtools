@@ -65,3 +65,6 @@ Thumbs.db
 CLAUDE.md
 .claude/
 .worktrees/
+
+# Written by examples/profile_actions.py
+action_flame_graph.svg
