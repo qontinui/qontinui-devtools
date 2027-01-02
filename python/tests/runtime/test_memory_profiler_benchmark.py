@@ -62,9 +62,10 @@ def test_leak_detection_overhead(benchmark: Any) -> Any:
     assert isinstance(leaks, list)
 
 
-# Each of the 100 snapshots walks every object in the process, which takes longer
-# than the usual time limit on a busy machine.
-@pytest.mark.timeout(400)
+# Each of the 21 snapshots walks every object in the process, which can take longer
+# than the usual time limit on a busy machine. A small process would be quicker, but
+# there a snapshot that keeps memory of its walk does not show.
+@pytest.mark.timeout(200)
 def test_profiler_memory_overhead() -> None:
     """Test memory overhead of the profiler itself."""
     import gc
@@ -79,7 +80,7 @@ def test_profiler_memory_overhead() -> None:
     profiler = MemoryProfiler(enable_tracemalloc=False)
     profiler.start()
 
-    for _ in range(100):
+    for _ in range(20):
         profiler.take_snapshot()
 
     profiler.stop()
@@ -89,10 +90,10 @@ def test_profiler_memory_overhead() -> None:
 
     overhead_mb = final_mb - baseline_mb
 
-    # Profiler overhead should be reasonable (< 10 MB for 100 snapshots)
-    assert overhead_mb < 10, f"Profiler overhead too high: {overhead_mb:.1f} MB"
+    # Measured: 3.8 MB, and 10 MB if each snapshot keeps the integers of its walk
+    assert overhead_mb < 6, f"Profiler overhead too high: {overhead_mb:.1f} MB"
 
-    print(f"\nProfiler overhead: {overhead_mb:.2f} MB for 100 snapshots")
+    print(f"\nProfiler overhead: {overhead_mb:.2f} MB for 20 snapshots")
 
 
 if __name__ == "__main__":
