@@ -158,7 +158,9 @@ class EventTracer:
             enable_metadata: Whether to collect metadata
         """
         self._traces: dict[str, EventTrace] = {}
-        self._lock = threading.Lock()
+        # Reentrant, because a signal handler may trace an event while the thread that it
+        # interrupts holds the lock
+        self._lock = threading.RLock()
         self._max_traces = max_traces
         self._enable_metadata = enable_metadata
         self._running = True  # Tracer is active once instantiated
@@ -191,12 +193,10 @@ class EventTracer:
         self, event_id: str, event_type: str, metadata: dict[str, Any] | None = None
     ) -> EventTrace:
         """Create and store a trace. The caller must hold ``_lock``."""
-        # Evict oldest trace if at capacity
+        # An event that starts again moves to the end, so the first is the oldest
+        self._traces.pop(event_id, None)
         if len(self._traces) >= self._max_traces:
-            oldest_id = min(
-                self._traces.keys(), key=lambda k: self._traces[k].created_at
-            )
-            del self._traces[oldest_id]
+            self._traces.pop(next(iter(self._traces)), None)
 
         trace = EventTrace(
             event_id=event_id, event_type=event_type, created_at=time.time()
@@ -370,7 +370,7 @@ class EventTracer:
             current_time = time.time()
             lost_traces: list[Any] = []
 
-            for trace in self._traces.values():
+            for trace in list(self._traces.values()):
                 if not trace.completed:
                     age = current_time - trace.created_at
                     if age > timeout:
@@ -451,7 +451,7 @@ class EventTracer:
                 "enable_metadata": self._enable_metadata,
                 "memory_usage_bytes": sum(
                     len(trace.checkpoints) * 100  # Rough estimate
-                    for trace in self._traces.values()
+                    for trace in list(self._traces.values())
                 ),
             }
 
