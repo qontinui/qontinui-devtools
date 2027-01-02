@@ -4,6 +4,7 @@ This module provides classes for collecting system, action, and event metrics
 in real-time with minimal overhead (<1%).
 """
 
+import logging
 import queue
 import threading
 import time
@@ -12,6 +13,11 @@ from dataclasses import dataclass
 from typing import Any
 
 import psutil
+
+logger = logging.getLogger(__name__)
+
+# Seconds that stop() waits for the thread
+_STOP_LIMIT = 5.0
 
 
 @dataclass
@@ -92,6 +98,10 @@ class MetricsCollector:
         self._history_size = history_size
         self._running = False
         self._thread: threading.Thread | None = None
+        self._stop_requested = threading.Event()  # Of the last run; each has its own
+        # The locks are reentrant because a signal handler may stop the collector or
+        # record something while the thread that it interrupts holds one.
+        self._state_lock = threading.RLock()  # Not held while waiting
         self._metrics_queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1000)
 
         # Process handle for system metrics
@@ -99,9 +109,11 @@ class MetricsCollector:
 
         # Action tracking
         self._action_history: deque[ActionRecord] = deque(maxlen=history_size)
+        self._total_actions = 0
+        self._failed_actions = 0
         self._current_action: str | None = None
         self._action_queue_depth = 0
-        self._action_lock = threading.Lock()
+        self._action_lock = threading.RLock()
 
         # Event tracking
         self._events_queued = 0
@@ -109,33 +121,52 @@ class MetricsCollector:
         self._events_failed = 0
         self._event_durations: deque[float] = deque(maxlen=history_size)
         self._event_queue_depth = 0
-        self._event_lock = threading.Lock()
+        self._event_lock = threading.RLock()
 
         # System metrics cache
         self._last_cpu_percent = 0.0
 
     def start(self) -> None:
         """Start collecting metrics in a background thread."""
-        if self._running:
-            return
+        with self._state_lock:
+            if self._running:
+                return
 
-        self._running = True
-        self._thread = threading.Thread(target=self._collection_loop, daemon=True)
-        self._thread.start()
+            stop_requested = threading.Event()
+            thread = threading.Thread(
+                target=self._collection_loop, args=(stop_requested,), daemon=True
+            )
+            thread.start()
+            self._thread, self._stop_requested = thread, stop_requested
+            self._running = True
 
     def stop(self) -> None:
-        """Stop collecting metrics and wait for thread to finish."""
-        if not self._running:
-            return
+        """Stop collecting metrics and wait for the sample in progress, if any.
 
-        self._running = False
-        if self._thread:
-            self._thread.join(timeout=5.0)
-            self._thread = None
+        Gives up after 5 s with a warning, because a signal handler may have interrupted
+        a thread that holds a lock which the sample needs. The collector's thread then
+        ends after that sample. Another stop() waits again, and a start() begins a new
+        run beside it.
 
-    def _collection_loop(self) -> None:
+        Any number of threads may call this. In the thread of the collector, which cannot
+        wait for itself, it returns at once, and the thread ends after its sample.
+        """
+        with self._state_lock:
+            self._running = False
+            self._stop_requested.set()
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(_STOP_LIMIT)
+            if thread.is_alive():
+                logger.warning(
+                    "The metrics collector still takes a sample after %s s. "
+                    "Its thread ends after that.",
+                    _STOP_LIMIT,
+                )
+
+    def _collection_loop(self, stop_requested: threading.Event) -> None:
         """Main collection loop running in background thread."""
-        while self._running:
+        while not stop_requested.is_set():
             try:
                 metrics = self.get_latest_metrics()
 
@@ -149,11 +180,10 @@ class MetricsCollector:
                         self._metrics_queue.put_nowait(metrics)
                     except queue.Empty:
                         pass
-
-                time.sleep(self._interval)
             except Exception:
                 # Continue even if collection fails
                 pass
+            stop_requested.wait(self._interval)
 
     def collect_system_metrics(self) -> SystemMetrics:
         """Collect current system resource metrics.
@@ -212,12 +242,10 @@ class MetricsCollector:
             # Filter recent actions
             recent_actions = [
                 action
-                for action in self._action_history
+                for action in list(self._action_history)
                 if action.timestamp >= window_start
             ]
 
-            # Calculate metrics
-            total_actions = len(self._action_history)
             actions_per_minute = float(len(recent_actions))
 
             # Calculate average duration
@@ -235,18 +263,15 @@ class MetricsCollector:
             else:
                 success_rate = 100.0
 
-            # Count errors
-            error_count = sum(1 for a in self._action_history if not a.success)
-
             return ActionMetrics(
                 timestamp=now,
-                total_actions=total_actions,
+                total_actions=self._total_actions,
                 actions_per_minute=actions_per_minute,
                 avg_duration=avg_duration,
                 current_action=self._current_action,
                 queue_depth=self._action_queue_depth,
                 success_rate=success_rate,
-                error_count=error_count,
+                error_count=self._failed_actions,
             )
 
     def collect_event_metrics(self) -> EventMetrics:
@@ -319,6 +344,9 @@ class MetricsCollector:
             success: Whether the action succeeded
         """
         with self._action_lock:
+            self._total_actions += 1
+            if not success:
+                self._failed_actions += 1
             self._action_history.append(
                 ActionRecord(
                     timestamp=time.time(),
