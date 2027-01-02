@@ -394,10 +394,26 @@ def concurrency() -> None:
     default="medium",
     help="Minimum severity to report",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Exit with error code if issues found, or if every file is excluded",
+)
 @click.option("--output", type=click.Path(), help="Save report to file")
+@click.option(
+    "--format",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+    help="Format of the saved report",
+)
 @click.option("--detailed", is_flag=True, help="Show detailed analysis")
 def check_concurrency(
-    path: str, severity: str, output: str | None, detailed: bool
+    path: str,
+    severity: str,
+    strict: bool,
+    output: str | None,
+    format: str,
+    detailed: bool,
 ) -> None:
     """Check for race conditions and concurrency issues.
 
@@ -411,6 +427,12 @@ def check_concurrency(
 
         # Only show critical issues
         qontinui-devtools concurrency check ./src --severity critical
+
+        # Strict mode (exit with error if issues found)
+        qontinui-devtools concurrency check ./src --strict
+
+        # Save report to file
+        qontinui-devtools concurrency check ./src --output races.json --format json
 
         # Detailed output
         qontinui-devtools concurrency check ./src --detailed
@@ -436,6 +458,7 @@ def check_concurrency(
         severity_order = {"low": 0, "medium": 1, "high": 2, "critical": 3}
         min_level = severity_order.get(severity.lower(), 1)
         races = [r for r in races if severity_order[r.severity] >= min_level]
+        detector.race_conditions = races  # The report is on these too
 
         if races:
             console.print(
@@ -487,9 +510,43 @@ def check_concurrency(
                 "[green][OK] No race conditions detected in the analyzed files[/green]"
             )
 
+        if output:
+            _save_race_report(detector, output, format)
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
+
+        if strict and (races or not detector.contexts):
+            sys.exit(1)
+
     except Exception as e:
         console.print(f"[red]Error during analysis:[/red] {e}")
         sys.exit(1)
+
+
+def _save_race_report(detector: Any, output: str, format: str) -> None:
+    """Save the race conditions of a detector to a file."""
+    import json
+
+    if format == "json":
+        races = [
+            {
+                "name": race.shared_state.name,
+                "severity": race.severity,
+                "location": f"{race.shared_state.file_path}:{race.shared_state.line_number}",
+                "description": race.description,
+                "suggestion": race.suggestion,
+                "accesses": [
+                    {"file": file, "line": line, "type": access_type}
+                    for file, line, access_type in race.access_locations
+                ],
+            }
+            for race in detector.race_conditions
+        ]
+        report = json.dumps(
+            {"races": races, "statistics": detector.get_statistics()}, indent=2
+        )
+    else:
+        report = detector.generate_report(include_low=True)
+    Path(output).write_text(report, encoding="utf-8")
 
 
 @concurrency.command("deadlock")

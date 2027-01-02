@@ -1,9 +1,13 @@
 """Tests of the analysis commands through the command line entry point."""
 
+import json
+import re
 import sys
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
+from qontinui_devtools.ci.pr_comment import generate_race_conditions_section
 from qontinui_devtools.devtools_cli import main
 
 CACHE = """
@@ -200,6 +204,10 @@ def test_concurrency_check_says_that_every_file_is_excluded(
     assert "test_" in output
     assert "[OK]" not in output
 
+    command = ["concurrency", "check", "project", "--strict", "--output", "report"]
+    assert CliRunner().invoke(main, command).exit_code == 1
+    assert Path("report").read_text() == "Nothing was analyzed."
+
 
 @pytest.mark.parametrize(
     ("use", "message", "code"),
@@ -234,3 +242,72 @@ def test_import_trace_reports_the_cycle(
     assert message in output
     assert "Circular dependencies detected" in output
     assert "trace_b → trace_a → trace_b" in output
+
+
+RACES = """
+import threading
+
+count = 0
+limit = 1
+
+
+def add():
+    global count
+    count += 1
+    return count
+
+
+def set_limit():
+    global limit
+    limit = 2
+"""
+
+
+@pytest.fixture
+def racy_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "project").mkdir()
+    (tmp_path / "project" / "racy.py").write_text(RACES)
+    (tmp_path / "fine.py").write_text("x = 1\n")
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.mark.usefixtures("racy_project")
+@pytest.mark.parametrize(
+    ("arguments", "exit_code"),
+    [(["project"], 0), (["project", "--strict"], 1), (["fine.py", "--strict"], 0)],
+    ids=["races", "races, strict", "no races, strict"],
+)
+def test_strict_concurrency_check_fails_if_it_finds_races(
+    arguments: list[str], exit_code: int
+) -> None:
+    result = CliRunner().invoke(main, ["concurrency", "check", *arguments])
+    assert result.exit_code == exit_code, result.output
+    assert ("race conditions:" in result.output) == ("project" in arguments)
+
+
+@pytest.mark.usefixtures("racy_project")
+def test_concurrency_check_saves_what_it_shows() -> None:
+    command = ["concurrency", "check", "project", "--strict", "--output", "report"]
+    shown = []
+    for severity in ("low", "critical"):
+        result = CliRunner().invoke(
+            main, [*command, "--severity", severity, "--format", "json"]
+        )
+        assert result.exit_code == 1, result.output
+        report = json.loads(Path("report").read_text())
+        names = [race["name"] for race in report["races"]]
+        assert names == re.findall(r"Race Condition in (\w+)", result.output)
+        assert report["statistics"]["race_conditions_found"] == len(names)
+        shown.append(names)
+    assert set(shown[1]) < set(shown[0])
+
+    # What the comment on a pull request reads
+    race = report["races"][0]
+    section = generate_race_conditions_section(report)
+    assert f"1. `{race['location']}`: {race['description']}" in section
+    assert race["location"] == f"{Path('project', 'racy.py')}:4"
+    assert {"file": "project/racy.py", "line": 10, "type": "read_write"} in race["accesses"]
+
+    CliRunner().invoke(main, [*command, "--severity", "low"])
+    text = Path("report").read_text()
+    assert all(f"] {name}\n" in text for name in shown[0])

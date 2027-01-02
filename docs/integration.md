@@ -236,7 +236,7 @@ jobs:
         run: |
           # Run checks and capture exit codes
           qontinui-devtools import check ./src --strict || echo "import_failed=true" >> $GITHUB_OUTPUT
-          qontinui-devtools concurrency check ./src --severity high || echo "concurrency_failed=true" >> $GITHUB_OUTPUT
+          qontinui-devtools concurrency check ./src --severity high --strict || echo "concurrency_failed=true" >> $GITHUB_OUTPUT
 
       - name: Fail if quality gate not met
         if: steps.checks.outputs.import_failed == 'true' || steps.checks.outputs.concurrency_failed == 'true'
@@ -329,7 +329,7 @@ quality-gate:
   stage: analyze
   script:
     - qontinui-devtools import check ./src --strict
-    - qontinui-devtools concurrency check ./src --severity high
+    - qontinui-devtools concurrency check ./src --severity high --strict
   allow_failure: false
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -359,7 +359,7 @@ repos:
         entry: qontinui-devtools concurrency check
         language: system
         pass_filenames: false
-        args: ['./src', '--severity', 'high']
+        args: ['./src', '--severity', 'high', '--strict']
 ```
 
 Install the hooks:
@@ -388,7 +388,7 @@ fi
 
 # Check for high-severity race conditions
 echo "Checking for race conditions..."
-qontinui-devtools concurrency check ./src --severity high
+qontinui-devtools concurrency check ./src --severity high --strict
 if [ $? -ne 0 ]; then
     echo "❌ Race condition check failed"
     exit 1
@@ -519,7 +519,7 @@ pipeline {
                         returnStatus: true
                     )
                     def raceCheck = sh(
-                        script: 'qontinui-devtools concurrency check ./src --severity high',
+                        script: 'qontinui-devtools concurrency check ./src --severity high --strict',
                         returnStatus: true
                     )
 
@@ -926,7 +926,7 @@ services:
       - ./src:/workspace/src
     command: >
       sh -c "pip install qontinui-devtools &&
-             qontinui-devtools concurrency check /workspace/src"
+             qontinui-devtools concurrency check /workspace/src --strict"
 ```
 
 Run analysis:
@@ -1021,7 +1021,7 @@ Configure CI to fail early on critical issues:
 ```yaml
 - name: Critical Checks
   run: |
-    qontinui-devtools concurrency check ./src --severity critical
+    qontinui-devtools concurrency check ./src --severity critical --strict
     if [ $? -ne 0 ]; then
       echo "Critical issues found - stopping pipeline"
       exit 1

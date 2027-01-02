@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   said that it was coming soon.
 - `profile action --flame-graph` draws a flame graph of the actions, as SVG or for
   speedscope, and prints the call paths that took the most time.
+- `concurrency check --strict` ends with exit code 1 if it finds race conditions, or if
+  every file matches an exclude pattern.
 
 ### Changed
 
@@ -101,6 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   actions of the last minute. Before, they saw at most `history_size` of them.
 - `dashboard` says that it runs only once it does, names a port that is in use, and says
   when it has stopped. Its help tells that it monitors its own process only.
+- `concurrency check --output` saves a report, as text or with `--format json` as JSON.
+  Before, it saved nothing, and `--format` did not exist.
 - `docs/api-reference.md`, `docs/user-guide.md` and `docs/architecture.md` describe what
   exists. They named parameters, methods, options, a configuration file and environment
   variables that do not.

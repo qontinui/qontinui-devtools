@@ -221,6 +221,9 @@ qontinui-devtools concurrency check ./src --severity low
 
 # Detailed output with fix suggestions
 qontinui-devtools concurrency check ./src --detailed
+
+# Save report
+qontinui-devtools concurrency check ./src --output races.json --format json
 ```
 
 **Severity Levels:**
@@ -229,7 +232,8 @@ qontinui-devtools concurrency check ./src --detailed
 - **Medium**: Several reads without a lock beside writes with one (default threshold)
 - **Low**: Everything else
 
-The exit code is 0 even if there are findings. It is 1 if no file could be analyzed.
+With `--strict`, the exit code is 1 if there are findings of that severity, or if every file
+matches an exclude pattern. If no file can be read or parsed, it is always 1.
 
 **Example Output** with `--detailed`:
 
@@ -557,6 +561,13 @@ echo "Running Qontinui DevTools checks..."
 qontinui-devtools import check ./src --strict
 if [ $? -ne 0 ]; then
     echo "❌ Import check failed"
+    exit 1
+fi
+
+# Check for race conditions
+qontinui-devtools concurrency check ./src --severity high --strict
+if [ $? -ne 0 ]; then
+    echo "❌ Concurrency check failed"
     exit 1
 fi
 
