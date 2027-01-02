@@ -11,11 +11,11 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ..core.interfaces import BehaviorComparator
 from ..core.models import TestFile, TestResult
-from .output_equivalence import same_words_and_numbers
+from .output_equivalence import same_values, same_words_and_numbers
 
 
 @dataclass
@@ -405,7 +405,7 @@ class BehaviorComparatorImpl(BehaviorComparator):
             # Try parsing as JSON
             json1 = json.loads(output1)
             json2 = json.loads(output2)
-            return cast(bool, json1 == json2)
+            return same_values(json1, json2)
         except (json.JSONDecodeError, TypeError):
             pass
 
@@ -413,7 +413,7 @@ class BehaviorComparatorImpl(BehaviorComparator):
         try:
             literal1 = ast.literal_eval(output1)
             literal2 = ast.literal_eval(output2)
-            return cast(bool, literal1 == literal2)
+            return same_values(literal1, literal2)
         except (TypeError, ValueError, SyntaxError):  # TypeError: {[]: 1}
             pass
 

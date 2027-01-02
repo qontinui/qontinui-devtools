@@ -8,6 +8,7 @@ as required by task 9.1.
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -290,7 +291,7 @@ class TestResultValidator:
         assert comparison.validation_result == ValidationResult.EQUIVALENT
 
     def _compare_behavior(
-        self, java_output: str, python_output: str, **config: bool
+        self, java_output: str, python_output: str, **config: Any
     ) -> ValidationResult:
         java_result, python_result = (
             TestResult(

@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line, so a source below the package root no longer gets the package directories.
 - Flame graphs draw each call above its caller, show names such as `<module>` instead of
   writing a broken SVG, and give speedscope the outermost frame first
+- Names of events are shown as text in the HTML timeline. They could run as script.
 - `brobot_migration` runs a test in a subdirectory with the modules beside it on the import
   path. Before, a test that imports a helper in its directory failed.
 - `brobot_migration` converts `verify(mock).method(...)` to a count of the calls with these
@@ -74,7 +75,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `brobot_migration` `IntegrationTestGenerator` writes a file that runs: its fixtures work,
   and each Java test is a skipped test. Before, every test failed, and some Java tests were
   missing.
-- Names of events are shown as text in the HTML timeline. They could run as script.
 
 ## [1.1.0] - 2025-10-28
 
