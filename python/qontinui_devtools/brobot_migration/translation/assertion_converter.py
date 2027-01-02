@@ -2,8 +2,8 @@
 Assertion converter for mapping JUnit assertions to pytest assertions.
 """
 
+import builtins
 import re
-import textwrap
 from collections.abc import Callable
 from typing import Any
 
@@ -20,6 +20,18 @@ _CONSTANT = (
 )
 # What binds weaker than, or as weak as, the comparison an operand is put into
 _WEAK_OPERATOR = r"&&|\|\||[=!<>]=|[<>?]|->|\b(?:instanceof|and|or|not|in|is|if|lambda)\b"
+
+# Java names that mean something else in the migrated test. An undefined name raises a
+# NameError there; list.get(0), format(x) or self.run() raise another error. So does
+# List.of(1), which JavaToPythonTranslator writes as list.of(1).
+_PYTHON_NAMES = "|".join(
+    [*(name for name in dir(builtins) if name.islower()), "self", "raised"]
+)
+_NAME_OF_PYTHON = re.compile(
+    rf"(?<![\w.])(?:(?:{_PYTHON_NAMES})\s*\("
+    rf"|(?i:{_PYTHON_NAMES})\s*(?:::|\.(?!\s*class\b)))|\bthis\s*::"
+)
+_COMMENT = r"//[^\n]*|/\*.*?\*/"
 
 # JUnit method: number of arguments without a message, and the condition it checks
 _CONDITIONS = {
@@ -90,16 +102,35 @@ def split_top_level(code: str, separator: str) -> tuple[list[str], str | None]:
     return [part.strip() for part in parts if part.strip()], rest
 
 
-def hides_assertion(exception: str, body: str) -> bool:
+def expect_error(exception: str, java_body: str, body: list[str]) -> list[str] | None:
     """
-    Check if pytest.raises(exception) accepts the error of an assertion in its body.
+    Convert code that a Java test expects to throw an exception.
 
-    AssertionError, and the NameError of an unconverted assertion, are an Exception.
+    Args:
+        exception: Name of the exception class
+        java_body: The Java code
+        body: The same code in Python
+
+    Returns:
+        Lines of Python code, or None if they could pass where the Java test fails
     """
-    code = re.sub(STRING_LITERAL, "", body)
-    return exception == "Exception" and bool(
-        re.search(r"\bassert\w*|(?<!\.)\b(?:fail|verify\w*)\s*\(", code)
-    )
+    lines = [f"    {line}" for line in body]
+    if exception != "Exception":
+        return [f"with pytest.raises({exception}):", *lines]
+    code = re.sub(f"{STRING_LITERAL}|{_COMMENT}", "", java_body, flags=re.DOTALL)
+    if _NAME_OF_PYTHON.search(code):
+        return None
+    # A block inside this one, or the code under test, may use the name
+    name = "raised"
+    while re.search(rf"\b{name}\b", "\n".join(body), re.IGNORECASE):
+        name += "_"
+    return [
+        f"with pytest.raises(Exception) as {name}:",
+        *lines,
+        # In Java, a failed assertion is no Exception, and a test with an undefined name
+        # does not compile
+        f"assert not isinstance({name}.value, (AssertionError, NameError))",
+    ]
 
 
 class AssertionConverter:
@@ -340,12 +371,10 @@ class AssertionConverter:
         body = self._extract_lambda_body(params[1])
         if body is None:
             return None
-        exception_class = params[0].removesuffix(".class")
-        if hides_assertion(exception_class, body):
-            return None
-        return f"with pytest.raises({exception_class}):\n" + textwrap.indent(
-            body, "    "
+        lines = expect_error(
+            params[0].removesuffix(".class"), params[1], body.split("\n")
         )
+        return None if lines is None else "\n".join(lines)
 
     def _convert_assert_does_not_throw(self, params: list[str]) -> str | None:
         """Convert assertDoesNotThrow to the code it runs."""

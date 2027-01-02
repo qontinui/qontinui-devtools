@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   path. Before, a test that imports a helper in its directory failed.
 - `brobot_migration` converts `verify(mock).method(...)` to a count of the calls with these
   arguments. Before, two such checks of one method made correct code fail.
+- `brobot_migration`: a test that expects an `Exception` no longer passes because of a
+  failed assertion, such as `Mockito.verify(...)` or `Assert.fail()`, or of a name that the
+  migrated test does not define.
 - Names of events are shown as text in the HTML timeline. They could run as script.
 
 ## [1.1.0] - 2025-10-28

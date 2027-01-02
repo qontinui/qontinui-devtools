@@ -2,6 +2,10 @@
 Unit tests for AssertionConverter.
 """
 
+from unittest.mock import Mock
+
+import pytest
+
 from qontinui_devtools.brobot_migration.translation.assertion_converter import AssertionConverter
 
 
@@ -446,17 +450,153 @@ class TestAssertionConverter:
             ("assertThat(x, not(equalTo(m)))", "assert not (x == m)"),
         )
 
-    def test_raises_does_not_hide_an_assertion(self) -> None:
-        """Test that an assertion inside assertThrows(Exception) is not accepted."""
+    _ERROR_CHECK = "assert not isinstance(raised.value, (AssertionError, NameError))"
+
+    def _expected_exception(self, java_code: str) -> str:
+        return self.converter.convert_assertion(
+            f"assertThrows(Exception.class, () -> {java_code})"
+        )
+
+    @pytest.mark.parametrize(
+        "assertion",
+        [
+            "assertEquals(1, x)",
+            "assertEquals(x, 1, y, z)",
+            "assertCustom(x)",
+            "verify(m).bar()",
+            "Mockito.verify(m).bar()",
+            "Mockito.verify(m, times(1)).bar()",
+            "org.mockito.Mockito.verify(m).bar()",
+            "Mockito.verifyNoInteractions(m)",
+            "inOrder.verify(m).bar()",
+            "BDDMockito.then(m).should().bar()",
+            "then(m).should().bar()",
+            "if (x) Assert.fail()",
+            'Assertions.fail("no error")',
+            "Assert.<User>fail()",
+            "Assertions.failBecauseExceptionWasNotThrown(Foo.class)",
+            "throw new AssertionError()",
+            "this.fail()",
+            "checkUser(user)",
+            "Mockito\n    .verify(m).bar()",
+            "scope.verify(() -> Foo.bar())",
+            "scope.verify(Foo::bar)",
+            "EasyMock.verify(m)",
+            "WireMock.verify(Foo.request())",
+            "StepVerifier.create(f).verify(timeout)",
+            "mvc.perform(request).andExpect(result)",
+            "new Verifications() {{ m.bar(); }}",
+            "helper.checkUser(user)",
+            "Check.that(a).is(b)",
+            "Verify.verify(x)",
+            "CustomAssert.equal(a, b)",
+        ],
+    )
+    def test_expected_exception_is_not_the_error_of_an_assertion(
+        self, assertion: str
+    ) -> None:
+        """Test that the converted code fails if the code under test throws nothing."""
+        code = self._expected_exception(f"{{ service.run(); {assertion}; }}")
+
+        with pytest.raises((AssertionError, SyntaxError, pytest.fail.Exception)):
+            exec(code, {"pytest": pytest, "service": Mock()})
+
+    def test_expected_exception_is_not_a_failed_assertion(self) -> None:
+        """Test a helper that exists, and a converted assertion."""
+        helper = Mock()
+        helper.checkUser.side_effect = AssertionError
+
+        for java_code in ("helper.checkUser(1)", "assertEquals(1, 2)"):
+            code = self._expected_exception(java_code)
+            assert code.startswith("with pytest.raises(Exception)")
+            with pytest.raises(AssertionError):
+                exec(code, {"pytest": pytest, "helper": helper})
+
+    def test_expected_exception_of_the_code_under_test(self) -> None:
+        """Test that the converted code passes if the Java test does."""
+        service = Mock()
+        service.run.side_effect = ValueError
+
+        code = self._expected_exception("{ service.start(); service.run(); }")
+        exec(code, {"pytest": pytest, "service": service})
+
+        with pytest.raises(AssertionError):
+            exec(code, {"pytest": pytest})
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "svc.verify(x)",
+            "future.fail(e)",
+            "promise.then(f)",
+            "parser.expect(TOKEN)",
+            "policy.shouldRetry(x)",
+            "signature.verify()",
+            "tx.then()",
+            "result.expectedValue()",
+            'svc.run("list.get(0)")',
+            "svc.run(int.class, format)",
+            "items.list(x)",
+            "svc.run(new Object())",
+            "svc.run(/* list.get(0) */ x)",
+        ],
+    )
+    def test_expected_exception_of_any_call(self, code: str) -> None:
+        """Test that a name that looks like an assertion makes no difference."""
+        self.assert_converted(
+            (
+                f"assertThrows(Exception.class, () -> {code})",
+                f"with pytest.raises(Exception) as raised:\n    {code}\n"
+                f"{self._ERROR_CHECK}",
+            )
+        )
+
+    def test_expected_exception_inside_another(self) -> None:
+        """Test that each block checks its own error, three levels deep."""
+        bad, good = Mock(), Mock()
+        bad.run.side_effect = ValueError
+        names = {"pytest": pytest, "bad": bad, "good": good}
+        inner = "assertThrows(Exception.class, () -> bad.run())"
+        middle = f"assertThrows(Exception.class, () -> {{ {inner}; bad.run(); }})"
+
+        exec(self._expected_exception(f"{{ {middle}; bad.run(); }}"), names)
+        for java_code in (
+            f"{{ {inner}; assertEquals(1, 2); }}",
+            f"{{ {inner}; checkUser(1); }}",
+            f"{{ {middle}; assertEquals(1, 2); }}",
+            f"assertThrows(Exception.class, () -> {{ {inner}; assertEquals(1, 2); }})",
+        ):
+            with pytest.raises(AssertionError):
+                exec(self._expected_exception(java_code), names)
+
+    def test_expected_exception_keeps_a_variable_of_the_test(self) -> None:
+        """Test that the error is not stored in a name that the code uses."""
+        service = Mock()
+        service.run.side_effect = lambda value: value.fail()
+        code = self._expected_exception("service.run(raised)")
+
+        with pytest.raises(pytest.fail.Exception):
+            exec(code, {"pytest": pytest, "service": service, "raised": Mock()})
+
+    def test_expected_exception_of_a_python_name(self) -> None:
+        """Test names whose error in Python is no NameError."""
         self.assert_unconverted(
-            "assertThrows(Exception.class, () -> assertEquals(1, x))",
-            "assertThrows(Exception.class, () -> assertEquals(x, 1, y, z))",
-            "assertThrows(Exception.class, () -> assertCustom(x))",
+            "assertThrows(Exception.class, () -> list.get(5))",
+            "assertThrows(Exception.class, () -> format(null))",
+            "assertThrows(Exception.class, () -> super.run())",
+            "assertThrows(Exception.class, () -> self.run())",
+            "assertThrows(Exception.class, () -> svc.run(List.of(1)))",
+            "assertThrows(Exception.class, () -> svc.run(Map.of(1, 2)))",
+            "assertThrows(Exception.class, () -> svc.run(Set.of()))",
+            "assertThrows(Exception.class, List::of)",
+            "assertThrows(Exception.class, () -> raised.run())",
+            "assertThrows(Exception.class, list::clear)",
+            "assertThrows(Exception.class, this::run)",
         )
         self.assert_converted(
             (
-                'assertThrows(Exception.class, () -> run("assert x"))',
-                'with pytest.raises(Exception):\n    run("assert x")',
+                "assertThrows(IOException.class, () -> list.get(5))",
+                "with pytest.raises(IOException):\n    list.get(5)",
             )
         )
 
@@ -528,7 +668,8 @@ class TestAssertionConverter:
         self.assert_converted(
             (
                 "assertThrows(Exception.class, Foo::new)",
-                "with pytest.raises(Exception):\n    Foo()",
+                "with pytest.raises(Exception) as raised:\n    Foo()\n"
+                f"{self._ERROR_CHECK}",
             ),
             ("assertDoesNotThrow(executable)", "executable()"),
             ("assertDoesNotThrow(() -> { a(); return b(); })", "a()\nb()"),
