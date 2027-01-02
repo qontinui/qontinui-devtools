@@ -445,6 +445,9 @@ Licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-
 # Profile action execution
 qontinui-devtools profile action script.py --output profile.json
 
+# Also draw a flame graph of where the time within the actions goes
+qontinui-devtools profile action script.py --flame-graph actions.svg
+
 # Trace events
 qontinui-devtools trace events script.py --output events.json --html timeline.html
 qontinui-devtools trace report events.json

@@ -453,7 +453,9 @@ qontinui-devtools profile action script.py --flame-graph actions.svg
 `--flame-graph` samples the thread of each action while the action runs. Each stack
 starts with the type of the action, followed by the function that holds the `with`
 statement and what it calls. A name that ends in `.json` gives a file for
-[speedscope](https://www.speedscope.app/) instead of an SVG.
+[speedscope](https://www.speedscope.app/) instead of an SVG. The command also prints the
+five call paths that took the most time: the type of the action and the innermost three
+calls.
 
 - The width of a box is time, not a number of samples. An action within another action is
   drawn once, as part of the outer one.

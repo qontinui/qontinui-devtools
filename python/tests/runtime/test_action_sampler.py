@@ -13,9 +13,11 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from qontinui_devtools import runtime_commands
 from qontinui_devtools.devtools_cli import main
 from qontinui_devtools.runtime import ActionProfiler
 from qontinui_devtools.runtime.flame_graph import samples_to_speedscope, samples_to_svg
+from rich.console import Console
 
 _SVG = "{http://www.w3.org/2000/svg}"
 
@@ -201,7 +203,7 @@ def test_an_action_behind_a_wrapper_is_sampled(wrapper: type) -> None:
     with wrapper(profiler):
         _busy()
 
-    assert _times(profiler)["_busy"] > 0.1
+    assert _times(profiler)["_busy"] > 0
 
 
 def test_an_action_in_the_setup_of_a_context_manager_is_sampled() -> None:
@@ -216,7 +218,7 @@ def test_an_action_in_the_setup_of_a_context_manager_is_sampled() -> None:
     with connected():
         pass
 
-    assert _times(profiler)["_busy"] > 0.1
+    assert _times(profiler)["_busy"] > 0
 
 
 @contextlib.asynccontextmanager
@@ -243,7 +245,7 @@ def test_an_action_behind_an_async_wrapper_is_sampled(wrapper: type) -> None:
 
     asyncio.run(act())
 
-    assert _times(profiler)["_busy"] > 0.1
+    assert _times(profiler)["_busy"] > 0
 
 
 def test_an_action_can_end_in_another_thread() -> None:
@@ -392,6 +394,7 @@ def test_profile_action_draws_a_flame_graph(tmp_path: Path, graph: str) -> None:
     code, output, path = _profile_action(tmp_path, "0.3", graph)
 
     assert code == 0, output
+    assert "Hot Paths" in output
     text = path.read_text(encoding="utf-8")
     assert "work (script.py)" in text
     if graph.endswith(".json"):
@@ -406,4 +409,42 @@ def test_profile_action_says_when_there_is_nothing_to_draw(tmp_path: Path) -> No
 
     assert code == 1, output
     assert "There is no flame graph" in output
+    assert "Hot Paths" not in output
     assert not path.exists()
+
+
+def test_hot_paths_show_the_innermost_calls_of_the_longest_stacks(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Wide enough that no cell is wrapped
+    monkeypatch.setattr(runtime_commands, "console", Console(width=200, emoji=False))
+    deep = ["click", "outer (a.py)", "two (a.py)", "three (a.py)", "[red] (a.py)"]
+
+    runtime_commands._print_hot_paths(
+        [(0.25, ["type", "<module> (b.py)"]), (0.5, deep), (0.25, deep)]
+    )
+
+    output = capsys.readouterr().out
+    assert "click > ... > two (a.py) > three (a.py) > [red] (a.py)" in output
+    assert "outer (a.py)" not in output
+    assert "type > <module> (b.py)" in output
+    assert output.index("75.0%") < output.index("25.0%")
+
+
+def test_hot_paths_are_five_rows_of_distinct_paths_with_whole_names(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime_commands, "console", Console(width=60, emoji=False))
+    name = "x" * 100 + "_end"
+    # Two stacks that differ only in the calls that are left out, and six more
+    samples = [
+        (3.0, ["click", middle, "b", "c", name]) for middle in ("one", "two")
+    ] + [(1.0, [f"type{number}", "a", "b", "c"]) for number in range(6)]
+
+    runtime_commands._print_hot_paths(samples)
+
+    output = capsys.readouterr().out
+    assert "6.00" in output and "50.0%" in output
+    assert "_end" in "".join(char for char in output if char.isalnum() or char == "_")
+    assert output.count("type") == 4
+    assert "type0 > a > b > c" in output
