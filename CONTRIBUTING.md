@@ -618,7 +618,7 @@ What actually happened.
 ## Environment
 
 - OS: [e.g., Ubuntu 22.04]
-- Python version: [e.g., 3.11.2]
+- Python version: [e.g., 3.12.2]
 - DevTools version: [e.g., 0.1.0]
 - Installation method: [pip/poetry/source]
 

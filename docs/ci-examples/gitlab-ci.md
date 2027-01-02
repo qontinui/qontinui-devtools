@@ -13,7 +13,7 @@ stages:
 
 code-quality:
   stage: analyze
-  image: python:3.11
+  image: python:3.12
   script:
     - pip install qontinui-devtools
     - qontinui-devtools analyze . --output report.html
@@ -34,7 +34,7 @@ stages:
 
 circular-dependencies:
   stage: analyze
-  image: python:3.11
+  image: python:3.12
   script:
     - pip install qontinui-devtools
     - qontinui-devtools import-cmd check . --output circular-deps.json --format json
@@ -45,7 +45,7 @@ circular-dependencies:
 
 god-classes:
   stage: analyze
-  image: python:3.11
+  image: python:3.12
   script:
     - pip install qontinui-devtools
     - qontinui-devtools architecture god-classes . --output god-classes.json --format json
@@ -56,7 +56,7 @@ god-classes:
 
 race-conditions:
   stage: analyze
-  image: python:3.11
+  image: python:3.12
   script:
     - pip install qontinui-devtools
     - qontinui-devtools concurrency check . --output race-conditions.json --format json
@@ -67,7 +67,7 @@ race-conditions:
 
 quality-gates:
   stage: report
-  image: python:3.11
+  image: python:3.12
   dependencies:
     - circular-dependencies
     - god-classes
@@ -89,7 +89,7 @@ Integrate with GitLab's Code Quality widget:
 ```yaml
 code-quality:
   stage: analyze
-  image: python:3.11
+  image: python:3.12
   script:
     - pip install qontinui-devtools
     - qontinui-devtools analyze . --output report.json --format json
@@ -133,7 +133,7 @@ with open(output_file, 'w') as f:
 ```yaml
 mr-comment:
   stage: report
-  image: python:3.11
+  image: python:3.12
   only:
     - merge_requests
   script:
@@ -159,7 +159,7 @@ mr-comment:
 ```yaml
 weekly-analysis:
   stage: analyze
-  image: python:3.11
+  image: python:3.12
   only:
     - schedules
   script:
@@ -177,7 +177,7 @@ Create reusable templates:
 
 ```yaml
 .qontinui-setup:
-  image: python:3.11
+  image: python:3.12
   before_script:
     - pip install --upgrade pip
     - pip install qontinui-devtools

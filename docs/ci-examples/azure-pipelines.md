@@ -26,7 +26,7 @@ pool:
   vmImage: 'ubuntu-latest'
 
 variables:
-  pythonVersion: '3.11'
+  pythonVersion: '3.12'
   outputDir: 'analysis-results'
 
 stages:
@@ -122,7 +122,7 @@ stages:
         steps:
           - task: UsePythonVersion@0
             inputs:
-              versionSpec: '3.11'
+              versionSpec: '3.12'
           - script: pip install qontinui-devtools
           - script: qontinui-devtools import-cmd check . --output circular-deps.json --format json
           - publish: circular-deps.json
@@ -133,7 +133,7 @@ stages:
         steps:
           - task: UsePythonVersion@0
             inputs:
-              versionSpec: '3.11'
+              versionSpec: '3.12'
           - script: pip install qontinui-devtools
           - script: qontinui-devtools architecture god-classes . --output god-classes.json --format json
           - publish: god-classes.json
@@ -144,7 +144,7 @@ stages:
         steps:
           - task: UsePythonVersion@0
             inputs:
-              versionSpec: '3.11'
+              versionSpec: '3.12'
           - script: pip install qontinui-devtools
           - script: qontinui-devtools concurrency check . --output race-conditions.json --format json
           - publish: race-conditions.json
@@ -159,7 +159,7 @@ stages:
         steps:
           - task: UsePythonVersion@0
             inputs:
-              versionSpec: '3.11'
+              versionSpec: '3.12'
           - script: pip install qontinui-devtools
           - download: current
             artifact: circular-deps
@@ -242,7 +242,7 @@ steps:
   - task: UsePythonVersion@0
     displayName: 'Set up Python'
     inputs:
-      versionSpec: '3.11'
+      versionSpec: '3.12'
 
   - script: |
       python -m pip install --upgrade pip
@@ -337,7 +337,7 @@ jobs:
 ```yaml
 - task: UsePythonVersion@0
   inputs:
-    versionSpec: '3.11'
+    versionSpec: '3.12'
     addToPath: true
     architecture: 'x64'
 ```

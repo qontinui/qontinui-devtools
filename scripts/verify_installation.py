@@ -148,7 +148,7 @@ def verify_installation() -> bool:
         print("Common fixes:")
         print("  1. Reinstall: poetry install")
         print("  2. Update dependencies: poetry update")
-        print("  3. Check Python version: python --version (requires 3.11+)")
+        print("  3. Check Python version: python --version (requires 3.12+)")
     print("=" * 70)
 
     return all_passed

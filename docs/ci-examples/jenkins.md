@@ -212,7 +212,7 @@ pipeline {
 pipeline {
     agent {
         docker {
-            image 'python:3.11'
+            image 'python:3.12'
             args '-v $PWD:/workspace -w /workspace'
         }
     }
@@ -298,7 +298,7 @@ stage('Setup Python') {
 ```groovy
 agent {
     docker {
-        image 'python:3.11'
+        image 'python:3.12'
         args '--user root'
     }
 }

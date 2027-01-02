@@ -10,7 +10,7 @@ Create `.travis.yml` in your repository root:
 language: python
 
 python:
-  - "3.11"
+  - "3.12"
 
 cache:
   directories:
@@ -60,14 +60,12 @@ Test with multiple Python versions:
 language: python
 
 python:
-  - "3.8"
-  - "3.9"
-  - "3.10"
-  - "3.11"
+  - "3.12"
+  - "3.13"
 
 jobs:
   include:
-    - python: "3.11"
+    - python: "3.12"
       env: QUALITY_GATES=true
 
 script:
@@ -129,7 +127,7 @@ services:
   - docker
 
 script:
-  - docker run -v $(pwd):/workspace -w /workspace python:3.11 bash -c "pip install qontinui-devtools && qontinui-devtools analyze ."
+  - docker run -v $(pwd):/workspace -w /workspace python:3.12 bash -c "pip install qontinui-devtools && qontinui-devtools analyze ."
 ```
 
 ## Notifications
@@ -240,7 +238,7 @@ before_install:
 
 ```yaml
 python:
-  - "3.11"
+  - "3.12"
 
 before_install:
   - python --version

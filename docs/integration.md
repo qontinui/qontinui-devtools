@@ -43,7 +43,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install dependencies
         run: |
@@ -86,7 +86,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install DevTools
         run: pip install qontinui-devtools
@@ -113,7 +113,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install DevTools
         run: pip install qontinui-devtools
@@ -140,7 +140,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install dependencies
         run: |
@@ -223,7 +223,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install DevTools
         run: pip install qontinui-devtools
@@ -551,7 +551,7 @@ orbs:
 jobs:
   analyze:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     steps:
       - checkout
 
@@ -642,7 +642,7 @@ pool:
   vmImage: 'ubuntu-latest'
 
 variables:
-  python.version: '3.11'
+  python.version: '3.12'
 
 stages:
   - stage: Analysis
@@ -878,7 +878,7 @@ Create `.vscode/launch.json` for debugging:
 ### Dockerfile for CI
 
 ```dockerfile
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 # Install DevTools
 RUN pip install --no-cache-dir qontinui-devtools
@@ -910,7 +910,7 @@ services:
         --format html
 
   import-check:
-    image: python:3.11-slim
+    image: python:3.12-slim
     volumes:
       - ./src:/workspace/src
     command: >
@@ -918,7 +918,7 @@ services:
              qontinui-devtools import check /workspace/src --strict"
 
   concurrency-check:
-    image: python:3.11-slim
+    image: python:3.12-slim
     volumes:
       - ./src:/workspace/src
     command: >

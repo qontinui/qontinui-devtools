@@ -4,7 +4,7 @@ Complete step-by-step instructions for setting up qontinui-devtools in your CI/C
 
 ## Prerequisites
 
-- Python 3.8 or higher
+- Python 3.12 or higher
 - Git repository with Python code
 - CI/CD platform account (GitHub, GitLab, Jenkins, etc.)
 
@@ -465,10 +465,10 @@ Run analysis for different environments:
 ```yaml
 matrix:
   include:
-    - python: "3.8"
-      env: PYTHON_38
-    - python: "3.11"
-      env: PYTHON_311
+    - python: "3.12"
+      env: PYTHON_312
+    - python: "3.13"
+      env: PYTHON_313
 ```
 
 ### Custom Reports

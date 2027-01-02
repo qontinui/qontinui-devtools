@@ -569,9 +569,12 @@ rm -rf .mypy_cache
 
 ```bash
 # Solution: Update lock file
-poetry lock --no-update
+poetry lock
 poetry install
 ```
+
+`poetry lock` skips releases published in the last 14 days. `poetry.toml` explains
+how to exempt a package for a newer security fix.
 
 ## Getting Help
 

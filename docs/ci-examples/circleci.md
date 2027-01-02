@@ -15,7 +15,7 @@ orbs:
 jobs:
   code-quality:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     resource_class: medium
 
     steps:
@@ -105,7 +105,7 @@ version: 2.1
 jobs:
   circular-deps:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     steps:
       - checkout
       - run: pip install qontinui-devtools
@@ -117,7 +117,7 @@ jobs:
 
   god-classes:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     steps:
       - checkout
       - run: pip install qontinui-devtools
@@ -129,7 +129,7 @@ jobs:
 
   race-conditions:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     steps:
       - checkout
       - run: pip install qontinui-devtools
@@ -141,7 +141,7 @@ jobs:
 
   quality-gates:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     steps:
       - checkout
       - attach_workspace:
@@ -241,7 +241,7 @@ workflows:
 jobs:
   code-quality:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     environment:
       QONTINUI_OUTPUT_DIR: analysis-results
       QONTINUI_MAX_CIRCULAR: 0
@@ -272,7 +272,7 @@ jobs:
 jobs:
   code-quality:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     resource_class: large  # Faster execution
 ```
 
@@ -293,7 +293,7 @@ jobs:
   code-quality:
     resource_class: large
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
 ```
 
 ### Issue: Build timeout
@@ -302,7 +302,7 @@ jobs:
 jobs:
   code-quality:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     steps:
       - run:
           name: Run analysis
