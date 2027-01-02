@@ -375,7 +375,8 @@ qontinui-devtools profile cpu script.py --duration 30 --output profile.svg
 qontinui-devtools profile cpu pid:1234 --output profile.svg
 ```
 
-A script needs py-spy 0.4 or newer, because older versions cannot read Python 3.12.
+This package installs a py-spy that can read the supported versions of Python. If another
+one is found on `PATH` instead, it must be version 0.4 or newer.
 
 Profiling a running process needs the permission to trace it. On Linux, run the command
 as root, or set `kernel.yama.ptrace_scope` to 0 for your own processes. A script needs no

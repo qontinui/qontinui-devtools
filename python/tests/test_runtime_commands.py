@@ -6,8 +6,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Callable
-from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -378,14 +378,27 @@ count_the_receipts()
 def test_profile_cpu_of_a_script(run: Run, tmp_path: Path) -> None:
     (tmp_path / "app.py").write_text(BURN)
     code, printed = run("profile", "cpu", "app.py", "--output", "profile.svg")
-    if version("py-spy").startswith("0.3."):
-        # This py-spy is older than every Python that this package supports
-        assert code == 1
-        assert "need py-spy 0.4 or newer" in printed
-        assert not (tmp_path / "profile.svg").exists()
-    else:
-        assert code == 0, printed
-        assert "count_the_receipts" in (tmp_path / "profile.svg").read_text()
+    assert code == 0, printed
+    assert "count_the_receipts" in (tmp_path / "profile.svg").read_text()
+
+
+def test_profile_cpu_with_an_old_py_spy_on_the_path(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "app.py").write_text("print('ran')\n")
+    old = tmp_path / "bin" / "py-spy"
+    old.parent.mkdir()
+    old.write_text("#!/bin/sh\necho 'py-spy 0.2.2'\n")
+    old.chmod(0o755)
+    # The environment of this package has none, so the one on PATH is used
+    monkeypatch.setattr(sysconfig, "get_path", lambda _name: str(tmp_path))
+    monkeypatch.setenv("PATH", str(old.parent), prepend=os.pathsep)
+    code, printed = run("profile", "cpu", "app.py", "--output", "profile.svg")
+    assert code == 1
+    assert "py-spy 0.2.2 cannot profile a script" in printed
+    assert "need py-spy 0.4 or newer" in printed
+    assert "\nran" not in printed
+    assert not (tmp_path / "profile.svg").exists()
 
 
 # Starts a script and writes a graph as py-spy does, without the sampling. It succeeds

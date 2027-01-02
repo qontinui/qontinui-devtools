@@ -175,7 +175,7 @@ def _find_py_spy() -> str:
     places = [sysconfig.get_path("scripts"), os.environ.get("PATH", os.defpath)]
     py_spy = shutil.which("py-spy", path=os.pathsep.join(places))
     if py_spy is None:
-        _fail("py-spy is not installed. Install it with: pip install py-spy")
+        _fail("py-spy is not installed. Install it with: pip install 'py-spy>=0.4'")
     return py_spy
 
 
@@ -218,8 +218,8 @@ def profile_cpu(
 def _check_py_spy_version(py_spy: str) -> None:
     """Refuse a py-spy that cannot read the Python that will run the script.
 
-    Its own error depends on when the script ends, and can claim that the process is
-    not running.
+    The one this package installs can, but another one may be found on PATH. The error of
+    an old one depends on when the script ends, and can claim that no process is running.
     """
     try:
         answer = subprocess.run([py_spy, "--version"], capture_output=True, text=True)
