@@ -1,6 +1,4 @@
 """
-from typing import Any, Any
-
 Comprehensive security analyzer for Python code.
 
 This module provides static analysis capabilities to detect common security
@@ -57,6 +55,15 @@ WEAK_CIPHER_CALLS = {
     f"cryptography.hazmat.{package}.ciphers.algorithms.{name}": cipher
     for package in ("primitives", "decrepit")
     for name, cipher in CRYPTOGRAPHY_NAMES.items()
+}
+# Constructors of the weak hashes outside hashlib
+WEAK_HASH_CALLS = {
+    f"{package}.Hash.{algo.upper()}.new": algo
+    for package in ("Crypto", "Cryptodome")
+    for algo in ("md5", "sha1")
+} | {
+    f"cryptography.hazmat.primitives.hashes.{algo.upper()}": algo
+    for algo in ("md5", "sha1")
 }
 # The same names as strings, except two ordinary words and "rc2", which more often
 # names a release candidate
@@ -618,13 +625,18 @@ class SecurityAnalyzer:
                 func_names = self._resolve_func_names(node.func, aliases)
                 func_name = " ".join(func_names).lower()
 
+                # A parameter or local variable is not the import of the same name
+                is_local = not local_names.isdisjoint(
+                    id(part) for part in ast.walk(node.func)
+                )
+
                 # Check for constructors of weak ciphers
                 ciphers = {
                     WEAK_CIPHER_CALLS[name]
                     for name in func_names
                     if name in WEAK_CIPHER_CALLS
                 }
-                if local_names.isdisjoint(id(part) for part in ast.walk(node.func)):
+                if not is_local:
                     for cipher in sorted(ciphers):
                         severity, reason = WEAK_CIPHERS[cipher]
                         self._add_vulnerability(
@@ -639,8 +651,17 @@ class SecurityAnalyzer:
                         )
 
                 # Check for weak hash algorithms
+                constructed = set()
+                if not is_local:
+                    constructed = {
+                        WEAK_HASH_CALLS[name]
+                        for name in func_names
+                        if name in WEAK_HASH_CALLS
+                    }
                 for weak_algo, (algo_name, cwe) in self.WEAK_HASHES.items():
-                    if weak_algo in func_name and "hashlib" in func_name:
+                    if weak_algo in constructed or (
+                        weak_algo in func_name and "hashlib" in func_name
+                    ):
                         self._add_vulnerability(
                             VulnerabilityType.WEAK_CRYPTO,
                             Severity.MEDIUM,
@@ -904,6 +925,7 @@ class SecurityAnalyzer:
             known = {
                 *self.XML_PARSERS,
                 *WEAK_CIPHER_CALLS,
+                *WEAK_HASH_CALLS,
                 *(f"hashlib.{algo}" for algo in self.WEAK_HASHES),
             }
             starred = {f"{module}.{name}" for module in aliases.get("*", ())}

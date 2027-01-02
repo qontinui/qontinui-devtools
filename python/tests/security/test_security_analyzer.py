@@ -568,6 +568,55 @@ def hash_data(data):
 
 
 @pytest.mark.parametrize(
+    ("code", "algorithm"),
+    [
+        ("from Crypto.Hash import MD5\n\nMD5.new(data)\n", "MD5"),
+        ("from Cryptodome.Hash import SHA1 as S\n\nS.new(data)\n", "SHA1"),
+        ("from Crypto.Hash import *\n\nMD5.new(data)\n", "MD5"),
+        (
+            "from cryptography.hazmat.primitives import hashes\n\nhashes.SHA1()\n",
+            "SHA1",
+        ),
+        ("from cryptography.hazmat.primitives.hashes import MD5\n\nMD5()\n", "MD5"),
+    ],
+)
+def test_weak_hash_outside_hashlib(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str, algorithm: str
+) -> None:
+    """Test that a weak hash of another package is reported."""
+    file_path = temp_dir / "weak_hash.py"
+    file_path.write_text(code)
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [(v.description, v.severity, v.cwe_id) for v in vulns] == [
+        (
+            f"Use of weak cryptographic algorithm: {algorithm}",
+            Severity.MEDIUM,
+            "CWE-328",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from Crypto.Hash import SHA256\n\nSHA256.new(data)\n",
+        "from Crypto.Hash import MD5\n\ndef digest(MD5):\n    return MD5.new()\n",
+        "MD5.new(data)\n",
+    ],
+)
+def test_other_hash_calls_are_not_reported(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that a strong hash, a parameter and an unknown name are left alone."""
+    file_path = temp_dir / "other_hash.py"
+    file_path.write_text(code)
+
+    assert analyzer.analyze_file(str(file_path)) == []
+
+
+@pytest.mark.parametrize(
     ("code", "cipher", "severity"),
     [
         ("from Crypto.Cipher import DES\n\nDES.new(key)\n", "DES", Severity.HIGH),
