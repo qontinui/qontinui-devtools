@@ -54,7 +54,7 @@ class TestExecutionIntegration:
         assert "import pytest" in python_content
         assert "class TestUserService:" in python_content
         assert "def test_shouldCreateUser(self):" in python_content
-        assert "assert expected == actual" in python_content
+        assert "assert actual == expected" in python_content
 
     def test_generate_and_save_test_file(self) -> None:
         """Test generating and saving a test file to disk."""

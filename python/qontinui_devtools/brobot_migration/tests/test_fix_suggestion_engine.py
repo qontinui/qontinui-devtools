@@ -309,6 +309,68 @@ def testMethod() -> None:
             "    assert is_valid\n"
         )
 
+    def _apply_assertion_fix(
+        self, path: Path, method: str, content: str
+    ) -> tuple[str, int]:
+        """Get the fixed content and the number of fixes reported as applied."""
+        path.write_text(content)
+        suggestion = FixSuggestion(
+            fix_type=FixType.ASSERTION_FIX,
+            complexity=FixComplexity.SIMPLE,
+            description=f"Convert {method}",
+            original_code=f"{method}(expected, actual)",
+            suggested_code="",
+            confidence=0.8,
+            additional_context={"assertion_method": method},
+        )
+        applied = self.engine.apply_simple_fixes([suggestion], path)
+        return path.read_text(), len(applied)
+
+    def test_assertion_fix_keeps_every_statement(self, tmp_path: Path) -> None:
+        """Test calls that share a line or span several lines."""
+        content, applied = self._apply_assertion_fix(
+            tmp_path / "test_migrated.py",
+            "assertEquals",
+            "def test_sum():\n"
+            "    assertEquals('é', a); assertEquals(3, 4)  # both\n"
+            "    assertEquals(\n        5,\n        add(2, 3),\n    )\n",
+        )
+
+        assert content == (
+            "def test_sum():\n"
+            "    assert a == 'é'; assert 4 == 3  # both\n"
+            "    assert add(2, 3) == 5\n"
+        )
+        assert applied == 1
+
+    def test_assertion_fix_indents_a_block(self, tmp_path: Path) -> None:
+        """Test a conversion to more than one line."""
+        content, _ = self._apply_assertion_fix(
+            tmp_path / "test_migrated.py",
+            "assertThrows",
+            "def test_load():\n    assertThrows(KeyError, load)\n",
+        )
+
+        assert content == (
+            "def test_load():\n    with pytest.raises(KeyError):\n        load()\n"
+        )
+
+    def test_assertion_fix_that_changes_nothing_is_not_applied(
+        self, tmp_path: Path
+    ) -> None:
+        """Test a call in a docstring and one that cannot be converted."""
+        original = (
+            "def test_sum():\n"
+            '    """\n    assertTrue(x)\n    """\n'
+            "    assertTrue(first, second)\n"
+        )
+
+        content, applied = self._apply_assertion_fix(
+            tmp_path / "test_migrated.py", "assertTrue", original
+        )
+
+        assert (content, applied) == (original, 0)
+
     def test_apply_simple_fixes_nonexistent_file(self) -> None:
         """Test applying fixes to a nonexistent file."""
         nonexistent_path = Path("nonexistent_file.py")

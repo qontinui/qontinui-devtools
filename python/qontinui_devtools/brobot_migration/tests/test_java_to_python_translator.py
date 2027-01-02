@@ -94,21 +94,31 @@ class TestJavaToPythonTranslator:
 
         assert python_line == "user_service.get_user_name()"
 
-    def test_basic_assertion_translation(self) -> None:
-        """Test basic assertion translation."""
-        # assertTrue
-        result = self.translator._basic_assertion_translation("assertTrue(condition)")
-        assert result == "assert(condition)"
+    def test_assertion_translation(self) -> None:
+        """Test that a converted assertion checks what the JUnit one checks."""
+        for java, python in [
+            ("assertTrue(isValid);", "assert is_valid"),
+            ("assertFalse(isValid);", "assert not is_valid"),
+            ("assertEquals(5, calc.addAll(2, 3));", "assert calc.add_all(2, 3) == 5"),
+            ("assertNull(x);", "assert x is None"),
+            ("assertNotNull(x);", "assert x is not None"),
+        ]:
+            assert self.translator._translate_java_line(java) == python
 
-        # assertFalse
-        result = self.translator._basic_assertion_translation("assertFalse(condition)")
-        assert result == "assert not(condition)"
-
-        # assertEquals
-        result = self.translator._basic_assertion_translation(
-            "assertEquals(expected, actual)"
+    def test_block_of_a_converted_assertion_stays_indented(self) -> None:
+        """Test that the code inside pytest.raises is not moved out of it."""
+        lines = self.translator._translate_test_method_full(
+            TestMethod(
+                name="testLoad",
+                body="assertThrows(IOException.class, () -> store.loadAll());",
+            )
         )
-        assert result == "assert(expected, actual)"
+
+        assert lines == [
+            "def test_load(self):",
+            "    with pytest.raises(IOException):",
+            "        store.load_all()",
+        ]
 
     def test_java_line_translation(self) -> None:
         """Test complete Java line translation."""
@@ -132,7 +142,7 @@ class TestJavaToPythonTranslator:
         expected_lines = [
             'user_name = "test"',
             "is_valid = user_service.validate_user(user_name)",
-            "assert(is_valid)",
+            "assert is_valid",
         ]
 
         assert python_lines == expected_lines
@@ -177,7 +187,7 @@ class TestJavaToPythonTranslator:
         assert "def test_user_validation(self):" in python_lines
         assert '    user_name = "test"' in python_lines
         assert "    result = user_service.validate_user(user_name)" in python_lines
-        assert "    assert(result)" in python_lines
+        assert "    assert result" in python_lines
 
     def test_test_method_with_timeout(self) -> None:
         """Test @Test method with timeout annotation."""
@@ -279,7 +289,7 @@ class TestJavaToPythonTranslator:
         assert "def set_up(self):" in python_code
         assert "def test_valid_user(self):" in python_code
         assert "user_service = UserService()" in python_code
-        assert "assert(result)" in python_code
+        assert "assert result" in python_code
 
     def test_extract_method_signature(self) -> None:
         """Test method signature extraction from Java code."""
@@ -310,3 +320,65 @@ class TestJavaToPythonTranslator:
 
         for expected_line in expected_lines:
             assert expected_line.strip() in body
+
+    def test_constructor_inside_another_expression_is_kept(self) -> None:
+        """Test that only a value that is a constructor call is rewritten."""
+        for value in [
+            'service.save(new User("a"))',
+            "cond ? new A(1) : new B(2)",
+            "new Outer(new Inner())",
+        ]:
+            assert self.translator._translate_value(value) == value
+
+    def test_collection_constructors_keep_their_argument(self) -> None:
+        """Test that a copied collection is not emptied or nested."""
+        assert self.translator._translate_value("new ArrayList(other)") == "list(other)"
+        assert self.translator._translate_value("new HashMap(other)") == "dict(other)"
+        assert self.translator._translate_value("new HashSet(other)") == "set(other)"
+
+    def _first_lines(self, annotation: str) -> list[str]:
+        return self.translator._translate_test_method_full(
+            TestMethod(name="testRun", annotations=[annotation], body="run();")
+        )[:2]
+
+    def test_timeout_literals(self) -> None:
+        """Test that the limit is the whole Java number, or visibly missing."""
+        for timeout in ("5_000", "5000L", "5000"):
+            assert self._first_lines(f"@Test(timeout = {timeout})") == [
+                "@pytest.mark.timeout(5.0)",
+                "def test_run(self):",
+            ]
+        assert self._first_lines("@Test(timeout = 5 * 1000)") == [
+            "# Not translated: @Test(timeout = 5 * 1000)",
+            "def test_run(self):",
+        ]
+
+    def test_qualified_expected_exception(self) -> None:
+        """Test that the package is dropped and the exception is not."""
+        assert self._first_lines("@Test(expected = java.io.IOException.class)") == [
+            "def test_run(self):",
+            "    with pytest.raises(IOException):",
+        ]
+
+    def test_methods_do_not_replace_each_other(self) -> None:
+        """Test that each Java method stays a Python method."""
+        code = self.translator.translate_test_file(
+            TestFile(
+                path=Path("FooTest.java"),
+                test_type=TestType.UNIT,
+                class_name="FooTest",
+                test_methods=[
+                    TestMethod(name="testFoo", body="a();"),
+                    TestMethod(name="foo", body="b();"),
+                ],
+            )
+        )
+
+        assert "def test_foo(self):" in code
+        assert "def test_foo_2(self):" in code
+
+    def test_missing_body_is_skipped(self) -> None:
+        """Test that a test without a known body does not pass."""
+        lines = self.translator._translate_test_method_full(TestMethod(name="testFoo"))
+
+        assert lines[1].startswith("    pytest.skip(")

@@ -61,14 +61,16 @@ class SuggestionFormatter:
         for fix in simple_fixes:
             try:
                 if self._can_apply_fix_safely(fix, modified_content):
-                    modified_content = self._apply_fix_to_content(fix, modified_content)
-                    applied_fixes.append(fix)
+                    fixed_content = self._apply_fix_to_content(fix, modified_content)
+                    if fixed_content != modified_content:
+                        modified_content = fixed_content
+                        applied_fixes.append(fix)
             except Exception as e:
                 # Log the error but continue with other fixes
                 fix.additional_context["application_error"] = str(e)
 
         # Write back the modified content if any fixes were applied
-        if applied_fixes and modified_content != content:
+        if applied_fixes:
             python_file_path.write_text(modified_content, encoding="utf-8")
 
         return applied_fixes

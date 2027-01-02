@@ -395,9 +395,125 @@ class TestAssertionConverter:
             result == "assert processor.calculateResult() == service.getExpectedValue()"
         )
 
-        # Complex Hamcrest matcher
+        # Nested Hamcrest matcher
         result = self.converter.convert_assertion(
             "assertThat(users, hasSize(greaterThan(0)))"
         )
-        # This would need more complex parsing, for now it falls back to basic conversion
-        assert "assert" in result
+        assert result == "assert len(users) > 0"
+
+    def assert_converted(self, *cases: tuple[str, str]) -> None:
+        for java, python in cases:
+            assert self.converter.convert_assertion(java) == python
+
+    def assert_unconverted(self, *cases: str) -> None:
+        for java in cases:
+            assert self.converter.convert_assertion(java) == java
+
+    def test_junit4_message_comes_first(self) -> None:
+        """Test that the message is not taken for the checked value."""
+        self.assert_converted(
+            ('assertTrue("msg", isOk())', 'assert isOk(), "msg"'),
+            ('assertNotNull("msg", x)', 'assert x is not None, "msg"'),
+            ('assertNotEquals("msg", a, b)', 'assert b != a, "msg"'),
+            ('assertThat("msg", x, is(3))', 'assert x == 3, "msg"'),
+        )
+
+    def test_ambiguous_arguments_stay_unconverted(self) -> None:
+        """Test that neither end is guessed to be the message."""
+        self.assert_unconverted(
+            'assertNotEquals("msg", x, "Bob")',
+            "assertTrue(first, second)",
+            'assertTrue("a".equals(s) || t == "b", second)',
+            "assertEquals(a, b, third)",
+        )
+
+    def test_string_as_the_last_value(self) -> None:
+        """Test that a string is a value while no argument is left over."""
+        self.assert_converted(
+            ('assertEquals(user.getName(), "Bob")', 'assert "Bob" == user.getName()')
+        )
+
+    def test_tolerance(self) -> None:
+        """Test that the third number is the allowed difference."""
+        self.assert_converted(
+            ("assertEquals(1.0, x, 0.01)", "assert x == pytest.approx(1.0, abs=0.01)"),
+            (
+                'assertEquals("msg", 1.0, x, 1e-3)',
+                'assert x == pytest.approx(1.0, abs=1e-3), "msg"',
+            ),
+        )
+
+    def test_operands_keep_their_precedence(self) -> None:
+        """Test that the operator added by the conversion applies to all of an operand."""
+        self.assert_converted(
+            ("assertFalse(a || b)", "assert not (a || b)"),
+            ("assertEquals(a == b, c)", "assert c == (a == b)"),
+        )
+
+    def test_split_ignores_strings_braces_and_type_arguments(self) -> None:
+        """Test that only the commas between arguments separate them."""
+        self.assert_converted(
+            ('assertEquals("a, b)", x)', 'assert x == "a, b)"'),
+            ("assertEquals(add(1, 2), 3)", "assert 3 == add(1, 2)"),
+            ("assertEquals(new int[]{1, 2}, x)", "assert x == new int[]{1, 2}"),
+            (
+                "assertEquals(new HashMap<String, Integer>(), x)",
+                "assert x == new HashMap<String, Integer>()",
+            ),
+            ('assertTrue(a < b, "b > c")', 'assert a < b, "b > c"'),
+        )
+
+    def test_only_a_whole_call_is_converted(self) -> None:
+        """Test that a JUnit name inside other code does not select a conversion."""
+        self.assert_unconverted(
+            "service.failover()",
+            "X e = assertThrows(A.class, () -> f())",
+            "assertTrue(x) || other()",
+            "assertEquals(1, 2); other()",
+        )
+        self.assert_converted(
+            (
+                "assertThrows(X.class, () -> assertTrue(y))",
+                "with pytest.raises(X):\n    assert y",
+            ),
+            (
+                "assertTimeoutPreemptively(limit, () -> load())",
+                "# @pytest.mark.timeout(limit)\nload()",
+            ),
+            ("Assertions.assertTrue(x)", "assert x"),
+        )
+
+    def test_several_assertions_on_a_line(self) -> None:
+        """Test that each assertion of a line is kept."""
+        self.assert_converted(
+            ("assertEquals(1, 2); assertTrue(x);", "assert 2 == 1\nassert x"),
+            ("assertTrue(x); // why", "assert x\n# why"),
+        )
+
+    def test_executables_are_run(self) -> None:
+        """Test that the code runs what JUnit runs, and ends where the lambda ends."""
+        self.assert_converted(
+            (
+                "assertThrows(Exception.class, Foo::new)",
+                "with pytest.raises(Exception):\n    Foo()",
+            ),
+            ("assertDoesNotThrow(executable)", "executable()"),
+            ("assertDoesNotThrow(() -> { a(); return b(); })", "a()\nb()"),
+        )
+        self.assert_unconverted(
+            "assertThrows(Exception.class, int[]::new)",
+            "assertThrows(Exception.class, () -> assertThat(x, custom(1)))",
+        )
+
+    def test_unknown_matchers_stay_unconverted(self) -> None:
+        """Test that a matcher is not compared with the value it should match."""
+        self.assert_unconverted(
+            "assertThat(x, contains(1, 2))",
+            "assertThat(x, is(everyItem(y)))",
+            "assertThat(x).isEqualTo(1).isNotNull()",
+            "assertLinesMatch(a, b)",
+        )
+        self.assert_converted(
+            ("assertThat(x, is(not(nullValue())))", "assert not (x is None)"),
+            ("assertThat(x).isEqualTo(y)", "assert x == y"),
+        )

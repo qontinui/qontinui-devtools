@@ -4,6 +4,7 @@ from typing import Any
 Unit tests for PythonTestGenerator.
 """
 
+import re
 from pathlib import Path
 
 from qontinui_devtools.brobot_migration.core.models import (
@@ -74,7 +75,7 @@ class TestPythonTestGenerator:
         """Test basic JUnit assertion translation."""
         # assertEquals
         result = self.generator.translate_assertions("assertEquals(expected, actual)")
-        assert result == "assert expected == actual"
+        assert result == "assert actual == expected"
 
         # assertTrue
         result = self.generator.translate_assertions("assertTrue(condition)")
@@ -334,7 +335,7 @@ assertEquals(expected, actual);"""
         assert "count = 5" in result
 
         # Should convert assertions
-        assert any("assert expected == actual" in line for line in result)
+        assert any("assert actual == expected" in line for line in result)
 
     def test_convert_method_body_literals(self) -> None:
         """Test that Java literals are converted, but not inside strings."""
@@ -368,3 +369,44 @@ assertEquals(expected, actual);"""
         dependency = Dependency(java_import="com.unknown.Library")
         result = self.generator._get_python_equivalent(dependency)
         assert result is None
+
+    def test_translate_assertions_splits_at_the_argument_comma(self) -> None:
+        """Test arguments that contain a comma or a parenthesis."""
+        for java, python in [
+            ('assertEquals("a, b", x)', 'assert x == "a, b"'),
+            ("assertEquals(add(1, 2), 3)", "assert 3 == add(1, 2)"),
+            ("assertNull(f(1))", "assert f(1) is None"),
+        ]:
+            assert self.generator.translate_assertions(java) == python
+
+    def test_convert_method_body_keeps_blocks_together(self) -> None:
+        """Test that each line of a conversion is a line of the body."""
+        result = self.generator._convert_method_body(
+            "assertThrows(IOException.class, () -> load(null));"
+        )
+
+        assert result == ["with pytest.raises(IOException):", "    load(None)"]
+
+    def test_methods_do_not_replace_each_other(self) -> None:
+        """Test that each Java method stays a Python method."""
+        code = self.generator.generate_python_test_file(
+            TestFile(
+                path=Path("FooTest.java"),
+                test_type=TestType.UNIT,
+                class_name="FooTest",
+                test_methods=[
+                    TestMethod(name="testFoo", body="a();"),
+                    TestMethod(name="foo", body="b();"),
+                    TestMethod(name="foo_2", body="c();"),
+                ],
+            )
+        )
+
+        names = re.findall(r"def (test_\w+)", code)
+        assert names == ["test_foo", "test_foo_3", "test_foo_2"]
+
+    def test_missing_body_is_skipped(self) -> None:
+        """Test that a test without a known body does not pass."""
+        lines = self.generator._generate_test_method(TestMethod(name="testFoo"))
+
+        assert lines[-1].startswith("    pytest.skip(")

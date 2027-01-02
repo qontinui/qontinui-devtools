@@ -7,6 +7,8 @@ from typing import Any
 
 from ..core.interfaces import TestTranslator
 from ..core.models import TestFile, TestMethod
+from ..core.unique_names import unique_names
+from .assertion_converter import AssertionConverter
 
 
 class JavaToPythonTranslator(TestTranslator):
@@ -22,6 +24,7 @@ class JavaToPythonTranslator(TestTranslator):
 
     def __init__(self) -> None:
         """Initialize the translator with mapping dictionaries."""
+        self._assertion_converter = AssertionConverter()
         self._java_to_python_types = {
             "String": "str",
             "Integer": "int",
@@ -83,8 +86,13 @@ class JavaToPythonTranslator(TestTranslator):
             python_code.append("")
 
         # Add test methods
-        for test_method in test_file.test_methods:
-            method_code = self._translate_test_method_full(test_method)
+        method_names = unique_names(
+            [self._translate_test_name(method.name) for method in test_file.test_methods]
+        )
+        for test_method, method_name in zip(
+            test_file.test_methods, method_names, strict=True
+        ):
+            method_code = self._translate_test_method_full(test_method, method_name)
             python_code.extend(method_code)
             python_code.append("")
 
@@ -134,9 +142,7 @@ class JavaToPythonTranslator(TestTranslator):
         Returns:
             Python assertion code
         """
-        # This will be implemented in the AssertionConverter
-        # For now, return basic translation
-        return self._basic_assertion_translation(assertion_code)
+        return self._assertion_converter.convert_assertion(assertion_code)
 
     def _generate_python_imports(self, test_file: TestFile) -> list[str]:
         """Generate Python import statements from Java dependencies."""
@@ -214,7 +220,13 @@ class JavaToPythonTranslator(TestTranslator):
 
         return lines
 
-    def _translate_test_method_full(self, method: TestMethod) -> list[str]:
+    def _translate_test_name(self, java_name: str) -> str:
+        """Translate the name of a Java test to one that starts with test_."""
+        return f"test_{self._camel_to_snake(java_name).removeprefix('test_')}"
+
+    def _translate_test_method_full(
+        self, method: TestMethod, method_name: str | None = None
+    ) -> list[str]:
         """Translate a complete test method including annotations."""
         lines: list[Any] = []
 
@@ -222,25 +234,26 @@ class JavaToPythonTranslator(TestTranslator):
         test_annotation = next(
             (ann for ann in method.annotations if re.match(r"@Test\b", ann)), ""
         )
-        timeout_match = re.search(r"timeout\s*=\s*(\d+)", test_annotation)
+        timeout_match = re.search(
+            r"timeout\s*=\s*(\d[\d_]*)[lL]?\s*[,)]", test_annotation
+        )
         if timeout_match:
-            timeout_s = int(timeout_match.group(1)) / 1000
+            timeout_s = int(timeout_match.group(1).replace("_", "")) / 1000
             lines.append(f"@pytest.mark.timeout({timeout_s})")
+        elif "timeout" in test_annotation:
+            lines.append(f"# Not translated: {test_annotation}")
 
-        # Convert method name to snake_case and ensure it starts with 'test_'
-        python_method_name = self._camel_to_snake(method.name)
-        if not python_method_name.startswith("test_"):
-            python_method_name = f"test_{python_method_name}"
-
-        lines.append(f"def {python_method_name}(self):")
+        lines.append(f"def {method_name or self._translate_test_name(method.name)}(self):")
 
         # Translate method body
         body_lines = self._translate_method_body(method.body)
         if not body_lines:
-            body_lines = ["pass"]
+            body_lines = ['pytest.skip("Not translated: the Java body is missing")']
 
         # @Test(expected = X.class) passes only if the body raises X
-        expected_match = re.search(r"expected\s*=\s*(\w+)\.class", test_annotation)
+        expected_match = re.search(
+            r"expected\s*=\s*(?:[a-z]\w*\.)*([\w.]+)\.class", test_annotation
+        )
         if expected_match:
             body_lines = [
                 f"with pytest.raises({expected_match.group(1)}):",
@@ -349,8 +362,7 @@ class JavaToPythonTranslator(TestTranslator):
                 continue
 
             # Translate common Java patterns
-            python_line = self._translate_java_line(line)
-            lines.append(python_line)
+            lines.extend(self._translate_java_line(line).split("\n"))
 
         # A block that holds only comments is a syntax error
         if all(line.startswith("#") for line in lines):
@@ -363,17 +375,14 @@ class JavaToPythonTranslator(TestTranslator):
         if line.startswith("//"):
             return f"#{line[2:]}"
 
-        # Remove semicolons
-        line = line.rstrip(";")
+        # The assertion names are only known before the calls are renamed
+        line = self.translate_assertions(line).rstrip(";")
 
         # Translate variable declarations
         line = self._translate_variable_declarations(line)
 
         # Translate method calls
         line = self._translate_method_calls(line)
-
-        # Translate basic assertions (more detailed translation in AssertionConverter)
-        line = self._basic_assertion_translation(line)
 
         return self._translate_names(line)
 
@@ -383,7 +392,7 @@ class JavaToPythonTranslator(TestTranslator):
 
         def replace_name(match: re.Match[str]) -> str:
             name = match.group()
-            # AssertionConverter looks for the JUnit names of the remaining assertions
+            # An assertion that was not converted stays recognizable
             if name.startswith(('"', "assert")):
                 return name
             return literals.get(name) or self._camel_to_snake(name)
@@ -449,7 +458,7 @@ class JavaToPythonTranslator(TestTranslator):
         """Translate Java constructor calls to Python."""
         # Pattern: new ClassName(args)
         new_pattern = r"new\s+(\w+)\s*\(([^)]*)\)"
-        match = re.search(new_pattern, constructor)
+        match = re.fullmatch(new_pattern, constructor)
 
         if match:
             class_name = match.group(1)
@@ -465,37 +474,9 @@ class JavaToPythonTranslator(TestTranslator):
 
             python_class = class_mapping.get(class_name, class_name)
 
-            if python_class in ["list", "dict", "set"]:
-                if not args.strip():
-                    return f"{python_class}()"
-                else:
-                    return (
-                        f"{python_class}([{args}])"
-                        if python_class == "list"
-                        else f"{python_class}()"
-                    )
-
             return f"{python_class}({args})"
 
         return constructor
-
-    def _basic_assertion_translation(self, line: str) -> str:
-        """Basic assertion translation (detailed version in AssertionConverter)."""
-        # Simple mappings for common assertions
-        assertion_mappings = {
-            "assertTrue": "assert",
-            "assertFalse": "assert not",
-            "assertEquals": "assert",
-            "assertNull": "assert",
-            "assertNotNull": "assert",
-        }
-
-        for java_assert, python_assert in assertion_mappings.items():
-            if java_assert in line:
-                # This is a simplified translation - AssertionConverter will handle details
-                return line.replace(java_assert, python_assert)
-
-        return line
 
     def _camel_to_snake(self, name: str) -> str:
         """Convert camelCase to snake_case."""

@@ -2,8 +2,8 @@
 Assertion fix suggestion strategies for JUnit to pytest migration.
 """
 
+import ast
 import re
-import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -72,13 +72,41 @@ class AssertionSuggestionStrategy:
         # Each call keeps its own arguments; the suggestion's are only an example
         assertion_method = fix.additional_context.get("assertion_method", "")
         if assertion_method:
-            return re.sub(
-                rf"^([ \t]*)({assertion_method}\(.*\);?)[ \t]*$",
-                lambda match: textwrap.indent(
-                    self._converter.convert_assertion(match.group(2)), match.group(1)
-                ),
-                content,
-                flags=re.MULTILINE,
-            )
+            return self._convert_calls(assertion_method, content)
 
         return content.replace(fix.original_code, fix.suggested_code)
+
+    def _convert_calls(self, assertion_method: str, content: str) -> str:
+        """Convert each statement that is a call of the JUnit method."""
+        calls = [
+            node
+            for node in ast.walk(ast.parse(content))
+            if isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == assertion_method
+        ]
+        # ast counts the columns in UTF-8 bytes
+        lines = content.encode().split(b"\n")
+
+        for call in sorted(
+            calls, key=lambda node: (node.lineno, node.col_offset), reverse=True
+        ):
+            first, last = call.lineno - 1, (call.end_lineno or call.lineno) - 1
+            before, after = lines[first][: call.col_offset], lines[last][call.end_col_offset :]
+            if first == last:
+                source = lines[first][call.col_offset : call.end_col_offset].decode()
+            else:
+                source = ast.unparse(call)
+
+            converted = self._converter.convert_assertion(source)
+            if converted == source:
+                continue
+            if "\n" in converted:
+                # A with statement cannot share its line with other statements
+                if before.strip() or after.strip().strip(b";"):
+                    continue
+                converted = converted.replace("\n", f"\n{before.decode()}")
+            lines[first : last + 1] = [before + converted.encode() + after]
+
+        return b"\n".join(lines).decode()

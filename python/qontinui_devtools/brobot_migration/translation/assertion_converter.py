@@ -3,84 +3,124 @@ Assertion converter for mapping JUnit assertions to pytest assertions.
 """
 
 import re
+import textwrap
+from collections.abc import Callable
 from typing import Any
+
+STRING_LITERAL = r'"""(?:\\.|[^\\])*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\''
+_GENERIC = r"(?<=\w)<[\w\s,.?<>\[\]]*>(?=\s*[({\[.:])|(?<=\.)<[\w\s,.?<>\[\]]*>"
+_TOKEN = re.compile(f"{STRING_LITERAL}|{_GENERIC}|.", re.DOTALL)
+_CALL = re.compile(
+    r"(?:(?:\w+\.)*(?:Assert|Assertions|MatcherAssert|Matchers|CoreMatchers)\.)?"
+    r"(\w+)\s*\("
+)
+_NUMBER = r"[\d.][\d_.]*(?:[eE][+-]?\d+)?[dDfF]?"
+# What binds weaker than, or as weak as, the comparison an operand is put into
+_WEAK_OPERATOR = r"&&|\|\||[=!<>]=|[<>?]|->|\b(?:instanceof|and|or|not|in|is|if|lambda)\b"
+
+# JUnit method: number of arguments without a message, and the condition it checks
+_CONDITIONS = {
+    "assertTrue": (1, "{0}"),
+    "assertFalse": (1, "not {0}"),
+    "assertNull": (1, "{0} is None"),
+    "assertNotNull": (1, "{0} is not None"),
+    "assertEquals": (2, "{1} == {0}"),
+    "assertNotEquals": (2, "{1} != {0}"),
+    "assertSame": (2, "{1} is {0}"),
+    "assertNotSame": (2, "{1} is not {0}"),
+    "assertArrayEquals": (2, "list({1}) == list({0})"),
+    "assertIterableEquals": (2, "list({1}) == list({0})"),
+}
+_ARITY = {
+    **{name: arity for name, (arity, _) in _CONDITIONS.items()},
+    "assertThat": 2,
+    "assertThrows": 2,
+    "assertDoesNotThrow": 1,
+    "assertTimeout": 2,
+    "assertTimeoutPreemptively": 2,
+}
+_TAKES_DELTA = {"assertEquals", "assertNotEquals", "assertArrayEquals"}
+_STANDARD_ASSERTIONS = {*_ARITY, "assertLinesMatch", "fail"}
+
+# Hamcrest matcher: the condition on {0}, the actual value, and {1}, its argument
+_MATCHERS = {
+    "nullValue": "{0} is None",
+    "notNullValue": "{0} is not None",
+    "empty": "len({0}) == 0",
+    "equalTo": "{0} == {1}",
+    "containsString": "{1} in {0}",
+    "startsWith": "{0}.startswith({1})",
+    "endsWith": "{0}.endswith({1})",
+    "greaterThan": "{0} > {1}",
+    "lessThan": "{0} < {1}",
+    "greaterThanOrEqualTo": "{0} >= {1}",
+    "lessThanOrEqualTo": "{0} <= {1}",
+}
+
+
+def split_top_level(code: str, separator: str) -> tuple[list[str], str | None]:
+    """
+    Split code at the separators outside strings, brackets and type arguments.
+
+    Stops at a bracket that closes more than was opened, and returns what follows
+    it, or None if there is no such bracket.
+    """
+    parts = [""]
+    rest = None
+    depth = 0
+    for match in _TOKEN.finditer(code):
+        token = match.group()
+        if token in {")", "]", "}"}:
+            if depth == 0:
+                rest = code[match.end() :].strip()
+                break
+            depth -= 1
+        elif token in {"(", "[", "{"}:
+            depth += 1
+        if token == separator and depth == 0:
+            parts.append("")
+        else:
+            parts[-1] += token
+
+    return [part.strip() for part in parts if part.strip()], rest
 
 
 class AssertionConverter:
     """
     Converts JUnit assertions to pytest assertions.
 
-    Handles common assertion patterns including:
-    - Basic assertions (assertTrue, assertFalse, assertEquals, etc.)
-    - Custom assertion methods and error messages
-    - Complex assertion patterns with multiple parameters
+    An assertion whose meaning is not certain is returned unconverted: its JUnit name
+    then fails the test, where a guess could pass.
     """
 
     def __init__(self) -> None:
-        """Initialize the assertion converter with mapping dictionaries."""
-        self._basic_assertion_mappings = {
-            "assertTrue": self._convert_assert_true,
-            "assertFalse": self._convert_assert_false,
-            "assertEquals": self._convert_assert_equals,
-            "assertNotEquals": self._convert_assert_not_equals,
-            "assertNull": self._convert_assert_null,
-            "assertNotNull": self._convert_assert_not_null,
-            "assertSame": self._convert_assert_same,
-            "assertNotSame": self._convert_assert_not_same,
-            "assertThat": self._convert_assert_that,
+        """Initialize the assertion converter."""
+        self._statement_converters: dict[str, Callable[[list[str]], str | None]] = {
             "assertThrows": self._convert_assert_throws,
             "assertDoesNotThrow": self._convert_assert_does_not_throw,
-            "assertArrayEquals": self._convert_assert_array_equals,
-            "assertIterableEquals": self._convert_assert_iterable_equals,
-            "assertLinesMatch": self._convert_assert_lines_match,
             "assertTimeout": self._convert_assert_timeout,
-            "assertTimeoutPreemptively": self._convert_assert_timeout_preemptively,
-            "fail": self._convert_fail,
-        }
-
-        # Hamcrest matchers commonly used with assertThat
-        self._hamcrest_matchers = {
-            "is": "is",
-            "equalTo": "==",
-            "not": "not",
-            "nullValue": "is None",
-            "notNullValue": "is not None",
-            "instanceOf": "isinstance",
-            "hasSize": "len",
-            "empty": "len({}) == 0",
-            "contains": "in",
-            "containsString": "in",
-            "startsWith": "startswith",
-            "endsWith": "endswith",
-            "greaterThan": ">",
-            "lessThan": "<",
-            "greaterThanOrEqualTo": ">=",
-            "lessThanOrEqualTo": "<=",
+            "assertTimeoutPreemptively": self._convert_assert_timeout,
         }
 
     def convert_assertion(self, assertion_line: str) -> str:
         """
-        Convert a JUnit assertion to pytest assertion.
+        Convert the JUnit assertions of a line to pytest assertions.
 
         Args:
             assertion_line: Java assertion code line
 
         Returns:
-            Python assertion code
+            Python assertion code, or the line itself if any part of it is not an
+            assertion that can be converted
         """
-        assertion_line = assertion_line.strip()
-
-        # Remove semicolon if present
-        if assertion_line.endswith(";"):
-            assertion_line = assertion_line[:-1]
-
-        # Find the assertion method
-        for junit_method, converter_func in self._basic_assertion_mappings.items():
-            if junit_method in assertion_line:
-                return converter_func(assertion_line)
-
-        # If no specific assertion found, return as-is
-        return assertion_line
+        code = assertion_line.strip().removesuffix(";")
+        converted = [
+            self._convert_call(statement)
+            for statement in split_top_level(code, ";")[0]
+        ]
+        if None in converted:
+            return code
+        return "\n".join(line for line in converted if line)
 
     def convert_multiple_assertions(self, assertion_lines: list[str]) -> list[str]:
         """
@@ -93,6 +133,51 @@ class AssertionConverter:
             List of Python assertion lines
         """
         return [self.convert_assertion(line) for line in assertion_lines]
+
+    def _convert_call(self, code: str) -> str | None:
+        """Convert one JUnit assertion call; None if that is not certain to be right."""
+        if code.startswith("//"):
+            return f"#{code[2:]}"
+
+        call = self._parse_call(code)
+        if call is None:
+            return None
+
+        name, arguments, rest = call
+        if name == "assertThat" and len(arguments) == 1:
+            return self._convert_assertj(arguments[0], rest)
+        if rest:
+            return None
+        if name == "fail":
+            return f"pytest.fail({''.join(arguments)})" if len(arguments) < 2 else None
+
+        params, message = self._separate_message(name, arguments)
+        if name in self._statement_converters:
+            if len(params) != _ARITY[name]:
+                return None
+            return self._statement_converters[name](params)
+
+        if name == "assertThat":
+            condition = self._convert_assert_that(params)
+        elif name in _CONDITIONS:
+            condition = self._convert_condition(name, params)
+        else:
+            return None
+
+        if condition is None:
+            return None
+        return f"assert {condition}, {message}" if message else f"assert {condition}"
+
+    def _parse_call(self, code: str) -> tuple[str, list[str], str] | None:
+        """Split a call into its name, its arguments and the code after it."""
+        match = _CALL.match(code)
+        if not match:
+            return None
+
+        arguments, rest = split_top_level(code[match.end() :], ",")
+        if rest is None:
+            return None
+        return match.group(1), arguments, rest
 
     def _extract_assertion_params(
         self, assertion_line: str, method_name: str
@@ -107,432 +192,179 @@ class AssertionConverter:
         Returns:
             Tuple of (parameters, optional_message)
         """
-        # Find the method call pattern - need to handle nested parentheses properly
-        start_idx = assertion_line.find(method_name + "(")
-        if start_idx == -1:
+        call = self._parse_call(assertion_line.strip())
+        if call is None or call[0] != method_name:
             return [], None
+        return self._separate_message(method_name, call[1])
 
-        # Find the matching closing parenthesis
-        open_paren_idx = start_idx + len(method_name)
-        paren_count = 0
-        end_idx = -1
+    def _separate_message(
+        self, method_name: str, arguments: list[str]
+    ) -> tuple[list[str], str | None]:
+        """
+        Separate the message from the other arguments.
 
-        for i in range(open_paren_idx, len(assertion_line)):
-            if assertion_line[i] == "(":
-                paren_count += 1
-            elif assertion_line[i] == ")":
-                paren_count -= 1
-                if paren_count == 0:
-                    end_idx = i
-                    break
+        JUnit 4 takes the message first and JUnit 5 takes it last. An argument is the
+        message only if there is one too many and only one end holds a string literal.
+        """
+        surplus = len(arguments) - _ARITY.get(method_name, len(arguments))
+        if method_name in _TAKES_DELTA and surplus == 2:
+            surplus = 1
+        if surplus != 1:
+            return arguments, None
 
-        if end_idx == -1:
-            return [], None
-
-        # Extract parameters string
-        params_str = assertion_line[open_paren_idx + 1 : end_idx]
-
-        if not params_str.strip():
-            return [], None
-
-        # Split parameters, handling nested parentheses and quotes
-        param_parts = self._split_parameters(params_str)
-
-        # Check if last parameter is a string message
-        if len(param_parts) > 1 and self._is_string_literal(param_parts[-1]):
-            message = param_parts[-1]
-            params = param_parts[:-1]
-        else:
-            params = param_parts
-            message = None
-
-        return params, message
+        first, last = (
+            self._is_string_literal(argument)
+            for argument in (arguments[0], arguments[-1])
+        )
+        if first and not last:
+            return arguments[1:], arguments[0]
+        if last and not first:
+            return arguments[:-1], arguments[-1]
+        return arguments, None
 
     def _split_parameters(self, params_str: str) -> list[str]:
         """Split parameter string handling nested structures."""
-        params: list[Any] = []
-        current_param = ""
-        paren_count = 0
-        quote_char = None
-
-        for char in params_str:
-            if quote_char:
-                current_param += char
-                if char == quote_char and (
-                    not current_param.endswith("\\" + quote_char)
-                ):
-                    quote_char = None
-            elif char in ['"', "'"]:
-                quote_char = char
-                current_param += char
-            elif char == "(":
-                paren_count += 1
-                current_param += char
-            elif char == ")":
-                paren_count -= 1
-                current_param += char
-            elif char == "," and paren_count == 0:
-                params.append(current_param.strip())
-                current_param = ""
-            else:
-                current_param += char
-
-        if current_param.strip():
-            params.append(current_param.strip())
-
-        return params
+        return split_top_level(params_str, ",")[0]
 
     def _is_string_literal(self, param: str) -> bool:
-        """Check if parameter is a string literal."""
-        param = param.strip()
-        return (param.startswith('"') and param.endswith('"')) or (
-            param.startswith("'") and param.endswith("'")
-        )
+        """Check if parameter is a string literal, or several joined by +."""
+        literal = f"(?:{STRING_LITERAL})"
+        return bool(re.fullmatch(rf"{literal}(?:\s*\+\s*{literal})*", param.strip()))
 
-    def _convert_assert_true(self, assertion_line: str) -> str:
-        """Convert assertTrue to pytest assertion."""
-        params, message = self._extract_assertion_params(assertion_line, "assertTrue")
+    def _operand(self, expression: str) -> str:
+        """Parenthesize an expression that would not survive next to an operator."""
+        outer = re.sub(f"{STRING_LITERAL}|{_GENERIC}", "", expression)
+        replaced = 1
+        while replaced:
+            outer, replaced = re.subn(r"[(\[{][^()\[\]{}]*[)\]}]", "", outer)
+        return f"({expression})" if re.search(_WEAK_OPERATOR, outer) else expression
 
-        if not params:
-            return assertion_line
+    def _convert_condition(self, method_name: str, params: list[str]) -> str | None:
+        """Convert the arguments of an assertion to the condition it checks."""
+        arity, template = _CONDITIONS[method_name]
+        if method_name == "assertTrue" and len(params) == arity:
+            return params[0]
 
-        condition = params[0]
+        operands = [self._operand(param) for param in params]
+        if len(operands) == arity:
+            return template.format(*operands)
 
-        if message:
-            return f"assert {condition}, {message}"
-        else:
-            return f"assert {condition}"
+        # The third argument is a tolerance only if it is a number
+        if (
+            method_name in _TAKES_DELTA
+            and len(params) == arity + 1
+            and re.fullmatch(_NUMBER, params[2])
+        ):
+            expected, actual = operands[:2]
+            if method_name == "assertArrayEquals":
+                expected, actual = f"list({expected})", f"list({actual})"
+            operator = "!=" if method_name == "assertNotEquals" else "=="
+            delta = params[2].rstrip("dDfF")
+            return f"{actual} {operator} pytest.approx({expected}, abs={delta})"
 
-    def _convert_assert_false(self, assertion_line: str) -> str:
-        """Convert assertFalse to pytest assertion."""
-        params, message = self._extract_assertion_params(assertion_line, "assertFalse")
+        return None
 
-        if not params:
-            return assertion_line
+    def _convert_assertj(self, actual: str, chain: str) -> str | None:
+        """Convert the AssertJ form assertThat(actual).isEqualTo(expected)."""
+        call = self._parse_call(chain.removeprefix("."))
+        if call is None or call[0] != "isEqualTo" or len(call[1]) != 1 or call[2]:
+            return None
+        return f"assert {self._operand(actual)} == {self._operand(call[1][0])}"
 
-        condition = params[0]
+    def _convert_assert_that(self, params: list[str]) -> str | None:
+        """Convert the arguments of a Hamcrest assertThat to the condition it checks."""
+        if len(params) != 2 or self._parse_call(params[1]) is None:
+            return None
+        return self._convert_hamcrest_matcher(self._operand(params[0]), params[1])
 
-        if message:
-            return f"assert not {condition}, {message}"
-        else:
-            return f"assert not {condition}"
+    def _convert_hamcrest_matcher(self, actual: str, matcher: str) -> str | None:
+        """Convert a Hamcrest matcher, or a value that stands for equalTo(value)."""
+        call = self._parse_call(matcher)
+        if call is None:
+            return f"{actual} == {self._operand(matcher)}"
 
-    def _convert_assert_equals(self, assertion_line: str) -> str:
-        """Convert assertEquals to pytest assertion."""
-        params, message = self._extract_assertion_params(assertion_line, "assertEquals")
+        name, arguments, rest = call
+        # A call such as makeUser() may return a value or a matcher
+        if rest or len(arguments) > 1:
+            return None
+        if name in _MATCHERS:
+            template = _MATCHERS[name]
+            if ("{1}" in template) != bool(arguments):
+                return None
+            return template.format(actual, *map(self._operand, arguments))
+        if not arguments:
+            return None
 
-        if len(params) < 2:
-            return assertion_line
+        argument = arguments[0]
+        if name == "is" and not argument.endswith(".class"):
+            return self._convert_hamcrest_matcher(actual, argument)
+        if name == "not":
+            condition = self._convert_hamcrest_matcher(actual, argument)
+            return f"not ({condition})" if condition else None
+        if name == "hasSize":
+            return self._convert_hamcrest_matcher(f"len({actual})", argument)
+        if name == "instanceOf" and argument.endswith(".class"):
+            return f"isinstance({actual}, {argument.removesuffix('.class')})"
 
-        expected = params[0]
-        actual = params[1]
+        return None
 
-        if message:
-            return f"assert {actual} == {expected}, {message}"
-        else:
-            return f"assert {actual} == {expected}"
-
-    def _convert_assert_not_equals(self, assertion_line: str) -> str:
-        """Convert assertNotEquals to pytest assertion."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertNotEquals"
-        )
-
-        if len(params) < 2:
-            return assertion_line
-
-        expected = params[0]
-        actual = params[1]
-
-        if message:
-            return f"assert {actual} != {expected}, {message}"
-        else:
-            return f"assert {actual} != {expected}"
-
-    def _convert_assert_null(self, assertion_line: str) -> str:
-        """Convert assertNull to pytest assertion."""
-        params, message = self._extract_assertion_params(assertion_line, "assertNull")
-
-        if not params:
-            return assertion_line
-
-        value = params[0]
-
-        if message:
-            return f"assert {value} is None, {message}"
-        else:
-            return f"assert {value} is None"
-
-    def _convert_assert_not_null(self, assertion_line: str) -> str:
-        """Convert assertNotNull to pytest assertion."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertNotNull"
-        )
-
-        if not params:
-            return assertion_line
-
-        value = params[0]
-
-        if message:
-            return f"assert {value} is not None, {message}"
-        else:
-            return f"assert {value} is not None"
-
-    def _convert_assert_same(self, assertion_line: str) -> str:
-        """Convert assertSame to pytest assertion."""
-        params, message = self._extract_assertion_params(assertion_line, "assertSame")
-
-        if len(params) < 2:
-            return assertion_line
-
-        expected = params[0]
-        actual = params[1]
-
-        if message:
-            return f"assert {actual} is {expected}, {message}"
-        else:
-            return f"assert {actual} is {expected}"
-
-    def _convert_assert_not_same(self, assertion_line: str) -> str:
-        """Convert assertNotSame to pytest assertion."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertNotSame"
-        )
-
-        if len(params) < 2:
-            return assertion_line
-
-        expected = params[0]
-        actual = params[1]
-
-        if message:
-            return f"assert {actual} is not {expected}, {message}"
-        else:
-            return f"assert {actual} is not {expected}"
-
-    def _convert_assert_that(self, assertion_line: str) -> str:
-        """Convert assertThat (Hamcrest) to pytest assertion."""
-        params, message = self._extract_assertion_params(assertion_line, "assertThat")
-
-        if len(params) < 2:
-            return assertion_line
-
-        actual = params[0]
-        matcher = params[1]
-
-        # Convert Hamcrest matcher to Python assertion
-        python_assertion = self._convert_hamcrest_matcher(actual, matcher)
-
-        if message:
-            return f"assert {python_assertion}, {message}"
-        else:
-            return f"assert {python_assertion}"
-
-    def _convert_hamcrest_matcher(self, actual: str, matcher: str) -> str:
-        """Convert Hamcrest matcher to Python expression."""
-        # Handle common Hamcrest patterns
-
-        # is(equalTo(value)) -> actual == value
-        if "is(equalTo(" in matcher:
-            value_match = re.search(r"is\(equalTo\(([^)]+)\)\)", matcher)
-            if value_match:
-                expected = value_match.group(1)
-                return f"{actual} == {expected}"
-
-        # is(value) -> actual == value
-        if matcher.startswith("is(") and matcher.endswith(")"):
-            expected = matcher[3:-1]
-            return f"{actual} == {expected}"
-
-        # equalTo(value) -> actual == value
-        if matcher.startswith("equalTo(") and matcher.endswith(")"):
-            expected = matcher[8:-1]
-            return f"{actual} == {expected}"
-
-        # not(matcher) -> not (converted matcher)
-        if matcher.startswith("not(") and matcher.endswith(")"):
-            inner_matcher = matcher[4:-1]
-            inner_assertion = self._convert_hamcrest_matcher(actual, inner_matcher)
-            return f"not ({inner_assertion})"
-
-        # nullValue() -> actual is None
-        if matcher == "nullValue()":
-            return f"{actual} is None"
-
-        # notNullValue() -> actual is not None
-        if matcher == "notNullValue()":
-            return f"{actual} is not None"
-
-        # hasSize(n) -> len(actual) == n
-        if matcher.startswith("hasSize(") and matcher.endswith(")"):
-            size = matcher[8:-1]
-            return f"len({actual}) == {size}"
-
-        # empty() -> len(actual) == 0
-        if matcher == "empty()":
-            return f"len({actual}) == 0"
-
-        # containsString(str) -> str in actual
-        if matcher.startswith("containsString(") and matcher.endswith(")"):
-            substring = matcher[15:-1]
-            return f"{substring} in {actual}"
-
-        # startsWith(str) -> actual.startswith(str)
-        if matcher.startswith("startsWith(") and matcher.endswith(")"):
-            prefix = matcher[11:-1]
-            return f"{actual}.startswith({prefix})"
-
-        # endsWith(str) -> actual.endswith(str)
-        if matcher.startswith("endsWith(") and matcher.endswith(")"):
-            suffix = matcher[9:-1]
-            return f"{actual}.endswith({suffix})"
-
-        # greaterThan(value) -> actual > value
-        if matcher.startswith("greaterThan(") and matcher.endswith(")"):
-            value = matcher[12:-1]
-            return f"{actual} > {value}"
-
-        # lessThan(value) -> actual < value
-        if matcher.startswith("lessThan(") and matcher.endswith(")"):
-            value = matcher[9:-1]
-            return f"{actual} < {value}"
-
-        # instanceOf(Class.class) -> isinstance(actual, Class)
-        if matcher.startswith("instanceOf(") and matcher.endswith(")"):
-            class_ref = matcher[11:-1]
-            if class_ref.endswith(".class"):
-                class_name = class_ref[:-6]
-                return f"isinstance({actual}, {class_name})"
-
-        # Default: return as-is with actual
-        return f"{actual} == {matcher}"
-
-    def _convert_assert_throws(self, assertion_line: str) -> str:
+    def _convert_assert_throws(self, params: list[str]) -> str | None:
         """Convert assertThrows to pytest.raises."""
-        params, message = self._extract_assertion_params(assertion_line, "assertThrows")
-
-        if len(params) < 2:
-            return assertion_line
-
-        exception_class = params[0]
-        executable = params[1]
-
-        # Remove .class suffix if present
-        if exception_class.endswith(".class"):
-            exception_class = exception_class[:-6]
-
-        body = self._extract_lambda_body(executable)
-        return f"with pytest.raises({exception_class}):\n    {body}"
-
-    def _convert_assert_does_not_throw(self, assertion_line: str) -> str:
-        """Convert assertDoesNotThrow to simple execution."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertDoesNotThrow"
+        body = self._extract_lambda_body(params[1])
+        if body is None:
+            return None
+        exception_class = params[0].removesuffix(".class")
+        return f"with pytest.raises({exception_class}):\n" + textwrap.indent(
+            body, "    "
         )
 
-        if not params:
-            return assertion_line
-
-        # Simply execute the code without expecting an exception
+    def _convert_assert_does_not_throw(self, params: list[str]) -> str | None:
+        """Convert assertDoesNotThrow to the code it runs."""
         return self._extract_lambda_body(params[0])
 
-    def _convert_assert_array_equals(self, assertion_line: str) -> str:
-        """Convert assertArrayEquals to pytest assertion."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertArrayEquals"
-        )
+    def _convert_assert_timeout(self, params: list[str]) -> str | None:
+        """Convert assertTimeout to the code it runs, below the limit as a comment."""
+        body = self._extract_lambda_body(params[1])
+        return None if body is None else f"# @pytest.mark.timeout({params[0]})\n{body}"
 
-        if len(params) < 2:
-            return assertion_line
-
-        expected = params[0]
-        actual = params[1]
-
-        if message:
-            return f"assert list({actual}) == list({expected}), {message}"
-        else:
-            return f"assert list({actual}) == list({expected})"
-
-    def _convert_assert_iterable_equals(self, assertion_line: str) -> str:
-        """Convert assertIterableEquals to pytest assertion."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertIterableEquals"
-        )
-
-        if len(params) < 2:
-            return assertion_line
-
-        expected = params[0]
-        actual = params[1]
-
-        if message:
-            return f"assert list({actual}) == list({expected}), {message}"
-        else:
-            return f"assert list({actual}) == list({expected})"
-
-    def _convert_assert_lines_match(self, assertion_line: str) -> str:
-        """Convert assertLinesMatch to pytest assertion."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertLinesMatch"
-        )
-
-        if len(params) < 2:
-            return assertion_line
-
-        expected_lines = params[0]
-        actual_lines = params[1]
-
-        # This is a complex assertion that might need custom implementation
-        if message:
-            return f"assert {actual_lines} == {expected_lines}, {message}  # TODO: Implement line matching logic"
-        else:
-            return f"assert {actual_lines} == {expected_lines}  # TODO: Implement line matching logic"
-
-    def _convert_assert_timeout(self, assertion_line: str) -> str:
-        """Convert assertTimeout to pytest timeout."""
-        params, message = self._extract_assertion_params(
-            assertion_line, "assertTimeout"
-        )
-
-        if len(params) < 2:
-            return assertion_line
-
-        timeout = params[0]
-        executable = params[1]
-
-        # Convert to pytest timeout (requires pytest-timeout plugin)
-        body = self._extract_lambda_body(executable)
-        return f"# @pytest.mark.timeout({timeout})\n{body}"
-
-    def _convert_assert_timeout_preemptively(self, assertion_line: str) -> str:
-        """Convert assertTimeoutPreemptively to pytest timeout."""
-        # Similar to assertTimeout but with preemptive termination
-        return self._convert_assert_timeout(
-            assertion_line.replace("assertTimeoutPreemptively", "assertTimeout")
-        )
-
-    def _convert_fail(self, assertion_line: str) -> str:
-        """Convert fail() to pytest.fail()."""
-        params, _ = self._extract_assertion_params(assertion_line, "fail")
-
-        if params:
-            message = params[0]
-            return f"pytest.fail({message})"
-        else:
-            return "pytest.fail()"
-
-    def _extract_lambda_body(self, executable: str) -> str:
+    def _extract_lambda_body(self, executable: str) -> str | None:
         """Convert the lambda or method reference JUnit runs to the code it runs."""
-        # Java lambda: () -> expression
-        if "->" in executable:
-            return executable.split("->", 1)[1].strip()
+        # A reference alone would run nothing: JUnit calls it
+        if re.fullmatch(r"\w+(?:\.\w+)*", executable):
+            return f"{executable}()"
 
-        # Method reference: JUnit calls it, so the reference alone would run nothing
-        if "::" in executable:
-            return executable.replace("::", ".") + "()"
+        reference = re.fullmatch(r"(\w+(?:\.\w+)*)::(\w+)", executable)
+        if reference:
+            owner, method = reference.groups()
+            owner = re.sub(r"^this\b", "self", owner)
+            return f"{owner}()" if method == "new" else f"{owner}.{method}()"
 
-        return executable
+        function = re.fullmatch(
+            r"(?:\([^()]*\)|\w+)\s*->\s*(.+)", executable, re.DOTALL
+        )
+        if not function:
+            return None
+
+        statements = [function.group(1)]
+        if statements[0].startswith("{"):
+            statements, rest = split_top_level(statements[0][1:], ";")
+            if rest != "":
+                return None
+
+        lines: list[str] = []
+        for statement in statements:
+            # A return would end the test, not the lambda
+            statement = re.sub(r"^return\s+", "", statement)
+            converted = self._convert_call(statement)
+            if converted is None and self._is_standard_assertion(statement):
+                return None
+            lines.append(converted or statement)
+        return "\n".join(lines) or "pass"
+
+    def _is_standard_assertion(self, code: str) -> bool:
+        """Check if code starts with a call of a JUnit assertion."""
+        match = _CALL.match(code)
+        return bool(match and match.group(1) in _STANDARD_ASSERTIONS)
 
     def extract_custom_assertion_methods(self, test_code: str) -> list[str]:
         """
@@ -553,7 +385,7 @@ class AssertionConverter:
         matches = re.findall(method_pattern, test_code)
 
         for method_name in matches:
-            if method_name not in self._basic_assertion_mappings:
+            if method_name not in _STANDARD_ASSERTIONS:
                 custom_assertions.append(method_name)
 
         return custom_assertions
@@ -573,7 +405,7 @@ class AssertionConverter:
         # The actual assertion logic would be in the method implementation
 
         # Extract parameters
-        params, message = self._extract_assertion_params(assertion_line, method_name)
+        params, _ = self._extract_assertion_params(assertion_line, method_name)
 
         # Convert method name to snake_case
         python_method_name = self._camel_to_snake(method_name)

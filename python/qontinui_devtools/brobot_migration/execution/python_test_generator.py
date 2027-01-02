@@ -9,6 +9,8 @@ from typing import Any
 from ..core.interfaces import TestTranslator
 from ..core.java_literals import convert_java_literals
 from ..core.models import Dependency, TestFile, TestMethod, TestType
+from ..core.unique_names import unique_names
+from ..translation.assertion_converter import AssertionConverter
 
 
 class PythonTestGenerator(TestTranslator):
@@ -26,6 +28,7 @@ class PythonTestGenerator(TestTranslator):
         """Initialize the Python test generator."""
         self.dependency_mappings = self._initialize_dependency_mappings()
         self.pytest_fixtures = self._initialize_pytest_fixtures()
+        self._assertion_converter = AssertionConverter()
 
     def _initialize_dependency_mappings(self) -> dict[str, str]:
         """Initialize common Java to Python dependency mappings."""
@@ -137,21 +140,7 @@ class PythonTestGenerator(TestTranslator):
         Returns:
             Pytest assertion code
         """
-        # Basic assertion translations
-        translations = {
-            r"assertEquals\(([^,]+),\s*([^)]+)\)": r"assert \1 == \2",
-            r"assertTrue\(([^)]+)\)": r"assert \1",
-            r"assertFalse\(([^)]+)\)": r"assert not \1",
-            r"assertNull\(([^)]+)\)": r"assert \1 is None",
-            r"assertNotNull\(([^)]+)\)": r"assert \1 is not None",
-            r"assertThat\(([^)]+)\)\.isEqualTo\(([^)]+)\)": r"assert \1 == \2",
-        }
-
-        result = assertion_code
-        for pattern, replacement in translations.items():
-            result = re.sub(pattern, replacement, result)
-
-        return result
+        return self._assertion_converter.convert_assertion(assertion_code)
 
     def _generate_imports(self, test_file: TestFile) -> list[str]:
         """Generate Python import statements based on test dependencies."""
@@ -228,8 +217,13 @@ class PythonTestGenerator(TestTranslator):
                 lines.append("")
 
         # Generate test methods
-        for test_method in test_file.test_methods:
-            method_lines = self._generate_test_method(test_method)
+        method_names = unique_names(
+            [self._convert_method_name(method.name) for method in test_file.test_methods]
+        )
+        for test_method, method_name in zip(
+            test_file.test_methods, method_names, strict=True
+        ):
+            method_lines = self._generate_test_method(test_method, method_name)
             lines.extend([f"    {line}" for line in method_lines])
             lines.append("")
 
@@ -242,12 +236,14 @@ class PythonTestGenerator(TestTranslator):
 
         return lines
 
-    def _generate_test_method(self, test_method: TestMethod) -> list[str]:
+    def _generate_test_method(
+        self, test_method: TestMethod, method_name: str | None = None
+    ) -> list[str]:
         """Generate a single test method."""
         lines: list[Any] = []
 
         # Method signature
-        method_name = self._convert_method_name(test_method.name)
+        method_name = method_name or self._convert_method_name(test_method.name)
         lines.append(f"def {method_name}(self):")
 
         # Method docstring
@@ -264,8 +260,7 @@ class PythonTestGenerator(TestTranslator):
             body_lines = self._convert_method_body(test_method.body)
             lines.extend([f"    {line}" for line in body_lines])
         else:
-            lines.append("    # TODO: Implement test logic")
-            lines.append("    pass")
+            lines.append('    pytest.skip("Not translated: the Java body is missing")')
 
         return lines
 
@@ -325,7 +320,7 @@ class PythonTestGenerator(TestTranslator):
 
     def _convert_method_name(self, java_method_name: str) -> str:
         """Convert Java method name to Python test method convention."""
-        # JUnit 3 style "testCreateUser"; pytest only collects "test_*"
+        # JUnit 3 style "testCreateUser"; python_functions = "test_*" would miss it
         prefix = re.match(r"test(?![a-z])_*", java_method_name)
         if prefix:
             return f"test_{self._camel_to_snake(java_method_name[prefix.end():])}"
@@ -371,8 +366,7 @@ class PythonTestGenerator(TestTranslator):
 
             line = convert_java_literals(line)
 
-            if line:
-                python_lines.append(line)
+            python_lines.extend(line.split("\n"))
 
         return python_lines if python_lines else ["pass"]
 
