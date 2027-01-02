@@ -365,6 +365,7 @@ def compare_results(results: list[RaceTestResult]) -> dict[str, Any]:
 
     total_tests = len(results)
     races_detected = sum(1 for r in results if r.race_detected)
+    timed_out = sum(1 for r in results if r.timed_out)
     total_iterations = sum(r.total_iterations for r in results)
     total_failures = sum(r.failed for r in results)
 
@@ -376,6 +377,7 @@ def compare_results(results: list[RaceTestResult]) -> dict[str, Any]:
         "total_tests": total_tests,
         "races_detected": races_detected,
         "race_rate": (races_detected / total_tests * 100) if total_tests > 0 else 0,
+        "timed_out": timed_out,
         "total_iterations": total_iterations,
         "total_failures": total_failures,
         "failure_rate": (

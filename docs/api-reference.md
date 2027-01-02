@@ -1022,8 +1022,8 @@ def test_counter_thread_safety(race_tester):
 
     result = race_tester.test_class(Counter, "increment")
 
-    assert not result.race_detected, \
-        f"Race condition detected: {result.failure_details}"
+    assert not result.timed_out and not result.race_detected, \
+        f"Deadlock or race condition detected: {result.failure_details}"
     assert counter.value == result.total_iterations, \
         "Counter value mismatch"
 ```

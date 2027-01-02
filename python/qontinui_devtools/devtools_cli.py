@@ -308,8 +308,13 @@ def check_concurrency(
                     )
                 )
                 console.print()
+        elif not detector.contexts:
+            console.print("[red][FAIL] No Python file could be analyzed[/red]")
+            sys.exit(1)
         else:
-            console.print("[green][OK] No race conditions detected[/green]")
+            console.print(
+                "[green][OK] No race conditions detected in the analyzed files[/green]"
+            )
 
     except Exception as e:
         console.print(f"[red]Error during analysis:[/red] {e}")

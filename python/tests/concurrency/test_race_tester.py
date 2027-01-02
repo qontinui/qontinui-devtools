@@ -378,6 +378,25 @@ def test_base_exception_is_a_failure(error: BaseException) -> None:
     assert result.failure_details == [f"{type(error).__name__}: {error}"] * 6
 
 
+def test_compare_results_counts_timeouts() -> None:
+    """Test that a deadlock is visible in the summary."""
+    from qontinui_devtools.concurrency import compare_results
+
+    results = [
+        RaceTestResult(
+            test_name=f"test{number}",
+            total_iterations=10,
+            successful=5,
+            failed=0,
+            race_detected=False,
+            timed_out=number < 2,
+        )
+        for number in range(3)
+    ]
+    summary = compare_results(results)
+    assert (summary["timed_out"], summary["races_detected"]) == (2, 0)
+
+
 def test_compare_results() -> None:
     """Test comparing multiple test results."""
     from qontinui_devtools.concurrency import compare_results

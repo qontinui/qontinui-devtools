@@ -119,3 +119,37 @@ def test_race_test_passes_only_if_every_iteration_did(
     assert code == exit_code
     assert message in output
     assert ("[OK]" in output) is (exit_code == 0)
+
+
+@pytest.mark.parametrize(
+    ("files", "exit_code", "message"),
+    [
+        ({"fine.py": "x = 1\n"}, 0, "[OK] No race conditions detected in the analyzed"),
+        ({"fine.py": "x = 1\n", "broken.py": "def f(:\n"}, 0, "Not analyzed: "),
+        ({"broken.py": "def f(:\n"}, 1, "[FAIL] No Python file could be analyzed"),
+        ({"notes.txt": "x"}, 1, "[FAIL] No Python file could be analyzed"),
+    ],
+    ids=["all analyzed", "one of two", "only a broken file", "no Python file"],
+)
+def test_concurrency_check_is_ok_only_if_a_file_was_analyzed(
+    files: dict[str, str],
+    exit_code: int,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "project").mkdir()
+    for name, source in files.items():
+        (tmp_path / "project" / name).write_text(source)
+    monkeypatch.chdir(tmp_path)
+    code = 0
+    try:
+        main(["concurrency", "check", "project"], standalone_mode=False)
+    except SystemExit as error:
+        code = error.code
+    output = " ".join(capsys.readouterr().out.split())
+
+    assert code == exit_code
+    assert message in output
+    assert ("[OK]" in output) is (exit_code == 0)
