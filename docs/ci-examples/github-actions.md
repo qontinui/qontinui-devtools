@@ -7,7 +7,7 @@ Complete guide for integrating qontinui-devtools with GitHub Actions.
 
 ## Quick Start
 
-The repository includes a complete workflow at `.github/workflows/code-quality.yml`. Copy it to your repository and customize as needed.
+Save one of the workflows below as `.github/workflows/code-quality.yml` in your repository and customize it as needed.
 
 ## Basic Workflow
 
@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install qontinui-devtools
-      - run: qontinui-devtools import-cmd check . --output circular-deps.json --format json
+      - run: qontinui-devtools import check . --output circular-deps.json --format json
       - uses: actions/upload-artifact@v4
         with:
           name: circular-deps
@@ -388,6 +388,3 @@ on:
     types: [opened, synchronize, reopened]
 ```
 
-## Complete Example
-
-See `.github/workflows/code-quality.yml` in the repository for a complete, production-ready workflow.

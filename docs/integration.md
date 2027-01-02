@@ -848,7 +848,7 @@ Create `.vscode/launch.json` for debugging:
       "name": "DevTools: Analyze",
       "type": "python",
       "request": "launch",
-      "module": "qontinui_devtools.cli",
+      "module": "qontinui_devtools.devtools_cli",
       "args": ["analyze", "${workspaceFolder}/src"],
       "console": "integratedTerminal"
     }

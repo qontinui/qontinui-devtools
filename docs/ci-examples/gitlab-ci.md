@@ -40,7 +40,7 @@ circular-dependencies:
   image: python:3.12
   script:
     - pip install qontinui-devtools
-    - qontinui-devtools import-cmd check . --output circular-deps.json --format json
+    - qontinui-devtools import check . --output circular-deps.json --format json
   artifacts:
     paths:
       - circular-deps.json
@@ -193,7 +193,7 @@ Create reusable templates:
 circular-dependencies:
   extends: .qontinui-setup
   script:
-    - qontinui-devtools import-cmd check . --output circular-deps.json --format json
+    - qontinui-devtools import check . --output circular-deps.json --format json
 ```
 
 ## Rules and Conditions

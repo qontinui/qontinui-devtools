@@ -370,7 +370,7 @@ pip install qontinui-devtools
 ### Basic Commands
 ```bash
 # Check imports
-qontinui-devtools import-cmd check ./src
+qontinui-devtools import check ./src
 
 # Check concurrency
 qontinui-devtools concurrency check ./src

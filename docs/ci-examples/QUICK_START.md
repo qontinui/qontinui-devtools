@@ -20,7 +20,8 @@ Click your CI platform to jump to the quick setup:
 
 ### Step 1: Copy Workflow File
 
-Copy `.github/workflows/code-quality.yml` from qontinui-devtools repository to your repo.
+Create `.github/workflows/code-quality.yml` in your repository from one of the workflows in
+[the GitHub Actions guide](github-actions.md).
 
 ### Step 2: Customize (Optional)
 

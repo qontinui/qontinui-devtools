@@ -175,7 +175,9 @@ Chart.js and Tailwind CSS are loaded from CDN (no installation needed).
 
 **Import errors:**
 ```bash
-pip install -e python/
+# From the repository root, with the sibling repositories beside it (see ../README.md)
+poetry install
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 ```
 
 **Missing templates:**

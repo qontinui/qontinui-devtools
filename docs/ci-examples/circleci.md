@@ -47,7 +47,7 @@ jobs:
       - run:
           name: Check circular dependencies
           command: |
-            qontinui-devtools import-cmd check . \
+            qontinui-devtools import check . \
               --output analysis-results/circular-deps.json \
               --format json
 
@@ -112,7 +112,7 @@ jobs:
     steps:
       - checkout
       - run: pip install qontinui-devtools
-      - run: qontinui-devtools import-cmd check . --output circular-deps.json --format json
+      - run: qontinui-devtools import check . --output circular-deps.json --format json
       - persist_to_workspace:
           root: .
           paths:

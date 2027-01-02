@@ -35,7 +35,7 @@ pipeline {
                     steps {
                         sh '''
                             mkdir -p ${QONTINUI_OUTPUT_DIR}
-                            qontinui-devtools import-cmd check . \
+                            qontinui-devtools import check . \
                                 --output ${QONTINUI_OUTPUT_DIR}/circular-deps.json \
                                 --format json
                         '''
