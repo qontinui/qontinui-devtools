@@ -8,6 +8,7 @@ Complete API documentation for Qontinui DevTools Python library.
 2. [Concurrency Analysis](#concurrency-analysis)
 3. [Performance Profiling](#performance-profiling)
 4. [Core Types](#core-types)
+5. [Examples](#examples)
 
 ---
 
@@ -15,53 +16,27 @@ Complete API documentation for Qontinui DevTools Python library.
 
 ### CircularDependencyDetector
 
-Detects circular dependencies in Python codebases through static analysis.
+Detects circular dependencies between the modules of a project. It reads the source and
+does not run it.
 
 ```python
 from qontinui_devtools.import_analysis import CircularDependencyDetector
 
-detector = CircularDependencyDetector(path: str, exclude_patterns: list[str] = None)
-cycles = detector.analyze() -> list[CircularDependency]
-```
+detector = CircularDependencyDetector("./src")
 
-**Parameters:**
-- `path` (str): Path to directory or file to analyze
-- `exclude_patterns` (list[str], optional): Glob patterns to exclude from analysis
-
-**Returns:**
-- `list[CircularDependency]`: List of detected circular dependencies
-
-**Example:**
-
-```python
-detector = CircularDependencyDetector(
-    "./src",
-    exclude_patterns=["test_*.py", "*_test.py"]
-)
-
-cycles = detector.analyze()
-for cycle in cycles:
+for cycle in detector.analyze():
     print(f"Cycle: {' → '.join(cycle.cycle)}")
-    print(f"Suggestion: {cycle.suggestion}")
+    print(f"Suggestion: {cycle.suggestion.description}")
 ```
 
-**Methods:**
-
-#### `analyze() -> list[CircularDependency]`
-
-Performs the dependency analysis and returns all detected cycles.
-
-**Returns:** List of `CircularDependency` objects
-
-**Raises:**
-- `FileNotFoundError`: If the specified path doesn't exist
-- `ValueError`: If the path is not a valid Python file or directory
-
----
+- `CircularDependencyDetector(root_path: str, verbose: bool = False)`: `root_path` is the
+  root directory of the project.
+- `analyze() -> list[CircularDependency]`: See [CircularDependency](#circulardependency).
 
 ### ImportTracer
 
-Runtime import tracer that hooks into Python's import system to track imports as they happen.
+Records the imports that happen while a program runs. Modules that were imported before
+are not recorded. The tracer is a context manager:
 
 ```python
 from qontinui_devtools.import_analysis import ImportTracer
@@ -69,54 +44,14 @@ from qontinui_devtools.import_analysis import ImportTracer
 with ImportTracer() as tracer:
     import mymodule
 
-events = tracer.get_events()
-cycles = tracer.find_circular_dependencies()
-```
-
-**Context Manager Usage:**
-
-The tracer must be used as a context manager to ensure proper cleanup:
-
-```python
-with ImportTracer() as tracer:
-    # All imports here will be traced
-    import module1
-    from module2 import something
-```
-
-**Methods:**
-
-#### `get_events() -> list[ImportEvent]`
-
-Returns all import events that occurred during tracing.
-
-**Returns:** List of `ImportEvent` objects with fields:
-- `importer` (str): Module doing the import
-- `imported` (str): Module being imported
-- `timestamp` (float): When the import occurred
-- `depth` (int): Import depth level
-
-**Example:**
-
-```python
-events = tracer.get_events()
-for event in events:
-    print(f"{event.importer} → {event.imported} ({event.depth})")
-```
-
-#### `find_circular_dependencies() -> list[list[str]]`
-
-Analyzes traced imports to find circular dependencies.
-
-**Returns:** List of cycles, where each cycle is a list of module names
-
-**Example:**
-
-```python
-cycles = tracer.find_circular_dependencies()
-for cycle in cycles:
+for event in tracer.get_events():
+    print(f"{event.importer} → {event.module_name}")
+for cycle in tracer.find_circular_dependencies():
     print(f"Circular: {' → '.join(cycle)}")
 ```
+
+- `get_events() -> list[ImportEvent]`: See [ImportEvent](#importevent).
+- `find_circular_dependencies() -> list[list[str]]`: Each cycle is a list of module names.
 
 ---
 
@@ -124,81 +59,50 @@ for cycle in cycles:
 
 ### RaceConditionDetector
 
-Static analyzer for detecting potential race conditions in multi-threaded code.
+Looks for race conditions in the source of multi-threaded code.
 
 ```python
 from qontinui_devtools.concurrency import RaceConditionDetector
 
-detector = RaceConditionDetector(path: str)
-races = detector.analyze() -> list[RaceCondition]
-```
-
-**Parameters:**
-- `path` (str): Path to analyze
-
-**Returns:**
-- `list[RaceCondition]`: Detected race conditions
-
-**Example:**
-
-```python
 detector = RaceConditionDetector("./src")
-races = detector.analyze()
 
-for race in races:
+for race in detector.analyze():
     print(f"Severity: {race.severity}")
     print(f"State: {race.shared_state.name}")
     print(f"Location: {race.shared_state.file_path}:{race.shared_state.line_number}")
     print(f"Fix: {race.suggestion}")
 ```
 
-**Methods:**
+- `RaceConditionDetector(root_path: str | Path | None = None, exclude_patterns: list[str] | None = None)`:
+  `root_path` is a directory or a file, by default the current directory. Files whose path
+  below it contains one of the `exclude_patterns` are left out. These are plain texts, not
+  glob patterns. By default they are `test_`, `__pycache__`, `.git`, `venv` and `.venv`.
+- `analyze() -> list[RaceCondition]`: The most severe ones come first. See
+  [RaceCondition](#racecondition).
 
-#### `analyze() -> list[RaceCondition]`
-
-Performs static analysis to detect race conditions.
-
-**Returns:** List of `RaceCondition` objects
-
-**Detection Strategies:**
-1. Shared state without synchronization
-2. Lock-free modifications to shared data
-3. Inconsistent lock usage
-4. Read-modify-write sequences
-
----
+It looks at one file at a time and does not follow calls. The docstring of the class lists
+what it cannot see.
 
 ### RaceConditionTester
 
-Dynamic testing tool for detecting race conditions at runtime.
+Runs a function in many threads at once. A race is detected if the function raises an
+exception, so let it check its result:
 
 ```python
+import threading
+import time
+
 from qontinui_devtools.concurrency import RaceConditionTester
 
-tester = RaceConditionTester(
-    threads: int = 10,
-    iterations: int = 100,
-    timeout: float = 30.0
-)
+current = {}
 
-result = tester.test_function(func: Callable) -> TestResult
-```
+def handle_request():
+    current["user"] = threading.get_ident()
+    time.sleep(0.001)
+    assert current["user"] == threading.get_ident()
 
-**Parameters:**
-- `threads` (int): Number of concurrent threads
-- `iterations` (int): Iterations per thread
-- `timeout` (float): Maximum test duration in seconds
-
-**Example:**
-
-```python
-def increment_counter(counter_dict):
-    counter_dict['value'] += 1
-
-tester = RaceConditionTester(threads=50, iterations=1000)
-result = tester.test_function(
-    lambda: increment_counter(shared_dict)
-)
+tester = RaceConditionTester(threads=10, iterations=20)
+result = tester.test_function(handle_request)
 
 if result.race_detected:
     print(f"Race detected! Failed: {result.failed}")
@@ -208,36 +112,13 @@ else:
     print("No race detected")
 ```
 
-**Methods:**
-
-#### `test_function(func: Callable, *args, **kwargs) -> TestResult`
-
-Tests a function for race conditions by executing it concurrently.
-
-**Parameters:**
-- `func` (Callable): Function to test
-- `*args`: Positional arguments to pass to function
-- `**kwargs`: Keyword arguments to pass to function
-
-**Returns:** `TestResult` object with fields:
-- `total_iterations` (int): Total test iterations
-- `successful` (int): Successful executions
-- `failed` (int): Failed executions
-- `race_detected` (bool): Whether race was detected
-- `failure_details` (list[str]): Details of failures
-- `duration` (float): Test duration in seconds
-
-#### `stress_test(func: Callable, duration: float) -> TestResult`
-
-Runs a sustained stress test for a specified duration.
-
-**Parameters:**
-- `func` (Callable): Function to test
-- `duration` (float): Test duration in seconds
-
-**Returns:** `TestResult` with additional metrics:
-- `operations_per_second` (float): Throughput
-- `peak_memory_mb` (float): Peak memory usage
+- `RaceConditionTester(threads: int = 10, iterations: int = 100, timeout: float = 30.0, track_state: bool = False)`:
+  Each thread calls the function `iterations` times. `timeout` is in seconds.
+- `test_function(func: Callable, *args: Any, **kwargs: Any) -> RaceTestResult`: The
+  arguments are passed to the function. See [RaceTestResult](#racetestresult).
+- `stress_test(target: Callable, scenarios: list[dict[str, Any]]) -> list[RaceTestResult]`:
+  Tests the function once for each scenario. A scenario may have the keys `name`, `args`,
+  `kwargs`, `threads` and `iterations`.
 
 ---
 
@@ -277,10 +158,11 @@ Takes snapshots of the memory and of the number of objects of each type.
 ```python
 from qontinui_devtools.runtime import MemoryProfiler
 
-profiler = MemoryProfiler(snapshot_interval=1.0)
+profiler = MemoryProfiler()
 profiler.start()
-run_the_code()
-profiler.take_snapshot()
+for task in tasks:
+    task()
+    profiler.take_snapshot()
 profiler.stop()
 
 for leak in profiler.detect_leaks():
@@ -292,6 +174,7 @@ for leak in profiler.detect_leaks():
 - `detect_leaks(min_samples=3, growth_threshold=10.0, min_increase=100, snapshots=None)`
 - `generate_report()` returns the result as text. `sampling_errors` lists the background
   snapshots that failed.
+- `stop()` leaves `tracemalloc` on if the program or another profiler uses it.
 
 ### EventTracer
 
@@ -309,8 +192,49 @@ flow = tracer.analyze_flow()
 print(flow.completed_events, flow.bottleneck_stage)
 ```
 
-`save_traces(tracer.get_all_traces(), path)` writes the file that `trace analyze` and
-`trace report` read, and `load_traces(path)` reads it.
+- `EventTracer(max_traces=10000, enable_metadata=True)`: The oldest events are dropped.
+- `get_trace(event_id)` and `get_all_traces()` return [EventTrace](#eventtrace) objects.
+
+`save_traces(traces, path)` writes the file that `trace analyze` and `trace report` read,
+and `load_traces(path)` reads it.
+
+
+### DashboardServer and MetricsCollector
+
+Show the figures of your application on a web page while it runs. The system figures are
+those of the process that the collector runs in.
+
+```python
+import threading
+
+from qontinui_devtools.runtime import DashboardServer, MetricsCollector
+
+collector = MetricsCollector()
+server = DashboardServer(port=8765, metrics_collector=collector)
+threading.Thread(target=server.start, daemon=True).start()
+
+collector.record_action("click", 0.05, success=True)
+collector.record_event(0.01, success=False)
+collector.set_action_queue_depth(3)
+```
+
+`DashboardServer`:
+
+- `DashboardServer(host="localhost", port=8765, metrics_collector=None)`
+- `start(on_started=None)` runs until `stop()` or Ctrl+C. It calls `on_started` once the
+  server accepts connections, and raises `OSError` if the port is in use.
+- `stop()` can be called from any thread.
+
+`MetricsCollector`:
+
+- `MetricsCollector(sample_interval=1.0, history_size=300)`: The average processing time
+  covers the last `history_size` events. The rate, average duration and success rate of
+  actions cover the last minute.
+- `record_action(name, duration, success=True)` and
+  `record_event(processing_time, success=True)`: The times are in seconds.
+- `set_current_action(name)`, `set_action_queue_depth(depth)` and
+  `set_event_queue_depth(depth)`
+- `get_latest_metrics()` returns what the page shows.
 
 ---
 
@@ -318,112 +242,104 @@ print(flow.completed_events, flow.bottleneck_stage)
 
 ### CircularDependency
 
-Represents a circular import dependency.
-
 ```python
 @dataclass
 class CircularDependency:
-    cycle: list[str]          # Module names in cycle
-    severity: str             # "high", "medium", "low"
-    suggestion: str           # How to fix
-    file_paths: list[str]     # Full file paths involved
+    cycle: list[str]                     # Module names, the first one again at the end
+    import_chain: list[ImportStatement]  # The imports that form the cycle
+    suggestion: FixSuggestion            # How to fix it
+    severity: str                        # "high", "medium", "low"
+```
+
+### FixSuggestion
+
+```python
+@dataclass
+class FixSuggestion:
+    fix_type: str              # "lazy_import", "type_checking", "restructure"
+    description: str
+    code_example: str | None
+    affected_files: list[str]
+    break_point: str           # Names the import at which to break the cycle
+```
+
+### ImportEvent
+
+```python
+@dataclass
+class ImportEvent:
+    module_name: str       # The module that is imported
+    importer: str | None   # The module that imports it
+    timestamp: float
+    thread_id: int
+    stack_trace: list[str]
 ```
 
 ### RaceCondition
 
-Represents a potential race condition.
-
 ```python
 @dataclass
 class RaceCondition:
-    shared_state: SharedState  # The shared state variable
-    severity: str              # "critical", "high", "medium", "low"
-    description: str           # What the issue is
-    suggestion: str            # How to fix
-    access_points: list[AccessPoint]  # Where state is accessed
+    shared_state: SharedState
+    access_locations: list[tuple[str, int, str]]  # File, line, and kind of access
+    severity: str                                 # "critical", "high", "medium", "low"
+    description: str                              # What the issue is
+    suggestion: str                               # How to fix it
+    patterns_detected: list[str]                  # Such as "check-then-act"
+    false_positive_indicators: list[str]          # Why it may be no race
 ```
 
 ### SharedState
 
-Represents shared mutable state.
-
 ```python
 @dataclass
 class SharedState:
-    name: str                  # Variable name
-    file_path: str             # File containing variable
-    line_number: int           # Line number
-    access_type: str           # "read", "write", "both"
-    protected: bool            # Whether protected by locks
-    lock_name: str | None      # Name of protecting lock if any
+    name: str
+    type: str                  # "class_variable", "module_global", "closure_variable"
+    file_path: str
+    line_number: int
+    col_offset: int
+    is_protected: bool         # Whether it has a lock
+    inferred_type: str
+    class_name: str | None
 ```
 
-### TestResult
-
-Results from race condition testing.
+### RaceTestResult
 
 ```python
 @dataclass
-class TestResult:
+class RaceTestResult:
+    test_name: str
     total_iterations: int
     successful: int
     failed: int
     race_detected: bool
-    failure_details: list[str]
+    failure_details: list[str]    # One message for each failed iteration
+    timing_variance: float
+    execution_times: list[float]  # In seconds
+    exceptions: list[str]         # The types of the exceptions
+    conflicts: list[Any]          # With track_state=True
     timed_out: bool
-    duration: float
-    operations_per_second: float
 ```
 
-## Type Hints
-
-DevTools is fully typed and includes type stubs for all public APIs.
+### EventTrace
 
 ```python
-from qontinui_devtools import CircularDependencyDetector
-from typing import reveal_type
-
-detector = CircularDependencyDetector("./src")
-cycles = detector.analyze()
-
-# Type checkers will understand:
-reveal_type(cycles)  # list[CircularDependency]
+@dataclass
+class EventTrace:
+    event_id: str
+    event_type: str
+    created_at: float
+    checkpoints: list[Checkpoint]
+    completed: bool
+    total_latency: float
 ```
 
-**Type Checking:**
-
-```bash
-# Run mypy on your code using DevTools
-mypy --strict your_code.py
-```
-
----
-
-## Best Practices
-
-### Cleanup
-
-```python
-# Use context managers for cleanup
-with ImportTracer() as tracer:
-    import mymodule
-
-```
-
-### Performance
-
-```python
-# For large codebases, use exclusion patterns
-detector = CircularDependencyDetector(
-    "./src",
-    exclude_patterns=[
-        "test_*",
-        "*/tests/*",
-        "*/migrations/*",
-        "*/vendor/*"
-    ]
-)
-```
+- `get_stage_latencies() -> dict[str, list[float]]`: A stage is named after its two
+  checkpoints, such as `"start -> executor_start"`. It has one latency, in seconds, for
+  each time that the event went through it.
+- `get_latency(from_checkpoint: str, to_checkpoint: str) -> float`: From the first start
+  to the first end after it. Raises `ValueError` if there is none.
 
 ---
 
@@ -437,7 +353,7 @@ from qontinui_devtools import (
     RaceConditionDetector
 )
 
-def analyze_project(path: str) -> dict:
+def analyze_project(path: str) -> dict[str, int]:
     """Run comprehensive project analysis."""
     results = {}
 
@@ -458,9 +374,3 @@ results = analyze_project("./src")
 print(f"Found {results['circular_dependencies']} import cycles")
 print(f"Found {results['race_conditions']} race conditions")
 ```
-
----
-
-**Version:** 0.1.0
-**Last Updated:** 2025-10-28
-**License:** AGPL-3.0-or-later

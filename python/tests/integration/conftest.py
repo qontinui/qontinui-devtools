@@ -1,8 +1,6 @@
 """Shared fixtures for integration tests."""
 
-import gc
 import importlib.util
-from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -296,16 +294,3 @@ def memory_intensive_action(sample_module: ModuleType) -> Any:
 def concurrent_action(sample_module: ModuleType) -> Any:
     """Create an instance of the concurrent action."""
     return sample_module.ConcurrentAction()
-
-
-@pytest.fixture
-def light_heap() -> Iterator[None]:
-    """Hide the objects that exist before the test from the memory profiler.
-
-    A snapshot walks over every object. In a process that ran many tests these are
-    millions, and a snapshot takes seconds. The objects of the test are all counted.
-    """
-    gc.collect()
-    gc.freeze()
-    yield
-    gc.unfreeze()

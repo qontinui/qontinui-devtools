@@ -98,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   actions of the last minute. Before, they saw at most `history_size` of them.
 - `dashboard` says that it runs only once it does, names a port that is in use, and says
   when it has stopped. Its help tells that it monitors its own process only.
+- `docs/api-reference.md` describes the API as it is. It named parameters, fields and
+  methods that do not exist.
 
 ## [1.1.0] - 2025-10-28
 

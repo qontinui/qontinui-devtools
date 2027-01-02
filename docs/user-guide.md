@@ -51,7 +51,7 @@ eval $(poetry env activate)
 ### Install with Optional Features
 
 ```bash
-# Install with memory profiling support
+# Install with memray. The commands of this package do not need it.
 pip install qontinui-devtools[memory]
 
 # Install all optional features
@@ -500,6 +500,30 @@ qontinui-devtools trace report events.json --output report.txt
 
 A script that uses `get_profiler()` or `get_tracer()` also works without these commands.
 
+### Performance Dashboard
+
+`qontinui-devtools dashboard` opens a web page with the CPU and memory usage and the number
+of threads and processes. It monitors only its own process, so the figures for actions,
+events, queues and errors stay zero.
+
+To see those of your application, run the server in it and record what it does:
+
+```python
+import threading
+
+from qontinui_devtools.runtime import DashboardServer, MetricsCollector
+
+collector = MetricsCollector()
+server = DashboardServer(port=8765, metrics_collector=collector)
+threading.Thread(target=server.start, daemon=True).start()
+
+collector.record_action("click", 0.05, success=True)
+```
+
+The page at http://localhost:8765 is updated every second. The
+[API reference](api-reference.md#dashboardserver-and-metricscollector) lists what the
+collector can record.
+
 ---
 
 ## Mock HAL
@@ -675,12 +699,6 @@ testing:
   race_test_threads: 20
   race_test_iterations: 200
   timeout: 60
-
-# Profiling settings
-profiling:
-  sample_rate: 100  # Hz
-  track_allocations: true
-  max_frames: 50
 
 # Mock HAL settings
 hal:
@@ -929,19 +947,6 @@ When reporting bugs, include:
 ---
 
 ## Advanced Topics
-
-### Custom Analyzers
-
-Extend DevTools with custom analyzers:
-
-```python
-from qontinui_devtools import BaseAnalyzer
-
-class CustomAnalyzer(BaseAnalyzer):
-    def analyze(self, path: str) -> list[Issue]:
-        # Your analysis logic here
-        pass
-```
 
 ### Integration with IDEs
 
