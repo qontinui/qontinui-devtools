@@ -8,6 +8,7 @@ type hints, and code structure from Python source files.
 import ast
 import json
 import re
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -978,7 +979,8 @@ class DocumentationGenerator:
             template_dir = Path(__file__).parent / "templates"
             env = Environment(
                 loader=FileSystemLoader(str(template_dir)),
-                autoescape=select_autoescape(["html", "xml"]),
+                # The template name ends in .jinja2, which has to be listed too
+                autoescape=select_autoescape(["html", "xml", "html.jinja2"]),
             )
 
             # Load template
@@ -1120,7 +1122,7 @@ class DocumentationGenerator:
             "<!DOCTYPE html>",
             "<html>",
             "<head>",
-            f"<title>{tree.package_name or 'Documentation'}</title>",
+            f"<title>{escape(str(tree.package_name or 'Documentation'))}</title>",
             "<style>",
             "body { font-family: Arial, sans-serif; max-width: 1200px; margin: 0 auto; padding: 20px; }",
             "h1 { color: #333; }",
@@ -1130,20 +1132,20 @@ class DocumentationGenerator:
             "</style>",
             "</head>",
             "<body>",
-            f"<h1>{tree.package_name or 'Documentation'}</h1>",
+            f"<h1>{escape(str(tree.package_name or 'Documentation'))}</h1>",
         ]
 
         if tree.version:
-            html.append(f"<p>Version: {tree.version}</p>")
+            html.append(f"<p>Version: {escape(str(tree.version))}</p>")
 
         # Modules
         if tree.modules:
             html.append("<h2>Modules</h2>")
             for _qualified_name, module in sorted(tree.modules.items()):
                 html.append('<div class="item">')
-                html.append(f"<h3>{module.name}</h3>")
+                html.append(f"<h3>{escape(str(module.name))}</h3>")
                 if module.summary:
-                    html.append(f"<p>{module.summary}</p>")
+                    html.append(f"<p>{escape(str(module.summary))}</p>")
                 html.append("</div>")
 
         # Classes
@@ -1151,9 +1153,9 @@ class DocumentationGenerator:
             html.append("<h2>Classes</h2>")
             for _qualified_name, cls in sorted(tree.classes.items()):
                 html.append('<div class="item">')
-                html.append(f"<h3>{cls.name}</h3>")
+                html.append(f"<h3>{escape(str(cls.name))}</h3>")
                 if cls.summary:
-                    html.append(f"<p>{cls.summary}</p>")
+                    html.append(f"<p>{escape(str(cls.summary))}</p>")
                 html.append("</div>")
 
         html.append("</body>")

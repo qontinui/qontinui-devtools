@@ -3,6 +3,7 @@ Migration reporting dashboard for generating comprehensive reports.
 """
 
 import json
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -249,13 +250,15 @@ class MigrationReportingDashboard:
         else:
             template_content = self._get_default_html_template()
 
-        # Simple template substitution
-        html_content = template_content.replace(
-            "{{REPORT_DATA}}", json.dumps(report_data, indent=2, default=str)
-        )
+        # Simple template substitution. JSON escapes instead of HTML entities keep
+        # the data inert in both markup and a custom template's script element
+        data = json.dumps(report_data, indent=2, default=str)
+        for char in "<>&":
+            data = data.replace(char, f"\\u{ord(char):04x}")
+        html_content = template_content.replace("{{REPORT_DATA}}", data)
 
         html_content = html_content.replace(
-            "{{GENERATED_AT}}", report_data["metadata"]["generated_at"]
+            "{{GENERATED_AT}}", escape(report_data["metadata"]["generated_at"])
         )
 
         output_file.write_text(html_content)

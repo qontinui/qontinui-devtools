@@ -132,7 +132,8 @@ class HTMLReportGenerator:
     @staticmethod
     def _tojson_safe(obj: Any) -> str:
         """Convert object to JSON safely for use in JavaScript."""
-        return json.dumps(obj)
+        # Without "<", a string cannot end the script element
+        return json.dumps(obj).replace("<", "\\u003c")
 
     @staticmethod
     def _format_datetime(dt: datetime) -> str:
@@ -607,7 +608,7 @@ class HTMLReportGenerator:
             new Chart(issueCtx, {{
                 type: 'bar',
                 data: {{
-                    labels: {json.dumps(section_labels)},
+                    labels: {self._tojson_safe(section_labels)},
                     datasets: [{{
                         label: 'Issues by Category',
                         data: {json.dumps(section_counts)},
@@ -704,7 +705,7 @@ class HTMLReportGenerator:
                 scripts.append(f"""
         const {section.id}Ctx = document.getElementById('{chart_id}');
         if ({section.id}Ctx) {{
-            new Chart({section.id}Ctx, {json.dumps(section.chart_data)});
+            new Chart({section.id}Ctx, {self._tojson_safe(section.chart_data)});
         }}
 """)
 
@@ -777,7 +778,7 @@ class HTMLReportGenerator:
         <script>
             const {chart_id}Ctx = document.getElementById('{chart_id}');
             if ({chart_id}Ctx) {{
-                new Chart({chart_id}Ctx, {json.dumps(chart_config)});
+                new Chart({chart_id}Ctx, {self._tojson_safe(chart_config)});
             }}
         </script>
         """

@@ -5,6 +5,7 @@ This module provides utilities to generate visual representations of import
 graphs using Graphviz, with support for highlighting circular dependencies.
 """
 
+from html import escape
 from pathlib import Path
 from typing import Literal
 
@@ -414,7 +415,7 @@ def generate_html_report(
         circular_html += "<h2>⚠️ Circular Dependencies Detected</h2>\n"
         for i, cycle in enumerate(circular_deps, 1):
             cycle_str = " → ".join(cycle)
-            circular_html += f'<div class="cycle">{i}. {cycle_str}</div>\n'
+            circular_html += f'<div class="cycle">{i}. {escape(cycle_str)}</div>\n'
         circular_html += "</div>\n"
     else:
         circular_html = '<div style="background-color: #e6ffe6; padding: 15px; border-radius: 5px;">\n'
@@ -423,10 +424,11 @@ def generate_html_report(
 
     # Fill in template
     html_content = html_template.format(
-        title=title,
+        title=escape(title),
         circular_section=circular_html,
-        graph_json=json.dumps(graph_data),
-        cycles_json=json.dumps(circular_deps),
+        # Without "<", a name cannot end the script element
+        graph_json=json.dumps(graph_data).replace("<", "\\u003c"),
+        cycles_json=json.dumps(circular_deps).replace("<", "\\u003c"),
     )
 
     # Write to file

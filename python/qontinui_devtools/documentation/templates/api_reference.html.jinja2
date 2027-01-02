@@ -643,10 +643,10 @@
         // Build search index from items
         const allItems = {
             {% for name, item in tree.all_items.items() %}
-            "{{ name }}": {
-                "name": "{{ item.name }}",
-                "type": "{{ item.type.value }}",
-                "qualified_name": "{{ item.qualified_name }}"
+            {{ name|tojson }}: {
+                "name": {{ item.name|tojson }},
+                "type": {{ item.type.value|tojson }},
+                "qualified_name": {{ item.qualified_name|tojson }}
             }{% if not loop.last %},{% endif %}
             {% endfor %}
         };
@@ -668,12 +668,19 @@
             }
 
             if (matches.length > 0) {
-                searchResults.innerHTML = matches.slice(0, 10).map(item => `
-                    <div class="search-result-item" onclick="navigateTo('${item.type}-${item.qualified_name}')">
-                        <span class="search-result-name">${item.name}</span>
-                        <span class="search-result-type">${item.type}</span>
-                    </div>
-                `).join('');
+                // Names come from the scanned project: set them as text, not HTML
+                searchResults.replaceChildren(...matches.slice(0, 10).map(item => {
+                    const row = document.createElement('div');
+                    row.className = 'search-result-item';
+                    row.addEventListener('click', () => navigateTo(`${item.type}-${item.qualified_name}`));
+                    for (const key of ['name', 'type']) {
+                        const span = document.createElement('span');
+                        span.className = `search-result-${key}`;
+                        span.textContent = item[key];
+                        row.append(span);
+                    }
+                    return row;
+                }));
                 searchResults.classList.add('active');
             } else {
                 searchResults.innerHTML = '<div class="search-result-item">No results found</div>';

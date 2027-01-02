@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The HTML reports and pages escape the names, paths and messages they take from a scanned
+  project, and output paths containing `[...]` are printed as they are.
+- The quality report lists god classes by name. Before, it printed each object's text.
 - `security scan` names the files it could not read or parse, and lists them in the report.
   Before, a broken file read as a clean one and counted as scanned.
 - `security scan` of a single file scans it. Before, it scanned nothing and reported no issues.

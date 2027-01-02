@@ -106,7 +106,7 @@ def check_imports(path: str, strict: bool, output: str | None, format: str) -> N
                 Path(output).write_text(report_text)
             else:
                 save_report(cycles, output, format, detector)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         # Print statistics
         stats = detector.get_statistics()
@@ -120,7 +120,7 @@ def check_imports(path: str, strict: bool, output: str | None, format: str) -> N
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error during analysis:[/red] {e}")
+        console.print(f"[red]Error during analysis:[/red] {escape(str(e))}")
         if strict:
             sys.exit(1)
 
@@ -160,7 +160,7 @@ def trace_imports(
         console.print("[red]Error: Import analysis module not available[/red]")
         sys.exit(1)
 
-    console.print(f"[bold cyan]Tracing imports from:[/bold cyan] {module}\n")
+    console.print(f"[bold cyan]Tracing imports from:[/bold cyan] {escape(module)}\n")
 
     try:
         with ImportTracer() as tracer:
@@ -180,13 +180,13 @@ def trace_imports(
 
         if visualize:
             visualize_import_graph(tracer.get_graph(), output)
-            console.print(f"\n[blue]📊 Graph saved to:[/blue] {output}")
+            console.print(f"\n[blue]📊 Graph saved to:[/blue] {escape(output)}")
 
     except ImportError as e:
-        console.print(f"[red]Failed to import module:[/red] {e}")
+        console.print(f"[red]Failed to import module:[/red] {escape(str(e))}")
         sys.exit(1)
     except Exception as e:
-        console.print(f"[red]Error during trace:[/red] {e}")
+        console.print(f"[red]Error during trace:[/red] {escape(str(e))}")
         sys.exit(1)
 
 
@@ -214,7 +214,7 @@ def graph_imports(path: str, output: str, format: str, clusters: bool) -> None:
         # Generate SVG with custom output
         qontinui-devtools import graph ./src --output deps.svg --format svg
     """
-    console.print(f"[bold cyan]Generating dependency graph for:[/bold cyan] {path}")
+    console.print(f"[bold cyan]Generating dependency graph for:[/bold cyan] {escape(path)}")
     console.print("[yellow]This feature is coming soon![/yellow]")
 
 
@@ -263,7 +263,7 @@ def check_concurrency(
         console.print("[red]Error: Concurrency analysis module not available[/red]")
         sys.exit(1)
 
-    console.print(f"[bold cyan]Analyzing concurrency in:[/bold cyan] {path}\n")
+    console.print(f"[bold cyan]Analyzing concurrency in:[/bold cyan] {escape(path)}\n")
 
     try:
         detector = RaceConditionDetector(path)
@@ -330,7 +330,7 @@ def check_concurrency(
             )
 
     except Exception as e:
-        console.print(f"[red]Error during analysis:[/red] {e}")
+        console.print(f"[red]Error during analysis:[/red] {escape(str(e))}")
         sys.exit(1)
 
 
@@ -351,7 +351,7 @@ def check_deadlock(path: str, visualize: bool) -> None:
         # Visualize lock dependencies
         qontinui-devtools concurrency deadlock ./src --visualize
     """
-    console.print(f"[bold cyan]Analyzing deadlock potential in:[/bold cyan] {path}")
+    console.print(f"[bold cyan]Analyzing deadlock potential in:[/bold cyan] {escape(path)}")
     console.print("[yellow]This feature is coming soon![/yellow]")
 
 
@@ -460,10 +460,10 @@ def test_race(threads: int, iterations: int, target: str, timeout: int) -> None:
             console.print("[green][OK] No race conditions detected[/green]")
 
     except (ImportError, AttributeError) as e:
-        console.print(f"[red]Failed to load target function:[/red] {e}")
+        console.print(f"[red]Failed to load target function:[/red] {escape(str(e))}")
         sys.exit(1)
     except Exception as e:
-        console.print(f"[red]Error during test:[/red] {e}")
+        console.print(f"[red]Error during test:[/red] {escape(str(e))}")
         sys.exit(1)
 
 
@@ -485,7 +485,7 @@ def stress_test(path: str, duration: int, workers: int) -> None:
         # 10-minute test with 8 workers
         qontinui-devtools test stress ./tests --duration 600 --workers 8
     """
-    console.print(f"[bold cyan]Running stress test:[/bold cyan] {path}")
+    console.print(f"[bold cyan]Running stress test:[/bold cyan] {escape(path)}")
     console.print("[yellow]This feature is coming soon![/yellow]")
 
 
@@ -558,7 +558,7 @@ def detect_god_classes(
         console.print(
             f"[{color}]{i}. {cls.name}[/{color}] ({cls.line_count} lines, {cls.method_count} methods)"
         )
-        console.print(f"   File: {cls.file_path}:{cls.line_start}")
+        console.print(f"   File: {escape(str(cls.file_path))}:{cls.line_start}")
         console.print(f"   Cohesion (LCOM): {cls.lcom:.2f} (higher is worse)")
 
         if detail in ["medium", "high"]:
@@ -582,7 +582,7 @@ def detect_god_classes(
     if output:
         report = detector.generate_report(god_classes)
         Path(output).write_text(report)
-        console.print(f"[blue]Report saved to: {output}[/blue]")
+        console.print(f"[blue]Report saved to: {escape(output)}[/blue]")
 
 
 @architecture.command("srp")
@@ -652,7 +652,7 @@ def analyze_srp(path: str, detail: str, min_methods: int, output: str | None) ->
             console.print(
                 f"[{severity_color}]{violation.class_name}[/{severity_color}] has {len(violation.clusters)} distinct responsibilities:"
             )
-            console.print(f"  File: {violation.file_path}:{violation.line_number}")
+            console.print(f"  File: {escape(str(violation.file_path))}:{violation.line_number}")
             console.print()
 
             for i, cluster in enumerate(violation.clusters, 1):
@@ -691,7 +691,7 @@ def analyze_srp(path: str, detail: str, min_methods: int, output: str | None) ->
     if output:
         report = analyzer.generate_report(violations)
         Path(output).write_text(report)
-        console.print(f"\n[blue]Report saved to: {output}[/blue]")
+        console.print(f"\n[blue]Report saved to: {escape(output)}[/blue]")
 
 
 @architecture.command("graph")
@@ -759,7 +759,7 @@ def visualize_graph(
         try:
             nodes, edges = visualizer.build_graph(path, level=level)
         except Exception as e:
-            console.print(f"[red]Error building graph: {e}[/red]")
+            console.print(f"[red]Error building graph: {escape(str(e))}[/red]")
             sys.exit(1)
 
     console.print(
@@ -796,13 +796,13 @@ def visualize_graph(
                     "[yellow]Or use --format html for a standalone HTML visualization[/yellow]"
                 )
             else:
-                console.print(f"[red]Error: {e}[/red]")
+                console.print(f"[red]Error: {escape(str(e))}[/red]")
             sys.exit(1)
         except Exception as e:
-            console.print(f"[red]Error generating visualization: {e}[/red]")
+            console.print(f"[red]Error generating visualization: {escape(str(e))}[/red]")
             sys.exit(1)
 
-    console.print(f"[green][OK] Graph saved to:[/green] {output}")
+    console.print(f"[green][OK] Graph saved to:[/green] {escape(output)}")
 
     if format == "html":
         console.print("[blue]💡 Open in browser to interact with the graph[/blue]")
@@ -889,7 +889,7 @@ def _display_cohesion_section(cohesion: list[Any]) -> None:
     for cls in sorted(poor_cohesion, key=lambda x: x.lcom, reverse=True)[:10]:
         color = score_colors[cls.cohesion_score]
         console.print(f"[{color}]{cls.name}[/{color}]:")
-        console.print(f"  File: {cls.file_path}")
+        console.print(f"  File: {escape(str(cls.file_path))}")
         console.print(f"  LCOM: {cls.lcom:.2f} (lower is better)")
         console.print(f"  LCOM4: {cls.lcom4:.1f} (1 is ideal)")
         console.print(f"  TCC: {cls.tcc:.2f} (higher is better)")
@@ -968,7 +968,7 @@ def analyze_coupling(
         sys.exit(1)
 
     console.print(
-        f"[bold cyan]Analyzing coupling and cohesion in:[/bold cyan] {path}\n"
+        f"[bold cyan]Analyzing coupling and cohesion in:[/bold cyan] {escape(path)}\n"
     )
 
     analyzer = CouplingCohesionAnalyzer(verbose=True)
@@ -984,7 +984,7 @@ def analyze_coupling(
     if output:
         report = analyzer.generate_report(coupling, cohesion)
         Path(output).write_text(report)
-        console.print(f"\n[green][OK] Report saved to:[/green] {output}")
+        console.print(f"\n[green][OK] Report saved to:[/green] {escape(output)}")
 
 
 @main.group()
@@ -1044,7 +1044,7 @@ def _display_dead_code_results(dead_code: list[Any], min_confidence: float) -> N
                 f"  [{confidence_color}]• {dc.name}[/{confidence_color}] "
                 f"(confidence: {dc.confidence:.2f})"
             )
-            console.print(f"    {dc.file_path}:{dc.line_number}")
+            console.print(f"    {escape(str(dc.file_path))}:{dc.line_number}")
             console.print(f"    [dim]{dc.reason}[/dim]")
         if len(items) > 10:
             console.print(f"  [dim]... and {len(items) - 10} more[/dim]")
@@ -1184,7 +1184,7 @@ def detect_dead_code(
 
     if dead_code and output:
         _save_dead_code_report(dead_code, output, format, min_confidence)
-        console.print(f"[green][OK] Report saved to:[/green] {output}")
+        console.print(f"[green][OK] Report saved to:[/green] {escape(output)}")
 
     # Statistics
     stats = detector.get_stats()
@@ -1243,7 +1243,6 @@ def scan_security(path: str, output: str | None, format: str, severity: str) -> 
         # Generate HTML report
         qontinui-devtools security scan ./src --output security.html --format html
     """
-    from rich.markup import escape
 
     try:
         from .security import SecurityAnalyzer
@@ -1509,14 +1508,14 @@ def generate_docs(path: str, output: str | None, format: str) -> None:
         sys.exit(1)
 
     output_dir = output or "docs"
-    console.print(f"[bold cyan]Generating documentation:[/bold cyan] {path}\n")
+    console.print(f"[bold cyan]Generating documentation:[/bold cyan] {escape(path)}\n")
 
     generator = DocumentationGenerator()
     with console.status("[bold green]Generating documentation..."):
         tree = generator.generate_docs(path, OutputFormat(format))
         generator.write_docs(tree, output_dir, OutputFormat(format))
 
-    console.print(f"[green]Documentation generated in: {output_dir}[/green]")
+    console.print(f"[green]Documentation generated in: {escape(str(output_dir))}[/green]")
 
 
 @main.group()
@@ -1555,7 +1554,7 @@ def check_regression(path: str, baseline: str | None) -> None:
         console.print("[red]Error: Regression detection module not available[/red]")
         sys.exit(1)
 
-    console.print(f"[bold cyan]Checking for regressions:[/bold cyan] {path}\n")
+    console.print(f"[bold cyan]Checking for regressions:[/bold cyan] {escape(path)}\n")
 
     detector = RegressionDetector()
     with console.status("[bold green]Analyzing regressions..."):
@@ -1605,7 +1604,7 @@ def type_coverage(path: str, suggest: bool) -> None:
         console.print("[red]Error: Type analysis module not available[/red]")
         sys.exit(1)
 
-    console.print(f"[bold cyan]Analyzing type coverage:[/bold cyan] {path}\n")
+    console.print(f"[bold cyan]Analyzing type coverage:[/bold cyan] {escape(path)}\n")
 
     analyzer = TypeAnalyzer(run_mypy=True)
     with console.status("[bold green]Analyzing types..."):
@@ -1635,7 +1634,7 @@ def type_coverage(path: str, suggest: bool) -> None:
         )
         sorted_items = report.get_sorted_untyped_items(limit=10)
         for item in sorted_items:
-            console.print(f"  {item.file_path}:{item.line_number}")
+            console.print(f"  {escape(str(item.file_path))}:{item.line_number}")
             console.print(f"    {item.get_full_name()} - {item.item_type}")
             if item.suggested_type:
                 console.print(
@@ -1682,7 +1681,7 @@ def check_deps(path: str, update: bool) -> None:
         console.print("[red]Error: Dependency checker module not available[/red]")
         sys.exit(1)
 
-    console.print(f"[bold cyan]Checking dependency health:[/bold cyan] {path}\n")
+    console.print(f"[bold cyan]Checking dependency health:[/bold cyan] {escape(path)}\n")
 
     checker = DependencyHealthChecker()
     with console.status("[bold green]Analyzing dependencies..."):
@@ -1743,7 +1742,7 @@ def record_hal(output: str, duration: int) -> None:
         # Record for 5 minutes
         qontinui-devtools hal record session.hal --duration 300
     """
-    console.print(f"[bold cyan]Recording HAL interactions to:[/bold cyan] {output}")
+    console.print(f"[bold cyan]Recording HAL interactions to:[/bold cyan] {escape(output)}")
     console.print("[yellow]This feature is coming soon![/yellow]")
 
 
@@ -1761,7 +1760,7 @@ def replay_hal(input: str, speed: float) -> None:
         # Replay at 2x speed
         qontinui-devtools hal replay session.hal --speed 2.0
     """
-    console.print(f"[bold cyan]Replaying HAL interactions from:[/bold cyan] {input}")
+    console.print(f"[bold cyan]Replaying HAL interactions from:[/bold cyan] {escape(input)}")
     console.print("[yellow]This feature is coming soon![/yellow]")
 
 
@@ -1800,8 +1799,11 @@ def _save_json_report(data: Any, output: str, detector: Any = None) -> None:
 
 def _build_html_cycle_block(i: int, cycle: Any) -> str:
     """Build the HTML block for a single cycle entry."""
-    severity_class = cycle.severity.lower() if hasattr(cycle, "severity") else "info"
-    severity_display = cycle.severity.upper() if hasattr(cycle, "severity") else "INFO"
+    from html import escape as html_escape
+
+    severity = cycle.severity if hasattr(cycle, "severity") else "info"
+    severity_class = html_escape(severity.lower())
+    severity_display = html_escape(severity.upper())
 
     block = f"""
     <div class="cycle {severity_class}">
@@ -1810,7 +1812,7 @@ def _build_html_cycle_block(i: int, cycle: Any) -> str:
             <span class="severity-badge severity-{severity_class}">{severity_display}</span>
         </div>
         <div class="cycle-path">
-            {" → ".join(cycle.cycle)}
+            {html_escape(" → ".join(cycle.cycle))}
         </div>
 """
     if hasattr(cycle, "import_chain") and cycle.import_chain:
@@ -1821,9 +1823,9 @@ def _build_html_cycle_block(i: int, cycle: Any) -> str:
         for imp in cycle.import_chain:
             block += f"""
             <div class="import-item">
-                <strong>{imp.module}</strong><br>
-                File: {imp.file_path}:{imp.line_number}<br>
-                Statement: {str(imp)}
+                <strong>{html_escape(imp.module)}</strong><br>
+                File: {html_escape(str(imp.file_path))}:{imp.line_number}<br>
+                Statement: {html_escape(str(imp))}
             </div>
 """
         block += """
@@ -1833,12 +1835,12 @@ def _build_html_cycle_block(i: int, cycle: Any) -> str:
         suggestion = cycle.suggestion
         block += f"""
         <div class="suggestion">
-            <div class="suggestion-header">💡 Suggested Fix ({suggestion.fix_type})</div>
-            <p>{suggestion.description}</p>
+            <div class="suggestion-header">💡 Suggested Fix ({html_escape(suggestion.fix_type)})</div>
+            <p>{html_escape(suggestion.description)}</p>
 """
         if suggestion.code_example:
             block += f"""
-            <div class="code-example">{suggestion.code_example}</div>
+            <div class="code-example">{html_escape(suggestion.code_example)}</div>
 """
         if suggestion.affected_files:
             block += """
@@ -1847,7 +1849,7 @@ def _build_html_cycle_block(i: int, cycle: Any) -> str:
                 <ul>
 """
             for file in suggestion.affected_files:
-                block += f"                    <li>{file}</li>\n"
+                block += f"                    <li>{html_escape(str(file))}</li>\n"
             block += """
                 </ul>
             </div>
@@ -2059,6 +2061,7 @@ def save_report(data: Any, output: str, format: str, detector: Any = None) -> No
 def generate_report(results: dict[str, Any], output: str, format: str) -> None:
     """Generate comprehensive analysis report."""
     import json
+    from html import escape as html_escape
 
     if format == "json":
         with open(output, "w") as f:
@@ -2086,7 +2089,10 @@ def generate_report(results: dict[str, Any], output: str, format: str) -> None:
         <tr><th>Check</th><th>Status</th><th>Details</th></tr>
         {
             "".join(
-                f"<tr><td>{k}</td><td class='{v['status'].lower()}'>{v['status']}</td><td>{v}</td></tr>"
+                f"<tr><td>{html_escape(k)}</td>"
+                f"<td class='{html_escape(v['status'].lower())}'>"
+                f"{html_escape(v['status'])}</td>"
+                f"<td>{html_escape(str(v))}</td></tr>"
                 for k, v in results.items()
             )
         }
@@ -2169,13 +2175,13 @@ def _generate_analyze_output(
             try:
                 generator.generate(report_data, output_path)
             except Exception as e:
-                console.print(f"[red]Error generating HTML report: {e}[/red]")
+                console.print(f"[red]Error generating HTML report: {escape(str(e))}[/red]")
                 if verbose:
                     import traceback
 
                     traceback.print_exc()
                 sys.exit(1)
-        console.print(f"\n[green][OK] HTML report generated: {output_path}[/green]")
+        console.print(f"\n[green][OK] HTML report generated: {escape(str(output_path))}[/green]")
         console.print(
             "[blue]💡 Open in browser to view detailed analysis with charts and recommendations[/blue]"
         )
@@ -2199,7 +2205,7 @@ def _generate_analyze_output(
         }
         with open(output, "w") as f:
             json.dump(json_data, f, indent=2)
-        console.print(f"\n[green][OK] JSON report saved: {output}[/green]")
+        console.print(f"\n[green][OK] JSON report saved: {escape(output)}[/green]")
 
 
 def _print_analyze_next_steps(metrics: dict[str, Any]) -> None:
@@ -2270,7 +2276,7 @@ def analyze(
         console.print("[red]Error: Reporting module not available[/red]")
         sys.exit(1)
 
-    console.print(f"[bold]Running comprehensive analysis on: {path}[/bold]\n")
+    console.print(f"[bold]Running comprehensive analysis on: {escape(path)}[/bold]\n")
 
     aggregator = ReportAggregator(path, verbose=verbose)
 
@@ -2278,7 +2284,7 @@ def analyze(
         try:
             report_data = aggregator.run_all_analyses()
         except Exception as e:
-            console.print(f"[red]Error during analysis: {e}[/red]")
+            console.print(f"[red]Error during analysis: {escape(str(e))}[/red]")
             if verbose:
                 import traceback
 
@@ -2325,7 +2331,7 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
     try:
         from .runtime import DashboardServer, MetricsCollector
     except ImportError as e:
-        console.print(f"[red]Error: Dashboard module not available: {e}[/red]")
+        console.print(f"[red]Error: Dashboard module not available: {escape(str(e))}[/red]")
         sys.exit(1)
 
     # Check for aiohttp
@@ -2373,10 +2379,10 @@ def start_dashboard(host: str, port: int, interval: float) -> None:
                 "[yellow]Try a different port with --port <port_number>[/yellow]"
             )
         else:
-            console.print(f"[red]Error starting server: {e}[/red]")
+            console.print(f"[red]Error starting server: {escape(str(e))}[/red]")
         sys.exit(1)
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         import traceback
 
         traceback.print_exc()
@@ -2449,13 +2455,13 @@ def validate_config(
             )
 
     except FileNotFoundError as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         console.print(
             "\n[yellow]Tip: Specify qontinui library path with --qontinui-path[/yellow]"
         )
         sys.exit(1)
     except Exception as e:
-        console.print(f"[red]Unexpected error: {e}[/red]")
+        console.print(f"[red]Unexpected error: {escape(str(e))}[/red]")
         import traceback
 
         traceback.print_exc()
@@ -2523,7 +2529,7 @@ def ts_check_imports(path: str, strict: bool, output: str | None, format: str) -
             if format == "text":
                 report_text = detector.generate_report(cycles)
                 Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         # Print statistics
         stats = detector.get_statistics()
@@ -2536,7 +2542,7 @@ def ts_check_imports(path: str, strict: bool, output: str | None, format: str) -
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         import traceback
 
         traceback.print_exc()
@@ -2594,7 +2600,7 @@ def ts_dead_code(
         if output:
             report_text = detector.generate_report(filtered_code)
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         # Print statistics
         stats = detector.get_statistics()
@@ -2607,7 +2613,7 @@ def ts_dead_code(
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         import traceback
 
         traceback.print_exc()
@@ -2662,7 +2668,7 @@ def ts_type_coverage(
         if output:
             report_text = analyzer.generate_report(coverage)
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         # Check threshold
         if strict and coverage["percentage"] < threshold:
@@ -2672,7 +2678,7 @@ def ts_type_coverage(
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         import traceback
 
         traceback.print_exc()
@@ -2737,13 +2743,13 @@ def ts_complexity(
         if output:
             report_text = analyzer.generate_report(results)
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         if strict and results["issues"]:
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         import traceback
 
         traceback.print_exc()
@@ -2843,12 +2849,12 @@ def ts_analyze(
         if output:
             report_text = "\n".join(report_lines)
             Path(output).write_text(report_text)
-            console.print(f"\n[green]Comprehensive report saved to:[/green] {output}")
+            console.print(f"\n[green]Comprehensive report saved to:[/green] {escape(output)}")
 
         console.print("\n[bold green]Analysis complete![/bold green]")
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         import traceback
 
         traceback.print_exc()
@@ -2903,7 +2909,7 @@ def rust_import_check(path: str, verbose: bool, output: str | None) -> None:
         if output:
             report_text = detector.generate_report(cycles)
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         # Print statistics
         stats = detector.get_statistics()
@@ -2917,7 +2923,7 @@ def rust_import_check(path: str, verbose: bool, output: str | None) -> None:
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         if verbose:
             import traceback
 
@@ -2992,7 +2998,7 @@ def rust_dead_code(
                         item.name,
                         item.visibility,
                         f"{item.confidence:.0%}",
-                        f"{rel_path}:{item.line_number}",
+                        f"{escape(str(rel_path))}:{item.line_number}",
                     )
 
                 console.print(table)
@@ -3002,7 +3008,7 @@ def rust_dead_code(
         if output:
             report_text = detector.generate_report(dead_code)
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         # Print statistics
         stats = detector.get_stats()
@@ -3015,7 +3021,7 @@ def rust_dead_code(
         console.print(f"  Constants: {stats['consts']}")
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         if verbose:
             import traceback
 
@@ -3061,10 +3067,10 @@ def rust_unsafe(path: str, verbose: bool, output: str | None) -> None:
         if output:
             report_text = analyzer.generate_report(unsafe_blocks)
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         if verbose:
             import traceback
 
@@ -3120,10 +3126,10 @@ def rust_complexity(
         if output:
             report_text = analyzer.generate_report(metrics)
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         if verbose:
             import traceback
 
@@ -3175,7 +3181,7 @@ def rust_analyze(path: str, verbose: bool, output_dir: str | None) -> None:
         if output_path:
             report_file = output_path / "circular_dependencies.txt"
             report_file.write_text(detector.generate_report(cycles))
-            console.print(f"  Report saved to: {report_file}")
+            console.print(f"  Report saved to: {escape(str(report_file))}")
         console.print()
 
         # 2. Dead Code
@@ -3191,7 +3197,7 @@ def rust_analyze(path: str, verbose: bool, output_dir: str | None) -> None:
         if output_path:
             report_file = output_path / "dead_code.txt"
             report_file.write_text(dead_detector.generate_report(dead_code))
-            console.print(f"  Report saved to: {report_file}")
+            console.print(f"  Report saved to: {escape(str(report_file))}")
         console.print()
 
         # 3. Unsafe Code
@@ -3202,7 +3208,7 @@ def rust_analyze(path: str, verbose: bool, output_dir: str | None) -> None:
         if output_path:
             report_file = output_path / "unsafe_code.txt"
             report_file.write_text(unsafe_analyzer.generate_report(unsafe_blocks))
-            console.print(f"  Report saved to: {report_file}")
+            console.print(f"  Report saved to: {escape(str(report_file))}")
         console.print()
 
         # 4. Complexity
@@ -3213,7 +3219,7 @@ def rust_analyze(path: str, verbose: bool, output_dir: str | None) -> None:
         if output_path:
             report_file = output_path / "complexity.txt"
             report_file.write_text(complexity_analyzer.generate_report(metrics))
-            console.print(f"  Report saved to: {report_file}")
+            console.print(f"  Report saved to: {escape(str(report_file))}")
         console.print()
 
         # Summary
@@ -3230,10 +3236,10 @@ def rust_analyze(path: str, verbose: bool, output_dir: str | None) -> None:
         console.print(summary_table)
 
         if output_path:
-            console.print(f"\n[green]All reports saved to:[/green] {output_path}")
+            console.print(f"\n[green]All reports saved to:[/green] {escape(str(output_path))}")
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         if verbose:
             import traceback
 
@@ -3306,7 +3312,7 @@ def check_id_types(
         if output:
             report_text = checker.generate_report()
             Path(output).write_text(report_text)
-            console.print(f"[green]Report saved to:[/green] {output}")
+            console.print(f"[green]Report saved to:[/green] {escape(output)}")
 
         # Print statistics
         stats = checker.get_statistics()
@@ -3333,7 +3339,7 @@ def check_id_types(
             sys.exit(1)
 
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print(f"[red]Error: {escape(str(e))}[/red]")
         if verbose:
             import traceback
 
