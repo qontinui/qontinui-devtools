@@ -3,6 +3,10 @@ Unit tests for JavaToPythonTranslator.
 """
 
 from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
 
 from qontinui_devtools.brobot_migration.core.models import (
     Dependency,
@@ -219,6 +223,72 @@ class TestJavaToPythonTranslator:
             '        user_service.load("invalidUser", None)',
         ]
 
+    def _run_expecting_exception(self, java_body: str, **names: object) -> None:
+        """Run the migrated form of a test that expects an Exception."""
+        lines = self.translator._translate_test_method_full(
+            TestMethod(
+                name="testRun",
+                annotations=["@Test(expected = Exception.class)"],
+                body=java_body,
+            )
+        )
+        namespace: dict[str, Any] = {"pytest": pytest, **names}
+        exec("\n".join(lines), namespace)
+        namespace["test_run"](None)
+
+    @pytest.mark.parametrize(
+        "assertion",
+        [
+            "Mockito.verify(m).bar();",
+            "if (x) Assert.fail();",
+            "checkUser(user);",
+            "fail(a, b);",
+            "assertEquals(x, 1, y, z);",
+            "assertEquals(1, 2);",
+            "helper.check(1);",
+        ],
+    )
+    def test_expected_exception_is_not_the_error_of_an_assertion(
+        self, assertion: str
+    ) -> None:
+        """Test that the migrated test fails if the code under test throws nothing."""
+        helper = Mock()
+        helper.check.side_effect = AssertionError
+
+        with pytest.raises((AssertionError, SyntaxError)):
+            self._run_expecting_exception(
+                f"service.run();\n{assertion}", service=Mock(), helper=helper
+            )
+
+    def test_expected_exception_of_the_code_under_test(self) -> None:
+        """Test that only an error of the code under test is the expected one."""
+        service = Mock()
+        service.run.side_effect = ValueError
+
+        self._run_expecting_exception("service.run();", service=service)
+        with pytest.raises(AssertionError):
+            self._run_expecting_exception("service.run();")
+        with pytest.raises(pytest.skip.Exception):
+            self._run_expecting_exception("list.get(5);")
+        with pytest.raises(pytest.skip.Exception):
+            self._run_expecting_exception("service.run(List.of(1));", service=Mock())
+        self._run_expecting_exception("// list.get(5)\nservice.run();", service=service)
+
+    def test_expected_exception_after_an_expected_exception(self) -> None:
+        """Test that the error of the first block is not taken for the second."""
+        service = Mock()
+        service.run.side_effect = ValueError
+        first = "assertThrows(Exception.class, () -> service.run());\n"
+
+        self._run_expecting_exception(first + "service.run();", service=service)
+        for second in ("assertEquals(1, 2);", "checkUser(1);"):
+            with pytest.raises(AssertionError):
+                self._run_expecting_exception(first + second, service=service)
+        with pytest.raises(pytest.skip.Exception):
+            self._run_expecting_exception(
+                first + "raised.run();", service=service, raised=Mock()
+            )
+
     def test_comment_only_body_is_valid_python(self) -> None:
         """Test that a body of comments still makes a block."""
         assert self.translator._translate_method_body("// test code") == [
@@ -383,23 +453,6 @@ class TestJavaToPythonTranslator:
         lines = self.translator._translate_test_method_full(TestMethod(name="testFoo"))
 
         assert lines[1].startswith("    pytest.skip(")
-
-    def test_expected_exception_does_not_hide_an_assertion(self) -> None:
-        """Test that the error of an assertion is not the expected Exception."""
-        for body in ("assertEquals(x, 1, y, z);", "assertEquals(1, 2);", "fail(a, b);"):
-            lines = self.translator._translate_test_method_full(
-                TestMethod(
-                    name="testRun",
-                    annotations=["@Test(expected = Exception.class)"],
-                    body=body,
-                )
-            )
-            assert lines[1].startswith("    pytest.skip("), body
-            assert lines[2] == "    with pytest.raises(Exception):"
-
-        assert self._first_lines("@Test(expected = Exception.class)")[1] == (
-            "    with pytest.raises(Exception):"
-        )
 
     def test_generated_file_compiles_and_runs(self, tmp_path: Path) -> None:
         """Test that the methods belong to a class that pytest collects."""

@@ -8,7 +8,7 @@ from typing import Any
 from ..core.interfaces import TestTranslator
 from ..core.models import TestFile, TestMethod
 from ..core.unique_names import unique_names
-from .assertion_converter import AssertionConverter, hides_assertion
+from .assertion_converter import AssertionConverter, expect_error
 
 
 class JavaToPythonTranslator(TestTranslator):
@@ -255,15 +255,11 @@ class JavaToPythonTranslator(TestTranslator):
             r"expected\s*=\s*(?:[a-z]\w*\.)*([\w.]+)\.class", test_annotation
         )
         if expected_match:
-            skipped = (
-                ['pytest.skip("Not translated: pytest.raises would hide an assertion")']
-                if hides_assertion(expected_match.group(1), "\n".join(body_lines))
-                else []
-            )
-            body_lines = [
-                *skipped,
-                f"with pytest.raises({expected_match.group(1)}):",
-                *(f"    {line}" for line in body_lines),
+            body_lines = expect_error(
+                expected_match.group(1), method.body, body_lines
+            ) or [
+                'pytest.skip("Not translated: pytest.raises would accept a wrong error")',
+                *body_lines,
             ]
 
         lines.extend([f"    {line}" for line in body_lines])
