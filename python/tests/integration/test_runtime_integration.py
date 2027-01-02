@@ -1,813 +1,392 @@
-"""Integration tests for Phase 3 runtime monitoring tools.
-
-This module tests the integration between:
-- Action Profiler
-- Event Tracer
-- Memory Profiler
-- Performance Dashboard
-
-All tests verify that tools work correctly together and don't interfere
-with each other's operation.
+"""Integration tests of the runtime tools: each test lets several tools work on the
+same action and compares what they report.
 """
-
-# mypy: disable-error-code="call-arg,index,attr-defined"
 
 import asyncio
 import json
-import threading
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from qontinui_devtools.runtime import (
+    DashboardServer,
+    EventTracer,
+    MemoryProfiler,
+    MetricsCollector,
+    calculate_phase_metrics,
+    load_traces,
+    save_traces,
+)
 
-# Mock implementations for testing the API
+from .helpers import (
+    Viewer,
+    operations,
+    profiler_in_session,
+    report_action,
+    running,
+    sleep_seconds,
+    trace_operation,
+    view,
+    wait_until,
+)
 
-
-class ActionProfiler:
-    """Mock Action Profiler for testing."""
-
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.profiles: list[Any] = []
-
-    def start(self) -> None:
-        """Start profiling."""
-        self.is_running = True
-
-    def stop(self) -> None:
-        """Stop profiling."""
-        self.is_running = False
-
-    def profile(self, func: Any) -> Any:
-        """Decorator to profile a function."""
-
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            start = time.perf_counter()
-            result = func(*args, **kwargs)
-            duration = time.perf_counter() - start
-            self.profiles.append(
-                {
-                    "function": func.__name__,
-                    "duration": duration,
-                    "timestamp": time.time(),
-                }
-            )
-            return result
-
-        return wrapper
-
-    def get_profile_data(self) -> dict[str, Any]:
-        """Get collected profile data."""
-        return {
-            "profiles": self.profiles,
-            "total_calls": len(self.profiles),
-            "total_time": sum(p["duration"] for p in self.profiles),
-        }
-
-    def export(self, output_path: Path, format: str = "json") -> None:
-        """Export profile data."""
-        data = self.get_profile_data()
-        with open(output_path, "w") as f:
-            json.dump(data, f, indent=2)
+pytestmark = pytest.mark.integration
 
 
-class EventTracer:
-    """Mock Event Tracer for testing."""
-
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.events: list[Any] = []
-
-    def start(self) -> None:
-        """Start tracing."""
-        self.is_running = True
-
-    def stop(self) -> None:
-        """Stop tracing."""
-        self.is_running = False
-
-    def trace_event(self, event_type: str, data: dict[str, Any]) -> None:
-        """Trace an event."""
-        if self.is_running:
-            self.events.append(
-                {
-                    "type": event_type,
-                    "data": data,
-                    "timestamp": time.time(),
-                    "thread_id": threading.get_ident(),
-                }
-            )
-
-    def get_events(self, event_type: str | None = None) -> list[dict[str, Any]]:
-        """Get traced events."""
-        if event_type:
-            return [e for e in self.events if e["type"] == event_type]
-        return self.events
-
-    def export(self, output_path: Path, format: str = "json") -> None:
-        """Export event data."""
-        with open(output_path, "w") as f:
-            json.dump(self.events, f, indent=2)
-
-
-class MemoryProfiler:
-    """Mock Memory Profiler for testing."""
-
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.snapshots: list[Any] = []
-
-    def start(self) -> None:
-        """Start memory profiling."""
-        self.is_running = True
-        self._take_snapshot()
-
-    def stop(self) -> None:
-        """Stop memory profiling."""
-        self.is_running = False
-        self._take_snapshot()
-
-    def _take_snapshot(self) -> None:
-        """Take a memory snapshot."""
-        import sys
-
-        self.snapshots.append(
-            {
-                "timestamp": time.time(),
-                "memory_mb": sys.getsizeof(self.snapshots) / (1024 * 1024),
-                "objects": len(self.snapshots),
-            }
-        )
-
-    def get_memory_usage(self) -> dict[str, float]:
-        """Get current memory usage."""
-        if not self.snapshots:
-            return {"current_mb": 0, "peak_mb": 0}
-
-        current = self.snapshots[-1]["memory_mb"]
-        peak = max(s["memory_mb"] for s in self.snapshots)
-
-        return {
-            "current_mb": current,
-            "peak_mb": peak,
-            "snapshots": len(self.snapshots),
-        }
-
-    def export(self, output_path: Path, format: str = "json") -> None:
-        """Export memory profile data."""
-        with open(output_path, "w") as f:
-            json.dump(self.snapshots, f, indent=2)
-
-
-class PerformanceDashboard:
-    """Mock Performance Dashboard for testing."""
-
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
-        self.is_running = False
-        self.metrics: dict[Any, Any] = {}
-
-    def start(self) -> None:
-        """Start dashboard."""
-        self.is_running = True
-
-    def stop(self) -> None:
-        """Stop dashboard."""
-        self.is_running = False
-
-    def update_metrics(self, metrics: dict[str, Any]) -> None:
-        """Update dashboard metrics."""
-        self.metrics.update(metrics)
-
-    def get_metrics(self) -> dict[str, Any]:
-        """Get current metrics."""
-        return self.metrics
-
-
-@pytest.mark.integration
 class TestProfilerEventTracerIntegration:
     """Test integration between ActionProfiler and EventTracer."""
 
-    def test_profiler_and_tracer_together(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-    ) -> None:
-        """Test that profiler and tracer can run simultaneously."""
-        # Initialize tools
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
+    def test_profiler_and_tracer_together(self, sample_action_instance: Any) -> None:
+        """Test that the stages of a trace become the phases of the profile."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
 
-        # Start both
-        profiler.start()
-        tracer.start()
+        with profiler.profile_action("sample", "run") as profile:
+            tracer.start_trace("run", "action")
+            for number in range(5):
+                result = sample_action_instance._process_iteration(number)
+                tracer.checkpoint("run", f"{number}:{result['type']}")
+            trace = tracer.complete_trace("run")
+            profile.phases.update(trace.get_stage_latencies())
 
-        try:
-            # Execute action with both tools active
-            @profiler.profile
-            def execute_with_events() -> Any:
-                tracer.trace_event("action_start", {"action": "sample"})
-                result = sample_action_instance.execute(iterations=5)
-                tracer.trace_event("action_end", {"action": "sample", "result": result})
-                return result
+        names = [f"{i}:{kind}" for i, kind in enumerate(operations(5))]
+        assert [cp.name for cp in trace.checkpoints] == ["trace_start", *names]
 
-            result = execute_with_events()
+        session = profiler.end_session()
+        phases = calculate_phase_metrics(session.profiles)
+        assert list(phases) == [
+            f"{before} -> {after}"
+            for before, after in zip(["trace_start", *names], names, strict=False)
+        ]
+        traced = trace.checkpoints[-1].timestamp - trace.checkpoints[0].timestamp
+        assert sum(p["total"] for p in phases.values()) == pytest.approx(traced)
+        assert session.profiles[0].success
+        assert session.profiles[0].duration >= 0.005 + 0.008 + 0.003 + 0.005 + 0.008
+        assert tracer.analyze_flow().completed_events == 1
 
-            # Verify both tools captured data
-            profile_data = profiler.get_profile_data()
-            events = tracer.get_events()
+    def test_profiler_captures_tracer_overhead(self) -> None:
+        """Test that the profiler measures what tracing costs."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
 
-            assert profile_data["total_calls"] > 0
-            assert len(events) >= 2  # At least start and end events
-            assert result is not None
+        outside = time.process_time()
+        with profiler.profile_action("trace", "2000 events") as profile:
+            inside = time.process_time()
+            for number in range(2000):
+                tracer.start_trace(str(number), "event")
+                tracer.checkpoint(str(number), "handled")
+                tracer.complete_trace(str(number))
+            tracing = time.process_time() - inside
+        outside = time.process_time() - outside
 
-            # Verify event ordering
-            start_events = tracer.get_events("action_start")
-            end_events = tracer.get_events("action_end")
-            assert len(start_events) == 1
-            assert len(end_events) == 1
-            assert start_events[0]["timestamp"] < end_events[0]["timestamp"]
-
-        finally:
-            profiler.stop()
-            tracer.stop()
-
-    def test_profiler_captures_tracer_overhead(
-        self,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        sample_action_instance: Any,
-    ) -> None:
-        """Test that profiler can measure tracer overhead."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-
-        # Measure without tracer
-        profiler.start()
-
-        @profiler.profile
-        def without_tracer() -> Any:
-            return sample_action_instance.execute(iterations=3)
-
-        without_tracer()
-        profiler.stop()
-        data_without = profiler.get_profile_data()
-
-        # Reset and measure with tracer
-        profiler = ActionProfiler(profiler_config)
-        profiler.start()
-        tracer.start()
-
-        @profiler.profile
-        def with_tracer() -> Any:
-            for i in range(3):
-                tracer.trace_event("iteration", {"index": i})
-            return sample_action_instance.execute(iterations=3)
-
-        with_tracer()
-        tracer.stop()
-        profiler.stop()
-        data_with = profiler.get_profile_data()
-
-        # Verify overhead is minimal (< 10%)
-        time_without = data_without["total_time"]
-        time_with = data_with["total_time"]
-
-        overhead_percent = ((time_with - time_without) / time_without) * 100
-        assert (
-            overhead_percent < 10
-        ), f"Tracer overhead too high: {overhead_percent:.2f}%"
-
-    def test_concurrent_profiling_and_tracing(
-        self, concurrent_action: Any, profiler_config: Any, event_tracer_config: Any
-    ) -> None:
-        """Test profiler and tracer with concurrent execution."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-
-        profiler.start()
-        tracer.start()
-
-        def worker(thread_id: int) -> Any:
-            tracer.trace_event("thread_start", {"thread_id": thread_id})
-
-            @profiler.profile
-            def execute() -> Any:
-                result = concurrent_action.execute_threaded(thread_id, iterations=5)
-                tracer.trace_event(
-                    "thread_complete", {"thread_id": thread_id, "result": result}
-                )
-                return result
-
-            return execute()
-
-        # Run multiple threads
-        threads: list[Any] = []
-        for i in range(5):
-            t = threading.Thread(target=worker, args=(i,))
-            threads.append(t)
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        profiler.stop()
-        tracer.stop()
-
-        # Verify data from all threads
-        profile_data = profiler.get_profile_data()
-        tracer.get_events()
-
-        assert profile_data["total_calls"] >= 5  # At least one per thread
-        assert len(tracer.get_events("thread_start")) == 5
-        assert len(tracer.get_events("thread_complete")) == 5
+        assert tracer.analyze_flow().completed_events == 2000
+        assert 0 < tracing <= profile.cpu_time <= outside
+        # Measured: about 0.01 ms per event
+        assert profile.cpu_time / 2000 < 0.001
 
     def test_event_tracer_during_profiled_error(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
+        self, sample_action_instance: Any
     ) -> None:
-        """Test that tracer captures events when profiled function errors."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
+        """Test that both tools record an action that fails."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
 
-        profiler.start()
-        tracer.start()
+        with pytest.raises(RuntimeError, match="Simulated action error"):
+            with profiler.profile_action("sample", "failing"):
+                tracer.start_trace("failing", "action", {"action": "error_test"})
+                try:
+                    sample_action_instance.execute_with_error()
+                except RuntimeError as e:
+                    tracer.checkpoint("failing", "error", {"message": str(e)})
+                    raise
+                tracer.complete_trace("failing")
 
-        @profiler.profile
-        def execute_with_error() -> None:
-            tracer.trace_event("action_start", {"action": "error_test"})
-            try:
-                sample_action_instance.execute_with_error()
-            except RuntimeError as e:
-                tracer.trace_event(
-                    "action_error", {"error": str(e), "type": type(e).__name__}
-                )
-                raise
-            finally:
-                tracer.trace_event("action_end", {"action": "error_test"})
-
-        with pytest.raises(RuntimeError):
-            execute_with_error()
-
-        profiler.stop()
-        tracer.stop()
-
-        # Verify error was captured
-        error_events = tracer.get_events("action_error")
-        assert len(error_events) == 1
-        assert "Simulated" in error_events[0]["data"]["error"]
-
-        # Verify we still got start and end events
-        assert len(tracer.get_events("action_start")) == 1
-        assert len(tracer.get_events("action_end")) == 1
+        profile = profiler.end_session().profiles[0]
+        assert not profile.success
+        trace = tracer.get_trace("failing")
+        assert trace is not None
+        assert [cp.name for cp in trace.checkpoints] == ["trace_start", "error"]
+        assert trace.checkpoints[0].metadata == {"action": "error_test"}
+        assert trace.checkpoints[1].metadata == {"message": profile.error}
+        flow = tracer.analyze_flow()
+        assert (flow.completed_events, flow.lost_events) == (0, 1)
 
 
-@pytest.mark.integration
+@pytest.mark.usefixtures("light_heap")
 class TestMemoryProfilerIntegration:
-    """Test integration of MemoryProfiler with other tools."""
+    """Test integration of MemoryProfiler with other tools.
+
+    The memory intensive action allocates 64 MB. Half of it is the limit, because the
+    process may return or take other memory meanwhile.
+    """
 
     def test_memory_profiler_with_action_profiler(
-        self,
-        memory_intensive_action: Any,
-        profiler_config: Any,
-        memory_profiler_config: Any,
+        self, memory_intensive_action: Any
     ) -> None:
-        """Test memory profiler alongside action profiler."""
-        profiler = ActionProfiler(profiler_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
+        """Test that both profilers see the memory of an action, and its release."""
+        profiler = profiler_in_session()
+        memory = MemoryProfiler(enable_tracemalloc=False)
+        memory.start()
+        baseline = memory.baseline
+        assert baseline is not None
 
-        profiler.start()
-        mem_profiler.start()
+        with profiler.profile_action("allocate") as allocate:
+            count = memory_intensive_action.execute()
+        full = memory.take_snapshot()
+        with profiler.profile_action("release") as release:
+            memory_intensive_action.cleanup()
+        empty = memory.take_snapshot()
+        memory.stop()
 
-        @profiler.profile
-        def allocate_memory() -> Any:
-            return memory_intensive_action.execute(size_mb=10)
-
-        allocate_memory()
-
-        mem_profiler.stop()
-        profiler.stop()
-
-        # Verify both captured data
-        profile_data = profiler.get_profile_data()
-        memory_data = mem_profiler.get_memory_usage()
-
-        assert profile_data["total_calls"] > 0
-        assert memory_data["peak_mb"] >= 0
-        assert memory_data["snapshots"] >= 2  # Start and stop snapshots
+        assert allocate.memory_delta > 32 * 1024 * 1024
+        assert release.memory_delta < -32 * 1024 * 1024
+        allocated = memory.compare_snapshots(baseline, full)
+        assert allocated["memory_diff_mb"] > 32
+        assert allocated["type_diffs"]["int"] == pytest.approx(count, rel=0.01)
+        released = memory.compare_snapshots(full, empty)
+        assert released["memory_diff_mb"] < -32
+        assert released["type_diffs"]["int"] == pytest.approx(-count, rel=0.01)
+        usage = memory.get_memory_usage()
+        assert usage["peak_mb"] == full.total_mb
+        assert usage["current_mb"] == empty.total_mb
 
     def test_memory_profiler_with_event_tracer(
-        self,
-        memory_intensive_action: Any,
-        memory_profiler_config: Any,
-        event_tracer_config: Any,
+        self, memory_intensive_action: Any, temp_test_dir: Path
     ) -> None:
-        """Test memory profiler with event tracer."""
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-        tracer = EventTracer(event_tracer_config)
+        """Test that events carry the memory usage into the trace file."""
+        memory = MemoryProfiler(enable_tracemalloc=False)
+        tracer = EventTracer()
+        memory.start()
 
-        mem_profiler.start()
-        tracer.start()
+        tracer.start_trace("allocation", "memory", memory.get_memory_usage())
+        memory_intensive_action.execute()
+        memory.take_snapshot()
+        tracer.checkpoint("allocation", "allocated", memory.get_memory_usage())
+        tracer.complete_trace("allocation")
+        memory.stop()
 
-        tracer.trace_event("allocation_start", {})
-        result = memory_intensive_action.execute(size_mb=5)
-        tracer.trace_event("allocation_end", {"elements": result})
-
-        memory_data = mem_profiler.get_memory_usage()
-        tracer.trace_event("memory_snapshot", memory_data)
-
-        mem_profiler.stop()
-        tracer.stop()
-
-        # Verify events captured memory state
-        snapshot_events = tracer.get_events("memory_snapshot")
-        assert len(snapshot_events) > 0
-        assert "current_mb" in snapshot_events[0]["data"]
-
-    def test_memory_cleanup_verification(
-        self, memory_intensive_action: Any, memory_profiler_config: Any
-    ) -> None:
-        """Test that memory profiler detects cleanup."""
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-
-        mem_profiler.start()
-
-        # Allocate memory
-        memory_intensive_action.execute(size_mb=10)
-        usage_after_alloc = mem_profiler.get_memory_usage()
-
-        # Clean up
-        memory_intensive_action.cleanup()
-        usage_after_cleanup = mem_profiler.get_memory_usage()
-
-        mem_profiler.stop()
-
-        # Peak should be higher than current after cleanup
-        assert usage_after_alloc["current_mb"] >= 0
-        assert usage_after_cleanup["peak_mb"] >= usage_after_alloc["current_mb"]
+        path = str(temp_test_dir / "events.json")
+        save_traces(tracer.get_all_traces(), path)
+        before, after = (cp.metadata for cp in load_traces(path)[0].checkpoints)
+        assert (before["snapshots"], after["snapshots"]) == (1, 2)
+        assert after["current_mb"] > before["current_mb"] + 32
+        assert after["current_mb"] == memory.snapshots[1].total_mb
 
 
-@pytest.mark.integration
 class TestDashboardIntegration:
-    """Test integration of PerformanceDashboard with monitoring tools."""
+    """Test what a viewer of the dashboard sees of the other tools."""
 
+    @pytest.mark.usefixtures("light_heap")
     def test_dashboard_with_all_tools(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-        dashboard_config: Any,
+        self, sample_action_instance: Any, memory_intensive_action: Any
     ) -> None:
-        """Test dashboard integration with all monitoring tools."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-        dashboard = PerformanceDashboard(dashboard_config)
+        """Test that the dashboard shows the figures of all monitoring tools."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False)
+        collector = MetricsCollector(sample_interval=0.01)
+        memory.start()
 
-        # Start all tools
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-        dashboard.start()
+        with running(DashboardServer("127.0.0.1", 0, collector)) as url:
+            for number in range(5):
+                with profiler.profile_action("sample") as profile:
+                    trace_operation(
+                        tracer, str(number), sample_action_instance, number
+                    )
+                report_action(collector, profile)
+            for trace in tracer.get_all_traces():
+                collector.record_event(trace.total_latency, trace.completed)
+            memory_intensive_action.execute()
+            shown = view(url)
+        memory.stop()
 
-        try:
-            # Execute action
-            @profiler.profile
-            def execute_monitored() -> Any:
-                tracer.trace_event("action_start", {})
-                result = sample_action_instance.execute(iterations=5)
-                tracer.trace_event("action_end", {})
-                return result
+        session = profiler.end_session()
+        assert shown["actions"]["total_actions"] == 5
+        assert shown["actions"]["success_rate"] == 100
+        assert shown["actions"]["avg_duration"] == pytest.approx(
+            session.summary["avg_duration"]
+        )
+        assert shown["events"]["events_processed"] == 5
+        assert shown["events"]["avg_processing_time"] == pytest.approx(
+            tracer.analyze_flow().avg_latency
+        )
+        assert memory.baseline is not None
+        assert shown["system"]["memory_mb"] > memory.baseline.rss_mb + 32
 
-            execute_monitored()
+    def test_dashboard_live_updates(self, sample_action_instance: Any) -> None:
+        """Test that an open dashboard shows each action soon after it ends."""
+        profiler = profiler_in_session()
+        collector = MetricsCollector(sample_interval=0.01)
 
-            # Update dashboard with all metrics
-            dashboard.update_metrics(
-                {
-                    "profiler": profiler.get_profile_data(),
-                    "events": tracer.get_events(),
-                    "memory": mem_profiler.get_memory_usage(),
-                }
-            )
-
-            # Verify dashboard has all data
-            metrics = dashboard.get_metrics()
-            assert "profiler" in metrics
-            assert "events" in metrics
-            assert "memory" in metrics
-            assert metrics["profiler"]["total_calls"] > 0
-            assert len(metrics["events"]) > 0
-
-        finally:
-            dashboard.stop()
-            mem_profiler.stop()
-            tracer.stop()
-            profiler.stop()
-
-    def test_dashboard_live_updates(
-        self, sample_action_instance: Any, profiler_config: Any, dashboard_config: Any
-    ) -> None:
-        """Test that dashboard receives live updates during execution."""
-        profiler = ActionProfiler(profiler_config)
-        dashboard = PerformanceDashboard(dashboard_config)
-
-        profiler.start()
-        dashboard.start()
-
-        metrics_snapshots: list[Any] = []
-
-        @profiler.profile
-        def execute_with_updates() -> None:
-            for i in range(5):
-                sample_action_instance._process_iteration(i)
-
-                # Update dashboard periodically
-                dashboard.update_metrics(profiler.get_profile_data())
-                metrics_snapshots.append(dashboard.get_metrics().copy())
-
-                time.sleep(0.01)
-
-        execute_with_updates()
-
-        profiler.stop()
-        dashboard.stop()
-
-        # Verify metrics increased over time
-        assert len(metrics_snapshots) >= 5
-        first_calls = metrics_snapshots[0].get("total_calls", 0)
-        last_calls = metrics_snapshots[-1].get("total_calls", 0)
-        assert last_calls > first_calls
-
-    def test_dashboard_concurrent_updates(
-        self, concurrent_action: Any, profiler_config: Any, dashboard_config: Any
-    ) -> None:
-        """Test dashboard with concurrent metric updates."""
-        profiler = ActionProfiler(profiler_config)
-        dashboard = PerformanceDashboard(dashboard_config)
-
-        profiler.start()
-        dashboard.start()
-
-        def worker(thread_id: int) -> Any:
-            @profiler.profile
-            def execute() -> Any:
-                result = concurrent_action.execute_threaded(thread_id, iterations=10)
-                # Each thread updates dashboard
-                dashboard.update_metrics(
-                    {f"thread_{thread_id}": profiler.get_profile_data()}
+        with (
+            running(DashboardServer("127.0.0.1", 0, collector)) as url,
+            Viewer(url) as viewer,
+        ):
+            assert viewer.receive()["actions"]["total_actions"] == 0
+            for number in range(3):
+                collector.set_current_action(f"step {number}")
+                with profiler.profile_action("sample") as profile:
+                    sample_action_instance._process_iteration(number)
+                report_action(collector, profile)
+                # The viewer asks for nothing. The server sends the news by itself.
+                shown = viewer.receive_until(
+                    lambda metrics, done=number + 1: (  # type: ignore[misc]
+                        metrics["actions"]["total_actions"] >= done
+                    )
                 )
-                return result
-
-            return execute()
-
-        threads: list[Any] = []
-        for i in range(3):
-            t = threading.Thread(target=worker, args=(i,))
-            threads.append(t)
-            t.start()
-
-        for t in threads:
-            t.join()
-
-        profiler.stop()
-        dashboard.stop()
-
-        # Verify dashboard has data from all threads
-        metrics = dashboard.get_metrics()
-        thread_metrics = [k for k in metrics.keys() if k.startswith("thread_")]
-        assert len(thread_metrics) == 3
+                assert shown["actions"]["total_actions"] == number + 1
+                assert shown["actions"]["current_action"] == f"step {number}"
 
 
-@pytest.mark.integration
+@pytest.mark.usefixtures("light_heap")
 class TestAllToolsConcurrently:
-    """Test all Phase 3 tools running concurrently."""
+    """Test all runtime tools running at the same time."""
 
-    def test_all_tools_no_interference(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-        dashboard_config: Any,
-    ) -> None:
-        """Test that all tools can run together without interference."""
-        # Initialize all tools
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-        dashboard = PerformanceDashboard(dashboard_config)
+    def test_all_tools_no_interference(self, sample_action_instance: Any) -> None:
+        """Test that each tool records all, and only, its own data."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.01)
+        collector = MetricsCollector(sample_interval=0.01)
 
-        # Start all tools
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-        dashboard.start()
+        memory.start()
+        with running(DashboardServer("127.0.0.1", 0, collector)) as url:
+            for number in range(10):
+                with profiler.profile_action("sample") as profile:
+                    tracer.start_trace(str(number), "iteration")
+                    sample_action_instance.execute(iterations=3)
+                    tracer.complete_trace(str(number))
+                report_action(collector, profile)
+            shown = view(url)
+            wait_until(lambda: len(memory.snapshots) >= 4, "background snapshots")
+        memory.stop()
+        last = memory.take_snapshot()
 
-        successful_executions = 0
+        assert sample_action_instance.counter == 30
+        session = profiler.end_session()
+        assert session.summary["successful_actions"] == 10
+        assert session.summary["min_duration"] >= sleep_seconds(3)
+        flow = tracer.analyze_flow()
+        assert (flow.total_events, flow.completed_events) == (10, 10)
+        assert shown["actions"]["total_actions"] == 10
+        assert memory.sampling_errors == []
+        # The memory profiler sees what the other two hold
+        assert last.objects_by_type["ActionProfile"] == 10
+        assert last.objects_by_type["EventTrace"] == 10
+        # And each snapshot itself
+        assert last.objects_by_type["MemorySnapshot"] == len(memory.snapshots) - 1
 
-        try:
-            # Execute multiple iterations with all tools active
-            for i in range(10):
+    def test_all_tools_with_async_execution(self, sample_action_instance: Any) -> None:
+        """Test that all tools record an action that runs in an event loop."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False, snapshot_interval=0.01)
 
-                @profiler.profile
-                def execute_iteration(iteration_num: int = i) -> Any:
-                    tracer.trace_event("iteration_start", {"iteration": iteration_num})
-
-                    result = sample_action_instance.execute(iterations=3)
-
-                    tracer.trace_event(
-                        "iteration_end", {"iteration": iteration_num, "result": result}
-                    )
-
-                    # Update dashboard
-                    dashboard.update_metrics(
-                        {
-                            "iteration": iteration_num,
-                            "profiler": profiler.get_profile_data(),
-                            "events_count": len(tracer.get_events()),
-                            "memory": mem_profiler.get_memory_usage(),
-                        }
-                    )
-
-                    return result
-
-                result = execute_iteration()
-                assert result is not None
-                successful_executions += 1
-
-                time.sleep(0.01)
-
-        finally:
-            dashboard.stop()
-            mem_profiler.stop()
-            tracer.stop()
-            profiler.stop()
-
-        # Verify all tools captured data
-        assert successful_executions == 10
-
-        profile_data = profiler.get_profile_data()
-        assert profile_data["total_calls"] >= 10
-
-        events = tracer.get_events()
-        assert len(events) >= 20  # At least start and end for each iteration
-
-        memory_data = mem_profiler.get_memory_usage()
-        assert memory_data["snapshots"] >= 2
-
-        metrics = dashboard.get_metrics()
-        assert "iteration" in metrics
-        assert metrics["iteration"] == 9  # Last iteration
-
-    def test_all_tools_with_async_execution(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-    ) -> None:
-        """Test all tools with async action execution."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-
-        async def execute_async_monitored() -> Any:
-            tracer.trace_event("async_start", {})
-
-            @profiler.profile
-            def sync_wrapper() -> Any:
-                # Since we can't profile async directly, wrap it
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                result = loop.run_until_complete(
-                    sample_action_instance.execute_async(iterations=5)
-                )
-                loop.close()
+        async def monitored() -> Any:
+            with profiler.profile_action("async", "run"):
+                tracer.start_trace("run", "async")
+                result = await sample_action_instance.execute_async(iterations=5)
+                tracer.checkpoint("run", "executed", {"results": result["results"]})
+                tracer.complete_trace("run")
                 return result
 
-            result = sync_wrapper()
-            tracer.trace_event("async_end", {"result": result})
-            return result
+        memory.start()
+        result = asyncio.run(monitored())
+        wait_until(lambda: len(memory.snapshots) >= 3, "background snapshots")
+        memory.stop()
 
-        # Run async execution
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        result = loop.run_until_complete(execute_async_monitored())
-        loop.close()
+        assert [r["iteration"] for r in result["results"]] == [0, 1, 2, 3, 4]
+        profile = profiler.end_session().profiles[0]
+        assert profile.success
+        # asyncio may wake up earlier than asked, by the resolution of its clock
+        assert profile.duration > 0.9 * 5 * (0.005 + 0.01)
+        trace = tracer.get_trace("run")
+        assert trace is not None and trace.completed
+        assert trace.checkpoints[1].metadata == {"results": result["results"]}
+        assert memory.sampling_errors == []
 
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
+    def test_all_tools_error_handling(self, sample_action_instance: Any) -> None:
+        """Test that all tools report a failed action and work on after it."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False)
+        collector = MetricsCollector(sample_interval=0.01)
 
-        # Verify all tools captured data
-        assert result is not None
-        assert profiler.get_profile_data()["total_calls"] > 0
-        assert len(tracer.get_events()) >= 2
-        assert mem_profiler.get_memory_usage()["snapshots"] >= 2
-
-    def test_all_tools_error_handling(
-        self,
-        sample_action_instance: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
-    ) -> None:
-        """Test that all tools handle errors gracefully."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
-
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
-
-        @profiler.profile
-        def execute_with_error() -> None:
-            tracer.trace_event("before_error", {})
+        def perform(event_id: str, action: Any) -> None:
             try:
-                sample_action_instance.execute_with_error()
-            except RuntimeError as e:
-                tracer.trace_event(
-                    "error_caught",
-                    {"error": str(e), "memory": mem_profiler.get_memory_usage()},
-                )
-                raise
+                with profiler.profile_action("sample", event_id) as profile:
+                    tracer.start_trace(event_id, "action")
+                    action()
+                    tracer.complete_trace(event_id)
+            finally:
+                report_action(collector, profile)
+                memory.take_snapshot()
 
-        with pytest.raises(RuntimeError):
-            execute_with_error()
+        memory.start()
+        with running(DashboardServer("127.0.0.1", 0, collector)) as url:
+            with pytest.raises(RuntimeError, match="Simulated action error"):
+                perform("failing", sample_action_instance.execute_with_error)
+            perform("working", lambda: sample_action_instance.execute(2))
+            shown = view(url)
+        memory.stop()
 
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Verify tools still have valid data after error
-        assert profiler.get_profile_data()["total_calls"] > 0
-        assert len(tracer.get_events("error_caught")) == 1
-        assert mem_profiler.get_memory_usage()["snapshots"] >= 2
+        failing, working = profiler.end_session().profiles
+        assert (failing.success, failing.error) == (False, "Simulated action error")
+        assert (working.success, working.error) == (True, None)
+        assert failing.memory_after > 0
+        assert failing.peak_memory >= failing.memory_after
+        assert [t.event_id for t in tracer.get_all_traces() if t.completed] == [
+            "working"
+        ]
+        assert shown["actions"]["error_count"] == 1
+        assert shown["actions"]["success_rate"] == 50
+        assert len(memory.snapshots) == 3
 
     def test_tools_export_integration(
-        self,
-        sample_action_instance: Any,
-        temp_test_dir: Any,
-        profiler_config: Any,
-        event_tracer_config: Any,
-        memory_profiler_config: Any,
+        self, sample_action_instance: Any, temp_test_dir: Path
     ) -> None:
-        """Test that all tools can export their data."""
-        profiler = ActionProfiler(profiler_config)
-        tracer = EventTracer(event_tracer_config)
-        mem_profiler = MemoryProfiler(memory_profiler_config)
+        """Test that the JSON files of all tools describe the same run."""
+        profiler = profiler_in_session()
+        tracer = EventTracer()
+        memory = MemoryProfiler(enable_tracemalloc=False)
 
-        profiler.start()
-        tracer.start()
-        mem_profiler.start()
+        memory.start()
+        for number in range(3):
+            with profiler.profile_action("sample", f"run_{number}"):
+                trace_operation(
+                    tracer, f"run_{number}", sample_action_instance, number
+                )
+        memory.take_snapshot()
+        memory.stop()
 
-        # Execute some actions
-        @profiler.profile
-        def execute() -> Any:
-            tracer.trace_event("action", {})
-            return sample_action_instance.execute(iterations=5)
+        files = {
+            name: temp_test_dir / f"{name}.json"
+            for name in ("profile", "events", "timeline", "memory")
+        }
+        profiler.export_to_json(str(files["profile"]))
+        save_traces(tracer.get_all_traces(), str(files["events"]))
+        tracer.export_trace_timeline(str(files["timeline"]))
+        memory.export(str(files["memory"]))
+        profile, events, timeline, usage = (
+            json.loads(file.read_text()) for file in files.values()
+        )
 
-        execute()
-
-        mem_profiler.stop()
-        tracer.stop()
-        profiler.stop()
-
-        # Export all data
-        profiler_export = temp_test_dir / "profiler.json"
-        tracer_export = temp_test_dir / "events.json"
-        memory_export = temp_test_dir / "memory.json"
-
-        profiler.export(profiler_export, format="json")
-        tracer.export(tracer_export, format="json")
-        mem_profiler.export(memory_export, format="json")
-
-        # Verify all exports exist and contain valid JSON
-        assert profiler_export.exists()
-        assert tracer_export.exists()
-        assert memory_export.exists()
-
-        with open(profiler_export) as f:
-            profiler_data = json.load(f)
-            assert "total_calls" in profiler_data
-
-        with open(tracer_export) as f:
-            events_data = json.load(f)
-            assert len(events_data) > 0
-
-        with open(memory_export) as f:
-            memory_data = json.load(f)
-            assert len(memory_data) > 0
+        runs = ["run_0", "run_1", "run_2"]
+        assert [p["action_id"] for p in profile["profiles"]] == runs
+        assert profile["summary"]["total_actions"] == 3
+        assert [e["event_id"] for e in events["events"]] == runs
+        assert load_traces(str(files["events"])) == tracer.get_all_traces()
+        stages = [e for e in timeline["traceEvents"] if e["ph"] == "X"]
+        latencies = [
+            int(latency * 1_000_000)
+            for trace in tracer.get_all_traces()
+            for latency in trace.get_stage_latencies().values()
+        ]
+        assert [stage["dur"] for stage in stages] == latencies
+        assert len(latencies) == 3
+        assert [s["total_mb"] for s in usage["snapshots"]] == [
+            snapshot.total_mb for snapshot in memory.snapshots
+        ]
+        assert usage["snapshots"][1]["objects_by_type"]["EventTrace"] == 3
+        assert usage["summary"]["snapshots"] == 2
