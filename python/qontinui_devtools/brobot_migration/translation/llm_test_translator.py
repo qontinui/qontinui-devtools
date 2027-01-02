@@ -71,9 +71,6 @@ class LLMTestTranslator(TestTranslator):
         Returns:
             LLMTranslationResult with code and metadata
         """
-        if not self.llm_client:
-            raise ValueError("LLM client not configured. Cannot perform translation.")
-
         # Build comprehensive prompt
         prompt = self._build_translation_prompt(test_file)
 
@@ -357,8 +354,7 @@ public class {test_file.class_name} {{
             LLM response text
         """
         if not self.llm_client:
-            # Return mock response for testing
-            return self._generate_mock_response(prompt)
+            raise ValueError("LLM client not configured. Cannot perform translation.")
 
         try:
             # This would be implemented based on your LLM client
@@ -388,39 +384,6 @@ public class {test_file.class_name} {{
 
         except Exception as e:
             raise RuntimeError(f"LLM call failed: {str(e)}") from e
-
-    def _generate_mock_response(self, prompt: str) -> str:
-        """Generate mock LLM response for testing."""
-        if "JSON format" in prompt:
-            return json.dumps(
-                {
-                    "translated_code": '''"""
-Migrated test file from Java using LLM translation.
-"""
-
-import pytest
-from unittest.mock import Mock, patch
-from qontinui.core import QontinuiCore
-
-class TestExample:
-    """Migrated from Java test class."""
-
-    def test_example_method(self) -> Any:
-        """Test method translated by LLM."""
-        # LLM-generated test logic
-        result = True
-        assert result is True
-''',
-                    "confidence": 0.85,
-                    "notes": ["Mock LLM translation for testing"],
-                    "patterns": ["JUnit test pattern"],
-                    "suggestions": ["Add more specific assertions"],
-                }
-            )
-        else:
-            return '''def test_example_method(self):
-    """LLM translated method."""
-    assert True'''
 
     def _parse_llm_response(
         self, response: str, test_file: TestFile

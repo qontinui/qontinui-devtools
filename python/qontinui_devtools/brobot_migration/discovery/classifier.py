@@ -7,21 +7,36 @@ from typing import Any
 
 from ..core.models import GuiModel, MockUsage, TestFile, TestType
 
-# Too short to match inside another word: "unit", "with" and "editor" all contain "it".
-_WHOLE_WORD_INDICATORS = {"it"}
+# "FileSystemTest" and "ComponentRendererTest" are about a system or a component; only
+# "SystemTest" or a directory "system" is a test level.
+_WHOLE_NAME_INDICATORS = {"system", "component"}
 
 
 def has_indicator(text: str, indicators: list[str]) -> bool:
-    """Check if a path or class name contains one of the lowercase indicators."""
-    words = {
-        word.lower()
-        for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+", text)
+    """Check if a directory or class name contains one of the lowercase indicators."""
+    names = {
+        re.sub(r"(?<=.)tests?$", "", name.lower())
+        for name in re.split(r"[^A-Za-z0-9]+", text)
     }
-    lowered = text.lower()
-    return any(
-        indicator in (words if indicator in _WHOLE_WORD_INDICATORS else lowered)
-        for indicator in indicators
-    )
+    # "DoItTest", "unit" and "editor" contain "it"; a test level is spelled it or IT
+    words = set(re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+", text))
+
+    def matches(indicator: str) -> bool:
+        if indicator == "it":
+            return not words.isdisjoint({"it", "IT"})
+        if indicator in _WHOLE_NAME_INDICATORS:
+            return indicator in names
+        return indicator in text.lower()
+
+    return any(matches(indicator) for indicator in indicators)
+
+
+def source_subdirectory(test_file: TestFile) -> str:
+    """Get the directory of a test, below the scanned directory if that is known."""
+    directory = test_file.path.parent
+    if test_file.source_directory:
+        directory = directory.relative_to(test_file.source_directory)
+    return str(directory)
 
 
 class TestClassifier:
@@ -283,7 +298,8 @@ class TestClassifier:
     def _has_integration_path_indicators(self, test_file: TestFile) -> bool:
         """Check if test file path contains integration test indicators."""
         return has_indicator(
-            str(test_file.path), self.integration_indicators["path_indicators"]
+            source_subdirectory(test_file),
+            self.integration_indicators["path_indicators"],
         )
 
     def _has_integration_class_indicators(self, test_file: TestFile) -> bool:

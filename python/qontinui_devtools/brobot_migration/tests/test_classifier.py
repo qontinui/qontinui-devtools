@@ -422,6 +422,11 @@ public class ServiceTest {
 
         assert is_integration("/project/it/UserServiceTest.java")
         assert is_integration("/project/UserServiceIT.java")
+        assert is_integration("/project/system/UserServiceTest.java")
+        assert is_integration("/project/SystemTest.java")
+        assert not is_integration("/project/DoItTest.java")
+        assert not is_integration("/project/FileSystemTest.java")
+        assert not is_integration("/project/systems/ComponentRendererTest.java")
         assert not is_integration("/project/unit/TextEditorTest.java")
 
     def test_has_integration_class_indicators(self) -> None:

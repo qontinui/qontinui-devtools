@@ -8,7 +8,7 @@ from typing import Any
 
 from ..core.interfaces import TestScanner
 from ..core.models import Dependency, TestFile, TestType
-from .classifier import has_indicator
+from .classifier import has_indicator, source_subdirectory
 
 
 class BrobotTestScanner(TestScanner):
@@ -46,18 +46,22 @@ class BrobotTestScanner(TestScanner):
 
         test_files: list[Any] = []
 
-        # Find all Java files matching test patterns
-        for pattern in self.java_test_patterns:
-            for java_file in path.rglob(pattern):
-                # Skip excluded paths
-                if self._is_excluded(java_file):
-                    continue
+        # A file can match more than one pattern
+        java_files = {
+            java_file
+            for pattern in self.java_test_patterns
+            for java_file in path.rglob(pattern)
+        }
+        for java_file in sorted(java_files):
+            # Skip excluded paths
+            if self._is_excluded(java_file):
+                continue
 
-                # Check if it's actually a test file
-                if self._is_test_file(java_file):
-                    test_file = self._create_test_file(java_file)
-                    if test_file:
-                        test_files.append(test_file)
+            # Check if it's actually a test file
+            if self._is_test_file(java_file):
+                test_file = self._create_test_file(java_file, path)
+                if test_file:
+                    test_files.append(test_file)
 
         return test_files
 
@@ -82,7 +86,7 @@ class BrobotTestScanner(TestScanner):
             "acceptance",
         ]
 
-        if has_indicator(str(test_file.path), integration_indicators):
+        if has_indicator(source_subdirectory(test_file), integration_indicators):
             return TestType.INTEGRATION
 
         # Check for Spring Boot test annotations in dependencies
@@ -199,12 +203,15 @@ class BrobotTestScanner(TestScanner):
             # UnicodeDecodeError: Invalid file encoding
             return False
 
-    def _create_test_file(self, java_file: Path) -> TestFile | None:
+    def _create_test_file(
+        self, java_file: Path, source_directory: Path | None = None
+    ) -> TestFile | None:
         """
         Create a TestFile object from a Java file path.
 
         Args:
             java_file: Path to Java file
+            source_directory: The scanned directory the file was found in
 
         Returns:
             TestFile object or None if creation fails
@@ -224,6 +231,8 @@ class BrobotTestScanner(TestScanner):
                 test_type=TestType.UNKNOWN,  # Will be classified later
                 class_name=class_name,
                 package=package,
+                original_content=java_file.read_text(encoding="utf-8"),
+                source_directory=source_directory,
             )
 
             # Extract dependencies

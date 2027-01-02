@@ -66,10 +66,9 @@ class TestHybridTranslationIntegration:
         assert "def test_addition(self):" in utility_result
         assert "def test_subtraction(self):" in utility_result
 
-        # Test LLM translator (without actual LLM client)
-        llm_result = self.llm_translator.translate_test_file(test_file)
-        assert "import pytest" in llm_result
-        assert "class TestCalculator:" in llm_result
+        # Without a client the LLM translator has nothing to translate with
+        with pytest.raises(ValueError, match="LLM client not configured"):
+            self.llm_translator.translate_test_file(test_file)
 
         # Test hybrid translator
         hybrid_result = self.hybrid_translator.translate_test_file(test_file)
@@ -77,7 +76,7 @@ class TestHybridTranslationIntegration:
         assert "class TestCalculator:" in hybrid_result
 
         # Verify all results are valid Python
-        for result in [utility_result, llm_result, hybrid_result]:
+        for result in [utility_result, hybrid_result]:
             try:
                 compile(result, "<string>", "exec")
             except SyntaxError as e:
@@ -115,9 +114,11 @@ class TestHybridTranslationIntegration:
 
         # Verify basic structure
         assert "import pytest" in result
-        assert "from unittest.mock import" in result
         assert "class TestUserService:" in result
         assert "def test_find_user(self):" in result
+        # The utility leaves invalid Python, and there is no client to ask
+        assert "pytest.skip(" in result
+        assert test_file.path in self.hybrid_translator.untranslated_files
 
         # Verify it's valid Python
         try:
@@ -178,12 +179,13 @@ class TestHybridTranslationIntegration:
         assert isinstance(utility_result, str)
 
         # Test LLM method translation
-        llm_result = self.llm_translator.translate_test_method(java_method)
-        assert isinstance(llm_result, str)
+        with pytest.raises(ValueError, match="LLM client not configured"):
+            self.llm_translator.translate_test_method(java_method)
 
         # Test hybrid method translation
         hybrid_result = self.hybrid_translator.translate_test_method(java_method)
-        assert isinstance(hybrid_result, str)
+        assert "#             assertEquals(5, result);" in hybrid_result
+        assert hybrid_result.splitlines()[-1].startswith("pytest.skip(")
 
     def test_assertion_translation(self) -> None:
         """Test assertion-level translation functionality."""
@@ -200,13 +202,9 @@ class TestHybridTranslationIntegration:
             utility_result = self.utility_translator.translate_assertions(assertion)
             assert isinstance(utility_result, str)
 
-            # Test LLM assertion translation
-            llm_result = self.llm_translator.translate_assertions(assertion)
-            assert isinstance(llm_result, str)
-
             # Test hybrid assertion translation
             hybrid_result = self.hybrid_translator.translate_assertions(assertion)
-            assert isinstance(hybrid_result, str)
+            assert hybrid_result == utility_result
 
     def test_translation_statistics_tracking(self) -> None:
         """Test that translation statistics are tracked correctly."""

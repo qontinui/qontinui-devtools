@@ -18,6 +18,7 @@ from .core.models import (
     TestResult,
     TestResults,
 )
+from .core.unique_names import unique_names
 from .discovery.classifier import TestClassifier
 from .discovery.scanner import BrobotTestScanner
 from .execution.hybrid_test_translator import HybridTestTranslator
@@ -261,19 +262,22 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
         # Ensure target directory exists
         target_path.mkdir(parents=True, exist_ok=True)
 
-        for test_file in test_files:
+        target_files = self._generate_target_paths(test_files, target_path)
+        for test_file, target_file in zip(test_files, target_files, strict=True):
             try:
                 self.logger.debug(f"Migrating test file: {test_file.path}")
 
                 # Translate the test file
                 python_code = self.translator.translate_test_file(test_file)
 
-                # Generate target file path
-                target_file = self._generate_target_path(test_file, target_path)
-
                 # Write the migrated test
                 target_file.parent.mkdir(parents=True, exist_ok=True)
                 target_file.write_text(python_code, encoding="utf-8")
+
+                if test_file.path in self.translator.untranslated_files:
+                    raise RuntimeError(
+                        f"not translated, {target_file} only holds skipped tests"
+                    )
 
                 migration_results.append(
                     {
@@ -383,6 +387,17 @@ class TestMigrationOrchestrator(MigrationOrchestrator):
 
                 if analysis.suggested_fixes:
                     self.logger.info(f"  Suggested fixes: {analysis.suggested_fixes}")
+
+    def _generate_target_paths(
+        self, test_files: list[TestFile], target_path: Path
+    ) -> list[Path]:
+        """Generate a target path of its own for each test file."""
+        suffix = "_test.py"
+        paths = [self._generate_target_path(file, target_path) for file in test_files]
+        return [
+            Path(f"{name}{suffix}")
+            for name in unique_names([str(path).removesuffix(suffix) for path in paths])
+        ]
 
     def _generate_target_path(self, test_file: TestFile, target_path: Path) -> Path:
         """Generate the target path for a migrated test file."""

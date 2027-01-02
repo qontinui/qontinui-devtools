@@ -5,10 +5,12 @@ Hybrid test translator that combines utility-based and LLM-based translation.
 import logging
 import textwrap
 import time
+from pathlib import Path
 from typing import Any
 
 from ..core.interfaces import TestTranslator
-from ..core.models import TestFile, TestType
+from ..core.models import TestFile, TestMethod, TestType
+from ..core.unique_names import unique_names
 from .llm_test_translator import LLMTestTranslator
 from .python_test_generator import PythonTestGenerator
 
@@ -68,6 +70,9 @@ class HybridTestTranslator(TestTranslator):
         self.enable_llm_validation = enable_llm_validation and llm_client is not None
 
         self.logger = logging.getLogger(__name__)
+
+        # Java files that only got a skipped placeholder
+        self.untranslated_files: set[Path] = set()
 
         # Statistics tracking
         self.stats = {
@@ -182,9 +187,9 @@ class HybridTestTranslator(TestTranslator):
             return self.llm_translator.translate_test_method(method_code)
         except Exception as e:
             self.logger.error(f"LLM method translation failed: {e}")
-            return (
-                f"# TODO: Failed to translate method\n# Original: {method_code}\npass"
-            )
+            original = textwrap.indent(method_code, "# ", lambda _: True)
+            reason = f"Not translated: {e}"
+            return f"{original}\npytest.skip({reason!r})"
 
     def translate_assertions(self, assertion_code: str) -> str:
         """
@@ -199,8 +204,8 @@ class HybridTestTranslator(TestTranslator):
         # Try utility first (it's good at simple assertions)
         utility_result = self.utility_translator.translate_assertions(assertion_code)
 
-        # If utility produced a reasonable result, use it
-        if utility_result and "assert" in utility_result:
+        # The utility returns what it cannot convert as it is
+        if utility_result != assertion_code.strip().removesuffix(";"):
             return utility_result
 
         # Fall back to LLM for complex assertions
@@ -208,7 +213,7 @@ class HybridTestTranslator(TestTranslator):
             return self.llm_translator.translate_assertions(assertion_code)
         except Exception as e:
             self.logger.error(f"Assertion translation failed: {e}")
-            return f"# TODO: Failed to translate assertion: {assertion_code}"
+            return utility_result
 
     def _try_utility_translation(self, test_file: TestFile) -> TranslationResult:
         """Try utility-based translation and evaluate the result."""
@@ -400,7 +405,11 @@ If improvements are needed, provide the corrected Python code.
             return llm_result
 
     def _create_fallback_translation(self, test_file: TestFile) -> str:
-        """Create a minimal working Python test as fallback."""
+        """Create a skipped test for each Java test that was not translated."""
+        self.untranslated_files.add(test_file.path)
+        self.logger.warning(
+            f"Nothing was translated for {test_file.class_name}: its tests are skipped"
+        )
         class_name = f"Test{test_file.class_name.replace('Test', '')}"
 
         content = f'''"""
@@ -409,22 +418,22 @@ Manual review and completion required.
 """
 
 import pytest
-from unittest.mock import Mock
-from qontinui.core import QontinuiCore
 
 
 class {class_name}:
-    """Migrated from {test_file.class_name}."""
-
-    def setup_method(self) -> None:
-        """Set up test fixtures."""
-        self.qontinui = QontinuiCore()
+    """Not translated from {test_file.class_name}."""
 
 '''
 
-        # Add placeholder test methods
-        for test_method in test_file.test_methods:
-            method_name = self.utility_translator._convert_method_name(test_method.name)
+        # A file without any test would not show up as skipped
+        test_methods = test_file.test_methods or [TestMethod(name="notTranslated")]
+        method_names = unique_names(
+            [
+                self.utility_translator._convert_method_name(method.name)
+                for method in test_methods
+            ]
+        )
+        for test_method, method_name in zip(test_methods, method_names, strict=True):
             java_body = test_method.body or "No body available"
             if len(java_body) > 200:
                 java_body = java_body[:200] + "..."
@@ -437,7 +446,7 @@ class {class_name}:
         # Original Java method: {test_method.name}
         # TODO: Translate the following Java code:
 {commented_body}
-        pytest.skip("Translation incomplete - manual review required")
+        pytest.skip("Not translated from {test_file.path.name} - manual review required")
 
 '''
 

@@ -8,12 +8,13 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
 from ..cli import TestMigrationCLI
 from ..core.models import MigrationConfig
+from ..execution.hybrid_test_translator import HybridTestTranslator
 from ..orchestrator import TestMigrationOrchestrator
 from ..reporting.dashboard import MigrationReportingDashboard
 
@@ -135,25 +136,46 @@ public class BrobotMockTest {
 
         # Create orchestrator
         orchestrator = TestMigrationOrchestrator(config)
+        llm_client = Mock()
+        llm_client.complete.return_value = (
+            "import pytest\n\n\nclass TestMigrated:\n"
+            "    def test_sum(self):\n        assert 1 + 1 == 2\n"
+        )
+        orchestrator.translator = HybridTestTranslator(
+            llm_client, llm_confidence_threshold=0.0
+        )
 
         # Execute migration
         orchestrator.migrate_test_suite(source_dir, target_dir)
 
-        # Verify migration state
-        assert len(orchestrator.migration_state["discovered_tests"]) > 0
+        # The LLM got the Java code of each file
+        prompts = [call.kwargs["prompt"] for call in llm_client.complete.mock_calls]
+        for java_file in source_dir.iterdir():
+            assert any(java_file.read_text() in prompt for prompt in prompts)
 
-        # Check that Python test files were created
-        python_files = list(target_dir.glob("*.py"))
-        assert len(python_files) > 0
-
-        # Verify at least one test was successfully migrated
-        successful_migrations = orchestrator.migration_state["migrated_tests"]
-        assert len(successful_migrations) > 0
-
-        # Check migration progress
+        assert len(list(target_dir.glob("*.py"))) == 3
         progress = orchestrator.get_migration_progress()
-        assert progress["discovered_tests"] > 0
-        assert progress["migrated_tests"] > 0
+        assert progress["discovered_tests"] == 3
+        assert progress["migrated_tests"] == 3
+        assert progress["failed_migrations"] == 0
+
+    def test_migration_without_llm_client_reports_nothing_translated(
+        self, temp_workspace: Any
+    ) -> None:
+        """Test that no file that was not translated counts as migrated."""
+        _, source_dir, target_dir = temp_workspace
+        orchestrator = TestMigrationOrchestrator(
+            MigrationConfig(
+                source_directories=[source_dir], target_directory=target_dir
+            )
+        )
+
+        results = orchestrator.migrate_test_suite(source_dir, target_dir)
+
+        progress = orchestrator.get_migration_progress()
+        assert progress["migrated_tests"] == 0
+        assert progress["failed_migrations"] == 3
+        assert (results.skipped_tests, results.total_tests) == (3, 3)
 
     @patch("qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
     @patch("qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")

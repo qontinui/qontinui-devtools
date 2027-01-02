@@ -94,6 +94,7 @@ class TestFile:
     setup_methods: list[TestMethod] = field(default_factory=list)
     teardown_methods: list[TestMethod] = field(default_factory=list)
     original_content: str = ""
+    source_directory: Path | None = None
 
 
 @dataclass

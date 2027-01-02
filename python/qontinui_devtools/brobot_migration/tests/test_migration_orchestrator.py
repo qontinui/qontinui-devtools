@@ -352,7 +352,7 @@ public class SampleTest {
 
         target_path = orchestrator._generate_target_path(test_file, target_dir)
 
-        # pytest collects only names that end in "_test.py"
+        # pytest collects "*_test.py" but not "*_tests.py"
         assert target_path == target_dir / "module/com/example/SampleTests_test.py"
 
     def test_generate_target_path_outside_the_source_directories(
@@ -400,6 +400,31 @@ public class SampleTest {
         # Verify flat structure
         assert target_path.parent == target_dir
         assert target_path.name == "Sample_test.py"
+
+    def test_flat_structure_keeps_files_of_the_same_name(
+        self, temp_directories: Any
+    ) -> None:
+        """Test that no migrated file overwrites another."""
+        source_dir, target_dir = temp_directories
+        for directory in ("a", "b"):
+            (source_dir / directory).mkdir()
+            (source_dir / directory / "UserTest.java").write_text(
+                "import org.junit.Test;\n"
+            )
+        orchestrator = TestMigrationOrchestrator(
+            MigrationConfig(
+                source_directories=[source_dir],
+                target_directory=target_dir,
+                preserve_structure=False,
+            )
+        )
+
+        orchestrator._migrate_tests(orchestrator._discover_tests(source_dir), target_dir)
+
+        assert {path.name for path in target_dir.iterdir()} == {
+            "User_test.py",
+            "User_2_test.py",
+        }
 
     def test_error_handling_in_migration(
         self, orchestrator: Any, temp_directories: Any
@@ -515,6 +540,5 @@ public class SimpleTest {
         # Execute migration
         orchestrator.migrate_test_suite(source_dir, target_dir)
 
-        # If migration was successful, we should have execution results
-        if orchestrator.migration_state["migrated_tests"]:
-            assert orchestrator.migration_state["execution_results"] is not None
+        # Without an LLM client the file holds one skipped test
+        assert orchestrator.migration_state["execution_results"].skipped_tests == 1

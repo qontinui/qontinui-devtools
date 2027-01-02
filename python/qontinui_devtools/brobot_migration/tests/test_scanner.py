@@ -416,3 +416,33 @@ public class ExampleTest {
         # Should handle gracefully and return None
         test_file = self.scanner._create_test_file(non_existent)
         assert test_file is None
+
+    def test_scanned_file_keeps_its_java_code(self, tmp_path: Path) -> None:
+        """Test that the translators get the code, and each file once."""
+        java_code = (
+            "import org.junit.Test;\n\n"
+            "public class TestUserTest {\n    @Test public void testIt() {}\n}\n"
+        )
+        (tmp_path / "TestUserTest.java").write_text(java_code)
+        self.scanner.java_test_patterns = ["*Test.java", "Test*.java"]
+
+        test_files = self.scanner.scan_directory(tmp_path)
+
+        assert [file.original_content for file in test_files] == [java_code]
+
+    def test_directories_above_the_source_do_not_classify(self, tmp_path: Path) -> None:
+        """Test that only the directories below the scanned one name a test level."""
+        source = tmp_path / "system" / "src"
+        for name in ("unit/UserTest.java", "integration/UserTest.java"):
+            (source / name).parent.mkdir(parents=True)
+            (source / name).write_text("import org.junit.Test;\n")
+
+        test_types = {
+            file.path.parent.name: file.test_type
+            for file in self.scanner.scan_directory(source)
+        }
+
+        assert test_types == {
+            "unit": TestType.UNIT,
+            "integration": TestType.INTEGRATION,
+        }

@@ -379,3 +379,12 @@ This translation preserves the test intent.
         assert result.translated_code == invalid_response
         assert result.confidence_score == 0.6
         assert "Parsed from unstructured response" in result.translation_notes
+
+    def test_nothing_is_made_up_without_client(self) -> None:
+        """Test that no test that always passes stands for the Java code."""
+        translator = LLMTestTranslator()
+
+        with pytest.raises(ValueError, match="LLM client not configured"):
+            translator.translate_test_method("public void testFoo() {}")
+        with pytest.raises(ValueError, match="LLM client not configured"):
+            translator.translate_assertions("assertTrue(x);")

@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import pytest
+
 from qontinui_devtools.brobot_migration.core.models import (
     MockUsage,
     TestFile,
@@ -19,6 +21,7 @@ from qontinui_devtools.brobot_migration.execution.hybrid_test_translator import 
 from qontinui_devtools.brobot_migration.execution.llm_test_translator import (
     LLMTestTranslator,
 )
+from qontinui_devtools.brobot_migration.execution.pytest_runner import PytestRunner
 
 
 class TestLLMTranslationValidation:
@@ -312,19 +315,20 @@ class TestSimple:
         assert "assert" in result or "TODO" in result
 
     def test_translate_assertions_llm_fallback(self) -> None:
-        """Test LLM fallback for assertion translation."""
-        java_assertion = "assertEquals(expected, actual)"
+        """Test that the LLM gets what the utility leaves unconverted."""
+        self.translator.llm_translator = LLMTestTranslator(
+            Mock(complete=Mock(return_value="assert check(x)"))
+        )
 
-        # Mock utility to return empty result
-        with patch.object(
-            self.translator.utility_translator, "translate_assertions"
-        ) as mock_utility:
-            mock_utility.return_value = ""
+        result = self.translator.translate_assertions("assertThat(x, custom(1));")
 
-            result = self.translator.translate_assertions(java_assertion)
+        assert result == "assert check(x)"
 
-            assert isinstance(result, str)
-            assert len(result) > 0
+    def test_unconverted_assertion_stays_without_client(self) -> None:
+        """Test that an assertion is not dropped or replaced by one that passes."""
+        java_assertion = "assertThat(x, custom(1))"
+
+        assert self.translator.translate_assertions(java_assertion) == java_assertion
 
     def test_create_hybrid_translation_utility_better(self) -> None:
         """Test hybrid translation when utility result is better."""
@@ -518,3 +522,19 @@ class TestSimple:
                 assert len(result) > 0
                 # Should contain fallback content
                 assert "Fallback translation" in result or "import pytest" in result
+
+    def test_nothing_translated_is_skipped_and_recorded(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Test a file of which neither translator knows a test."""
+        test_file = TestFile(
+            path=Path("UserTest.java"), test_type=TestType.UNIT, class_name="UserTest"
+        )
+
+        code = self.translator.translate_test_file(test_file)
+
+        assert self.translator.untranslated_files == {test_file.path}
+        assert "Nothing was translated for UserTest" in caplog.text
+        (tmp_path / "test_user.py").write_text(code)
+        results = PytestRunner().run_test_suite(tmp_path)
+        assert (results.skipped_tests, results.total_tests) == (1, 1)
