@@ -328,6 +328,8 @@ result = tester.test_function(
 
 if result.race_detected:
     print(f"Race detected! Failed: {result.failed}")
+elif result.timed_out:
+    print("Timed out: the function may be deadlocked")
 else:
     print("No race detected")
 ```

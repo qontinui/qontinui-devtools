@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from qontinui_devtools.concurrency import RaceConditionDetector
 from qontinui_devtools.reporting import ReportAggregator
 
 
@@ -213,6 +214,63 @@ def world() -> None:
             assert section.id == "concurrency"
             assert section.severity == "success"
             assert "No race conditions" in section.content
+
+    def test_unparsed_file_is_not_reported_as_clean(self) -> None:
+        """A file that cannot be parsed must not produce an all-clear."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "broken.py").write_text("def broken(:\n")
+            aggregator = ReportAggregator(tmpdir, verbose=False)
+            aggregator.results = {"concurrency": aggregator._run_concurrency_analysis()}
+
+            section = aggregator._create_concurrency_section()
+
+            assert section.severity == "warning"
+            assert "Not analyzed: 1 file(s)" in section.content
+            assert "broken.py" in section.content
+            assert "in concurrent code" not in section.content
+            assert section.metrics["files_not_analyzed"] == 1
+            recommendations = aggregator._create_recommendations_section()
+            assert recommendations.severity == "warning"
+            assert "No major issues found" not in recommendations.content
+
+    def test_failure_is_listed_only_for_its_own_file(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A detector that raises on one file must not taint the others."""
+        original = RaceConditionDetector.find_shared_state
+
+        def fail_on_bad(detector: RaceConditionDetector) -> list:
+            if any("bad<>" in path for path in detector.contexts):
+                raise RuntimeError("boom <x>")
+            return original(detector)
+
+        monkeypatch.setattr(RaceConditionDetector, "find_shared_state", fail_on_bad)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for name in ("bad<>.py", "good_one.py", "good_two.py"):
+                (Path(tmpdir) / name).write_text("x = 1\n")
+            aggregator = ReportAggregator(tmpdir, verbose=False)
+            aggregator.results = {"concurrency": aggregator._run_concurrency_analysis()}
+
+            section = aggregator._create_concurrency_section()
+
+            assert "Not analyzed: 1 file(s)" in section.content
+            assert "bad&lt;&gt;.py" in section.content
+            assert "boom &lt;x&gt;" in section.content
+
+    def test_analysis_that_did_not_run_is_not_reported_as_clean(self) -> None:
+        """An unavailable detector must not produce an all-clear."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            aggregator = ReportAggregator(tmpdir, verbose=False)
+            aggregator.results = {
+                "concurrency": {"race_conditions": 0, "error": ""}
+            }
+
+            section = aggregator._create_concurrency_section()
+
+            assert section.severity == "warning"
+            assert "Concurrency analysis did not run" in section.content
+            recommendations = aggregator._create_recommendations_section()
+            assert "No major issues found" not in recommendations.content
 
     def test_create_concurrency_section_with_issues(self) -> None:
         """Test creating concurrency section with race conditions."""

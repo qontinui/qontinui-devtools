@@ -40,6 +40,8 @@ def concurrent_test(
         result = test_my_function()
         if result.race_detected:
             print("Race condition found!")
+        elif result.timed_out:
+            print("Timed out: the function may be deadlocked")
     """
 
     def decorator(func: Callable) -> Callable:

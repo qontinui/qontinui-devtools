@@ -206,20 +206,23 @@ class ReportAggregator:
         try:
             from ..concurrency import RaceConditionDetector
 
-            detector = RaceConditionDetector()
             race_conditions: list[Any] = []
+            parse_errors: dict[str, str] = {}
 
             # Scan all Python files
             for py_file in self.project_path.rglob("*.py"):
+                # One detector per file, so a failure stays with its own file
+                detector = RaceConditionDetector()
                 try:
-                    races = detector.analyze_file(str(py_file))
-                    race_conditions.extend(races)
-                except Exception:
-                    pass
+                    race_conditions.extend(detector.analyze_file(str(py_file)))
+                    parse_errors.update(detector.parse_errors)
+                except Exception as e:
+                    parse_errors[str(py_file)] = f"{type(e).__name__}: {e}"
 
             return {
                 "race_conditions": len(race_conditions),
                 "race_details": race_conditions,
+                "parse_errors": parse_errors,
             }
         except ImportError:
             return {"race_conditions": 0, "error": "Concurrency module not available"}
@@ -412,8 +415,18 @@ class ReportAggregator:
         concurrency = self.results.get("concurrency", {})
         race_conditions = concurrency.get("race_conditions", 0)
         race_details = concurrency.get("race_details", [])
+        parse_errors = concurrency.get("parse_errors", {})
+        error = concurrency.get("error")
 
-        if race_conditions == 0:
+        if error is not None:
+            severity = "warning"
+            content = (
+                f"<p>⚠ Concurrency analysis did not run: {html.escape(error)}</p>"
+            )
+        elif race_conditions == 0 and parse_errors:
+            severity = "warning"
+            content = "<p>No race conditions detected in the analyzed files.</p>"
+        elif race_conditions == 0:
             severity = "success"
             content = "<p>✓ No race conditions detected in concurrent code.</p>"
         elif race_conditions <= 2:
@@ -438,8 +451,17 @@ class ReportAggregator:
             content += "</ul>"
             content += "<p><strong>Critical:</strong> Add proper synchronization to prevent data races.</p>"
 
+        if parse_errors:
+            if severity == "success":
+                severity = "warning"
+            content += f"<p>⚠ Not analyzed: {len(parse_errors)} file(s)</p><ul>"
+            for path, reason in list(parse_errors.items())[:5]:
+                content += f"<li>{html.escape(f'{path}: {reason}')}</li>"
+            content += "</ul>"
+
         metrics = {
             "race_conditions": race_conditions,
+            "files_not_analyzed": len(parse_errors),
         }
 
         return ReportSection(
@@ -482,6 +504,18 @@ class ReportAggregator:
                 "📐 <strong>Follow Single Responsibility Principle</strong>: Each class should have one reason to change."
             )
 
+        # An analysis that is incomplete cannot support an all-clear
+        concurrency = self.results.get("concurrency", {})
+        incomplete = (
+            concurrency.get("error") is not None
+            or bool(concurrency.get("parse_errors"))
+        )
+        findings = len(recommendations)
+        if incomplete:
+            recommendations.append(
+                "❓ <strong>Complete the concurrency analysis</strong>: Some code was not checked for race conditions."
+            )
+
         if not recommendations:
             content = (
                 "<p>✓ Excellent! No major issues found. Keep up the good work!</p>"
@@ -497,7 +531,7 @@ class ReportAggregator:
             for rec in recommendations:
                 content += f"<li>{rec}</li>"
             content += "</ol>"
-            severity = "warning" if len(recommendations) <= 2 else "error"
+            severity = "warning" if findings <= 2 else "error"
 
         return ReportSection(
             id="recommendations",
