@@ -81,9 +81,10 @@ def example_visualize_graph(tracer: ImportTracer) -> None:
     png_path = output_dir / "import_graph.png"
     try:
         visualize_import_graph(
-            tracer.get_graph(),
+            tracer.get_all_imports(),
             str(png_path),
             highlight_cycles=True,
+            cycles=tracer.find_circular_dependencies(),
             layout="dot",
             title="Import Dependency Graph",
         )
@@ -102,9 +103,10 @@ def example_visualize_graph(tracer: ImportTracer) -> None:
     dot_path = output_dir / "import_graph.dot"
     try:
         visualize_import_graph(
-            tracer.get_graph(),
+            tracer.get_all_imports(),
             str(dot_path),
             highlight_cycles=True,
+            cycles=tracer.find_circular_dependencies(),
         )
         print(f"✓ DOT file saved to: {dot_path}")
     except Exception as e:
@@ -115,7 +117,7 @@ def example_visualize_graph(tracer: ImportTracer) -> None:
     try:
         circular = tracer.find_circular_dependencies()
         generate_html_report(
-            tracer.get_graph(),
+            tracer.get_all_imports(),
             str(html_path),
             circular,
             title="Import Analysis Report",

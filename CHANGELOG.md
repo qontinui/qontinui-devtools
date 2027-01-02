@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `generate_flame_graph()` always failed.
 - `aggregate_stacks()` and `get_hot_paths()` of the flame graphs take samples as
   `(seconds, stack)` and report seconds, not numbers of samples.
+- `import graph` draws the graph of a project's imports, as PNG, SVG or PDF. Before, it only
+  said that it was coming soon.
 - `profile action --flame-graph` draws a flame graph of the actions, as SVG or for
   speedscope, and prints the call paths that took the most time.
 
@@ -32,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Functions in the function graph are named with their class, as in `module.Class.method`.
 - `import check` reports the shortest cycle through each import instead of every cycle, and
   leaves out imports inside functions and under `TYPE_CHECKING`.
+- `import check` ends with exit code 1 if it fails, also without `--strict`.
+- `import trace --output` draws the graph without `--visualize` as well.
+- `architecture graph` and `import graph` take the format from the name of the `--output`
+  file unless you give `--format`. A name with another ending is an error.
 
 ### Removed
 
@@ -61,7 +67,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never found any.
 - `import check` finds cycles through relative and aliased imports. Its suggestions fit
   how the modules use the imported names. Before, they could break the code.
+- `import trace --depth` and `--exclude` leave out modules. Before, they had no effect.
+- `import trace` finds modules in the current directory. It ends with an error for a module
+  that the tool itself has loaded, instead of reporting no circular dependencies.
+- The graph of `import trace` shows modules whose names begin like one of the standard
+  library, such as `requests`, and no longer shows the tool itself.
 - The module, class and function graphs show the edges between modules.
+- `architecture graph` writes images to the directory in `--output`, not to the current one,
+  and highlights cycles in HTML as well. Images of modules are drawn: before, Graphviz
+  rejected them. They show full names.
 
 ## [1.1.0] - 2025-10-28
 

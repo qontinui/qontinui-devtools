@@ -259,6 +259,7 @@ class DependencyGraphVisualizer:
         format: str = "png",
         layout: str = "dot",
         highlight_cycles: bool = True,
+        clusters: bool = False,
     ) -> None:
         """Create a visualization of the dependency graph.
 
@@ -269,12 +270,14 @@ class DependencyGraphVisualizer:
             format: Output format - "png", "svg", "pdf", or "html"
             layout: Layout algorithm - "dot", "neato", "fdp", "circo"
             highlight_cycles: Whether to highlight circular dependencies
+            clusters: Whether to draw a box around each package, except in "html"
         """
+        cycles = self.detect_cycles(nodes, edges) if highlight_cycles else []
         if format == "html":
-            self.generate_html_interactive(nodes, edges, output_path)
+            self.generate_html_interactive(nodes, edges, output_path, cycles)
         else:
             self._generate_static(
-                nodes, edges, output_path, format, layout, highlight_cycles
+                nodes, edges, output_path, format, layout, cycles, clusters
             )
 
     def _generate_static(
@@ -284,7 +287,8 @@ class DependencyGraphVisualizer:
         output_path: str,
         format: str,
         layout: str,
-        highlight_cycles: bool,
+        cycles: list[list[str]],
+        clusters: bool,
     ) -> None:
         """Generate a static visualization using graphviz."""
         try:
@@ -297,27 +301,28 @@ class DependencyGraphVisualizer:
 
         from .graphviz_gen import generate_dot
 
-        # Detect cycles if requested
-        cycles: list[list[str]] = []
-        if highlight_cycles:
-            cycles = self.detect_cycles(nodes, edges)
-            if cycles:
-                self._log(f"Found {len(cycles)} circular dependencies")
-
         # Generate DOT format
         dot_string = generate_dot(
-            nodes, edges, title="Dependency Graph", rankdir="TB", cycles=cycles
+            nodes,
+            edges,
+            title="Dependency Graph",
+            rankdir="TB",
+            cycles=cycles,
+            clusters=clusters,
         )
 
         # Render using graphviz
         dot = graphviz.Source(dot_string, engine=layout)
-        output_file = Path(output_path).stem
-        dot.render(output_file, format=format, cleanup=True)
+        Path(output_path).write_bytes(dot.pipe(format=format))
 
         self._log(f"Saved {format} visualization to {output_path}")
 
     def generate_html_interactive(
-        self, nodes: list[GraphNode], edges: list[GraphEdge], output_path: str
+        self,
+        nodes: list[GraphNode],
+        edges: list[GraphEdge],
+        output_path: str,
+        cycles: list[list[str]] | None = None,
     ) -> None:
         """Generate an interactive HTML visualization.
 
@@ -325,11 +330,12 @@ class DependencyGraphVisualizer:
             nodes: List of graph nodes
             edges: List of graph edges
             output_path: Path to save the HTML file
+            cycles: Cycles to highlight in red
         """
         from .html_graph import generate_html_graph
 
         html_content = generate_html_graph(
-            nodes, edges, title="Interactive Dependency Graph"
+            nodes, edges, title="Interactive Dependency Graph", cycles=cycles
         )
 
         with open(output_path, "w", encoding="utf-8") as f:

@@ -185,10 +185,10 @@ qontinui-devtools import graph ./src --output deps.pdf --format pdf --no-cluster
 ```
 
 **Graph Features:**
-- Color-coded by package
+- Colored by coupling: modules with many imports, in either direction, are red
 - Shows import direction with arrows
 - Highlights circular dependencies in red
-- Optional package clustering for better organization
+- Draws a box around the modules of each package, unless you give `--no-clusters`
 
 ---
 

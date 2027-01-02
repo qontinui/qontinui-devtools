@@ -15,6 +15,7 @@ import importlib.util
 import sys
 import threading
 import time
+import types
 import unittest
 import warnings
 from collections.abc import Iterator
@@ -37,6 +38,7 @@ from qontinui_devtools.import_analysis import (  # noqa: E402
     ImportEvent,
     ImportGraph,
     ImportTracer,
+    import_tracer,
 )
 
 
@@ -489,6 +491,65 @@ def test_finished_module_closes_no_cycle(project: Any) -> None:
 
     assert edges(tracer, "trlate") == {("trlate_a", "trlate_b")}
     assert tracer.find_circular_dependencies() == []
+
+
+@pytest.mark.parametrize("statement", ["import trlink_y", "from trlink_y import V"])
+def test_cycle_through_a_module_that_was_loaded_before(
+    project: Any, statement: str
+) -> None:
+    """Test that a function of a loaded module can be part of a cycle."""
+    project(
+        trlink_r="import trlink_h\nimport trlink_y\n",
+        trlink_h="def load():\n    import trlink_x\n",
+        trlink_y="import trlink_h\ntrlink_h.load()\nV = 1\n",
+        trlink_x=f"{statement}\n",
+    )
+    fails = "from" in statement
+    with (
+        ImportTracer() as tracer,
+        pytest.raises(ImportError) if fails else contextlib.nullcontext(),
+    ):
+        importlib.import_module("trlink_r")
+
+    y, h, x = "trlink_y", "trlink_h", "trlink_x"
+    assert tracer.find_circular_dependencies() == [[y, h, x, y]]
+    assert {(y, h), (h, x), (x, y)} <= {
+        (edge["source"], edge["target"])
+        for edge in tracer.get_all_imports().to_dict()["edges"]
+    }
+
+
+def test_later_import_does_not_lead_to_an_earlier_one(
+    project: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a chain back to the importer that did not exist at the import."""
+    project(
+        trhook_y="import sys\nsys.trhook()\nimport trhook_x\n",
+        trhook_x="import trhook_y\n",
+    )
+    monkeypatch.setattr(sys, "trhook", lambda: __import__("trhook_x"), raising=False)
+    with ImportTracer() as tracer:
+        importlib.import_module("trhook_y")
+
+    y, x = "trhook_y", "trhook_x"
+    assert tracer.get_all_imports().find_path(y, x) == [y, x]
+    assert edges(tracer, "trhook") == {(x, y)}
+    assert tracer.find_circular_dependencies() == []
+
+
+def test_module_that_another_thread_removes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test that the traced import does not fail if a module vanishes meanwhile."""
+
+    class Modules(dict[str, object]):
+        def __contains__(self, name: object) -> bool:
+            return self.pop(name, None) is not None  # type: ignore[call-overload]
+
+    modules = Modules(late=types.ModuleType("late"))
+    monkeypatch.setattr(import_tracer, "sys", types.SimpleNamespace(modules=modules))
+
+    found = import_tracer._find_imports("late", {"__name__": "first"}, (), 0)
+
+    assert list(found) == []
 
 
 def test_looking_for_a_module_is_not_an_import(project: Any) -> None:

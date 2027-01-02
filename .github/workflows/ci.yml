@@ -108,7 +108,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y python3-tk python3-dev xvfb x11-utils libgl1
+          sudo apt-get -o Acquire::Retries=3 install -y python3-tk python3-dev xvfb x11-utils libgl1 graphviz
 
       # At least 2.4 (requires-poetry in pyproject.toml). The release qontinui pins.
       - name: Install Poetry

@@ -88,7 +88,7 @@ qontinui-devtools test race --threads 10 --iterations 1000
 qontinui-devtools import check /path/to/project
 
 # Trace imports in real-time (advanced)
-qontinui-devtools import trace /path/to/project
+qontinui-devtools import trace mypackage.mymodule
 ```
 
 ### Architecture Analysis
