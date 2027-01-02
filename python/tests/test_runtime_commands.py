@@ -271,7 +271,8 @@ def test_termination_ends_the_script_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "app.py").write_text(
-        "import os, time\nprint('pid', os.getpid(), flush=True)\ntime.sleep(390)\n"
+        "import os, time\ntime.sleep(0)\n"
+        "print('pid', os.getpid(), flush=True)\ntime.sleep(390)\n"
     )
     temporary = tmp_path / "temporary"
     temporary.mkdir()
@@ -816,6 +817,7 @@ def test_profile_cpu_ends_as_the_script_does(
     assert "['app.py', '--fast']" in printed
     assert ("Error:" in printed) == (expected != 0)
     assert ("the reason" in printed) == ("the reason" in end)
+    assert "NameError" not in printed  # It would end with exit code 1 too
 
 
 @pytest.mark.usefixtures("py_spy")
@@ -833,11 +835,14 @@ def test_profile_cpu_of_a_script_that_is_killed_near_the_duration(
 ) -> None:
     # py-spy needs longer than the duration, but did not stop the script
     slow = STAND_IN.replace("timeout=limit", "timeout=None")
-    py_spy.write_text(slow + "import time\ntime.sleep(limit + 1)\n")
+    py_spy.write_text(
+        slow + "import time\ntime.sleep(limit + 1)\nopen('slept', 'w').close()\n"
+    )
     (tmp_path / "app.py").write_text("import os\nos.kill(os.getpid(), 9)\n")
     command = ["profile", "cpu", "app.py", "--output", "profile.svg"]
     code, printed = run(*command, "--duration", "1")
     assert code == 1, printed
+    assert (tmp_path / "slept").exists()
     assert "ended early" in printed
     assert "Stopped the script" not in printed
 
