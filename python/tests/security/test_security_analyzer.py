@@ -624,6 +624,23 @@ def test_hash_of_a_keyed_construction_is_not_reported(
     assert analyzer.analyze_file(str(file_path)) == []
 
 
+def test_parameter_named_like_a_keyed_construction_hides_nothing(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that only the imported HMAC exempts the hash it is given."""
+    file_path = temp_dir / "shadowed.py"
+    file_path.write_text(
+        "from cryptography.hazmat.primitives import hashes\n"
+        "from cryptography.hazmat.primitives.hmac import HMAC\n\n"
+        "def f(HMAC):\n"
+        "    HMAC(key, hashes.SHA1())\n"
+    )
+
+    vulns = analyzer.analyze_file(str(file_path))
+
+    assert [v.type for v in vulns] == [VulnerabilityType.WEAK_CRYPTO]
+
+
 def test_hash_of_a_signature_is_reported(
     analyzer: SecurityAnalyzer, temp_dir: Path
 ) -> None:

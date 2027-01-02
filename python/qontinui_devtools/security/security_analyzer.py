@@ -637,14 +637,13 @@ class SecurityAnalyzer:
 
                 func_names = self._resolve_func_names(node.func, aliases)
                 func_name = " ".join(func_names).lower()
-                if not KEYED_HASH_USERS.isdisjoint(func_names):
-                    keyed_hashes.update(id(arg) for arg in node.args)
-                    keyed_hashes.update(id(kw.value) for kw in node.keywords)
-
                 # A parameter or local variable is not the import of the same name
                 is_local = not local_names.isdisjoint(
                     id(part) for part in ast.walk(node.func)
                 )
+                if not is_local and not KEYED_HASH_USERS.isdisjoint(func_names):
+                    keyed_hashes.update(id(arg) for arg in node.args)
+                    keyed_hashes.update(id(kw.value) for kw in node.keywords)
 
                 # Check for constructors of weak ciphers
                 ciphers = {
