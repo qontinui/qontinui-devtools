@@ -177,9 +177,10 @@ class TestMemoryProfiler:
             def __eq__(cls, other: object) -> bool:
                 return cls is other
 
-            @property
-            def __name__(cls) -> str:
-                raise RuntimeError("no name")
+            def __getattribute__(cls, name: str) -> object:
+                if name == "__name__":
+                    raise RuntimeError("no name")
+                return super().__getattribute__(name)
 
         class Unusual(metaclass=Meta):
             def __init__(self) -> None:

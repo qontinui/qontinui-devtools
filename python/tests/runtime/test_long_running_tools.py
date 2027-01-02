@@ -26,6 +26,7 @@ from qontinui_devtools.runtime import (
     MetricsCollector,
     metrics_collector,
 )
+from qontinui_devtools.runtime.reentrant import is_held_here
 
 # Seconds after which a test gives up on a thread or a process
 LIMIT = 40
@@ -515,6 +516,7 @@ def test_stop_async_ends_a_run_whose_loop_has_ended_during_a_stop() -> None:
 
 def test_ctrl_c_waits_for_a_stop_in_progress() -> None:
     server = SlowStop("127.0.0.1", 0, StartHook())
+    states: list[str] = []
 
     async def run() -> None:
         serving = asyncio.create_task(server._serve())
@@ -526,9 +528,10 @@ def test_ctrl_c_waits_for_a_stop_in_progress() -> None:
         serving.cancel()  # What Ctrl+C does to the task of start()
         with pytest.raises(asyncio.CancelledError):
             await serving
-        assert server._state == "stopped"
+        states.append(server._state)
 
     asyncio.run(asyncio.wait_for(run(), LIMIT))
+    assert states == ["stopped"]
     assert server.ends == 1
     assert not server.collector._running
 
@@ -634,7 +637,7 @@ class WatchedLock:
         self.release()
 
     def _is_owned(self) -> bool:
-        return self._lock._is_owned()
+        return is_held_here(self._lock)
 
 
 @pytest.mark.parametrize("method", ["stop", "take_snapshot"])

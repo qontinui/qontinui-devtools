@@ -128,7 +128,7 @@ def test_race_test_passes_only_if_every_iteration_did(
     monkeypatch.syspath_prepend(tmp_path)
     monkeypatch.delitem(sys.modules, "race_targets", raising=False)
     command = ["test", "race", "--threads", "2", "--iterations", "3", "--timeout", "1"]
-    code = 0
+    code: str | int | None = 0
     try:
         main([*command, "--target", f"race_targets:{function}"], standalone_mode=False)
     except SystemExit as error:
@@ -173,7 +173,7 @@ def test_concurrency_check_is_ok_only_if_a_file_was_analyzed(
     for name, source in files.items():
         (tmp_path / "project" / name).write_text(source)
     monkeypatch.chdir(tmp_path)
-    code = 0
+    code: str | int | None = 0
     try:
         main(["concurrency", "check", "project"], standalone_mode=False)
     except SystemExit as error:

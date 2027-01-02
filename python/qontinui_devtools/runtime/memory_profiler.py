@@ -15,6 +15,7 @@ import pickle
 import sys
 import threading
 import time
+import tracemalloc
 import weakref
 from array import array
 from collections import Counter, defaultdict
@@ -23,17 +24,9 @@ from dataclasses import dataclass, field
 from itertools import chain, filterfalse, islice, pairwise
 from typing import Any
 
+import psutil
+
 from .reentrant import ReentrantEvent, interrupts_a_tool, is_held_here
-
-try:
-    import psutil
-except ImportError:
-    psutil = None
-
-try:
-    import tracemalloc
-except ImportError:
-    tracemalloc = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -150,11 +143,6 @@ class MemoryProfiler:
                 one took, so a shorter interval cannot starve the program.
             track_top_n: Number of top objects to track by size
         """
-        if psutil is None:
-            raise ImportError(
-                "psutil is required for memory profiling. Install it with: pip install psutil"
-            )
-
         if snapshot_interval is not None and not (
             0 < snapshot_interval <= threading.TIMEOUT_MAX
         ):
@@ -162,7 +150,7 @@ class MemoryProfiler:
 
         self._snapshots: list[MemorySnapshot] = []
         self._baseline: MemorySnapshot | None = None
-        self._enable_tracemalloc = enable_tracemalloc and tracemalloc is not None
+        self._enable_tracemalloc = enable_tracemalloc
         self._interval = snapshot_interval
         self._track_top_n = track_top_n
         self._process = psutil.Process()

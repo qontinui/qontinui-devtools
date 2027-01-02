@@ -29,8 +29,8 @@ def _busy(seconds: float = 0.2) -> None:
         sum(range(100))
 
 
-def _sampling_profiler(**options: float) -> ActionProfiler:
-    profiler = ActionProfiler(enable_stack_sampling=True, **options)
+def _sampling_profiler() -> ActionProfiler:
+    profiler = ActionProfiler(enable_stack_sampling=True)
     profiler.start_session()
     return profiler
 
@@ -143,8 +143,8 @@ def test_svg_draws_each_call_above_its_caller_and_escapes_names() -> None:
 
     boxes = {}
     for rect in root.iter(f"{_SVG}rect"):
-        name = rect[0].text.rsplit(" (", 1)[0]
-        boxes[name] = float(rect.get("x"))
+        name = (rect[0].text or "").rsplit(" (", 1)[0]
+        boxes[name] = float(rect.attrib["x"])
     assert boxes == {
         "a": 0.0,
         "<module>": 0.0,

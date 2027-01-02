@@ -4,6 +4,7 @@ import ast
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -449,9 +450,9 @@ class _LockCollector(ast.NodeVisitor):
             name = base.value if isinstance(base, ast.Subscript) else base
             if isinstance(name, ast.Name) and name.id in self.families:
                 joined.add(self.families[name.id])
-        for name, family in self.families.items():
+        for class_name, family in self.families.items():
             if family in joined:
-                self.families[name] = min(joined)
+                self.families[class_name] = min(joined)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._join_families(node)
@@ -472,7 +473,7 @@ class _LockCollector(ast.NodeVisitor):
     visit_FunctionDef = visit_AsyncFunctionDef = _visit_function
 
     def _visit_assignment(
-        self, targets: Sequence[ast.AST], value: ast.AST | None
+        self, targets: Sequence[ast.AST], value: ast.expr | None
     ) -> None:
         lock_type = _lock_type(value)
         exclusive = None
@@ -872,7 +873,7 @@ class ConcurrencyVisitor(ast.NodeVisitor):
         ends = [end]
 
         for handler in node.handlers:
-            ends.append(self._branch(on_error, lambda h=handler: self.visit(h)))
+            ends.append(self._branch(on_error, partial(self.visit, handler)))
 
         if node.finalbody:
             reached = [held for held in ends if held is not None]

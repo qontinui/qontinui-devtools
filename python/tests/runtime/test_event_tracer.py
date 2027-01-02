@@ -346,9 +346,9 @@ class TestEventTracer:
             trace = tracer.start_trace(event_id, "click")
             trace.add_checkpoint("emit", timestamp=100.0)
             trace.add_checkpoint("receive", timestamp=100.0 + latency)
-        trace = tracer.get_trace("evt_done")
-        assert trace is not None
-        trace.completed = True
+        done = tracer.get_trace("evt_done")
+        assert done is not None
+        done.completed = True
 
         flow = tracer.analyze_flow()
 

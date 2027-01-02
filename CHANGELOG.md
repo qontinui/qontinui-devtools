@@ -93,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MemoryProfiler` does not report its own `tracemalloc` snapshots as a leak of tuples.
 - `MemoryProfiler.detect_leaks()` finds steady growth between snapshots that are unevenly
   spaced.
+- `MockInputController.mouse_scroll()` takes `horizontal_clicks`, as the interface that it
+  stands for does. Before, such a call failed.
 - The latencies of a stage that an event goes through more than once are all counted.
   Before, only the last one was. `EventTrace.get_latency()` works for such events.
 - `actions_per_minute`, `avg_duration` and `success_rate` of `MetricsCollector` cover all
