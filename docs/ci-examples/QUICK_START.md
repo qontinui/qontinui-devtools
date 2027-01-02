@@ -143,7 +143,7 @@ version: 2.1
 jobs:
   code-quality:
     docker:
-      - image: cimg/python:3.11
+      - image: cimg/python:3.12
     steps:
       - checkout
       - run: pip install qontinui-devtools
@@ -187,7 +187,7 @@ pool:
 steps:
   - task: UsePythonVersion@0
     inputs:
-      versionSpec: '3.11'
+      versionSpec: '3.12'
 
   - script: pip install qontinui-devtools
     displayName: 'Install qontinui-devtools'
@@ -223,7 +223,7 @@ Create `.travis.yml`:
 
 ```yaml
 language: python
-python: "3.11"
+python: "3.12"
 
 install:
   - pip install qontinui-devtools

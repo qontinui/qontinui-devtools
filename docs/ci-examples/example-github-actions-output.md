@@ -13,9 +13,9 @@ Run #42 • Triggered by pull request #123 • Duration: 2m 34s
 
 ### Set up Python
 ```
-✓ Set up Python 3.11.0
-  Python version: 3.11.0
-  Added to PATH: /opt/hostedtoolcache/Python/3.11.0/x64
+✓ Set up Python 3.12.0
+  Python version: 3.12.0
+  Added to PATH: /opt/hostedtoolcache/Python/3.12.0/x64
 ```
 
 ### Install qontinui-devtools
