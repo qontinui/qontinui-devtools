@@ -90,21 +90,22 @@ class EventMetrics:
 
 
 @dataclass
-class ActionRecord:
-    """Record of a single action execution."""
+class _Second:
+    """The actions that ended within one second."""
 
-    timestamp: float
-    name: str
-    duration: float
-    success: bool
+    number: int  # Of the second, on the monotonic clock
+    actions: int = 0
+    failures: int = 0
+    duration: float = 0.0  # Of all these actions together
 
 
 class MetricsCollector:
     """Collect real-time system and application metrics.
 
     This collector runs in a background thread and samples metrics at regular
-    intervals. It maintains a rolling window of recent data for calculating
-    rates and averages.
+    intervals. The system metrics are those of its own process, and it knows only of the
+    actions and events that this process records with it. The rate, the average duration
+    and the success rate of actions cover the last 60 seconds, including the current one.
 
     Example:
         >>> collector = MetricsCollector(sample_interval=1.0)
@@ -115,7 +116,7 @@ class MetricsCollector:
 
     Args:
         sample_interval: Time between metric samples in seconds (default: 1.0)
-        history_size: Number of historical samples to keep (default: 300)
+        history_size: Number of events whose processing time is averaged (default: 300)
     """
 
     # Kept here because the interpreter clears the modules before the last finalizers run
@@ -126,7 +127,7 @@ class MetricsCollector:
 
         Args:
             sample_interval: Time between samples in seconds
-            history_size: Number of historical samples to retain
+            history_size: Number of events whose processing time is averaged
         """
         self._interval = sample_interval
         self._history_size = history_size
@@ -144,7 +145,7 @@ class MetricsCollector:
         self._process = psutil.Process()
 
         # Action tracking
-        self._action_history: deque[ActionRecord] = deque(maxlen=history_size)
+        self._recent_actions: deque[_Second] = deque()  # Those of the last minute
         self._total_actions = 0
         self._failed_actions = 0
         self._current_action: str | None = None
@@ -294,37 +295,19 @@ class MetricsCollector:
             ActionMetrics with current action statistics
         """
         with self._action_lock:
-            now = time.time()
-            window_start = now - 60.0  # 1 minute window
-
-            # Filter recent actions
-            recent_actions = [
-                action
-                for action in list(self._action_history)
-                if action.timestamp >= window_start
-            ]
-
-            actions_per_minute = float(len(recent_actions))
-
-            # Calculate average duration
-            if recent_actions:
-                avg_duration = sum(a.duration for a in recent_actions) / len(
-                    recent_actions
-                )
-            else:
-                avg_duration = 0.0
-
-            # Calculate success rate
-            if recent_actions:
-                successes = sum(1 for a in recent_actions if a.success)
-                success_rate = (successes / len(recent_actions)) * 100.0
-            else:
-                success_rate = 100.0
+            self._forget_old_actions()
+            actions = sum(s.actions for s in self._recent_actions)
+            avg_duration = 0.0
+            success_rate = 100.0
+            if actions:
+                avg_duration = sum(s.duration for s in self._recent_actions) / actions
+                failures = sum(s.failures for s in self._recent_actions)
+                success_rate = (actions - failures) / actions * 100.0
 
             return ActionMetrics(
-                timestamp=now,
+                timestamp=time.time(),
                 total_actions=self._total_actions,
-                actions_per_minute=actions_per_minute,
+                actions_per_minute=float(actions),
                 avg_duration=avg_duration,
                 current_action=self._current_action,
                 queue_depth=self._action_queue_depth,
@@ -405,14 +388,20 @@ class MetricsCollector:
             self._total_actions += 1
             if not success:
                 self._failed_actions += 1
-            self._action_history.append(
-                ActionRecord(
-                    timestamp=time.time(),
-                    name=name,
-                    duration=duration,
-                    success=success,
-                )
-            )
+            now = self._forget_old_actions()
+            if not self._recent_actions or self._recent_actions[-1].number != now:
+                self._recent_actions.append(_Second(now))
+            second = self._recent_actions[-1]
+            second.actions += 1
+            second.failures += not success
+            second.duration += duration
+
+    def _forget_old_actions(self) -> int:
+        """Drop all but the last 60 seconds. Returns the number of the current second."""
+        now = int(time.monotonic())
+        while self._recent_actions and self._recent_actions[0].number <= now - 60:
+            self._recent_actions.popleft()
+        return now
 
     def set_current_action(self, name: str | None) -> None:
         """Set the currently executing action.

@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `architecture graph` and `import graph` take the format from the name of the `--output`
   file unless you give `--format`. A name with another ending is an error.
 - `EventTrace.get_stage_latencies()` returns a list of latencies for each stage.
+- `history_size` of `MetricsCollector` limits only the events whose processing time is
+  averaged.
 - `MemorySnapshot` takes `tracemalloc_data`, the pickled snapshot of `tracemalloc`, in
   place of `tracemalloc_snapshot`, which is read as before.
 
@@ -91,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spaced.
 - The latencies of a stage that an event goes through more than once are all counted.
   Before, only the last one was. `EventTrace.get_latency()` works for such events.
+- `actions_per_minute`, `avg_duration` and `success_rate` of `MetricsCollector` cover all
+  actions of the last minute. Before, they saw at most `history_size` of them.
 
 ## [1.1.0] - 2025-10-28
 

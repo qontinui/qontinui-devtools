@@ -11,6 +11,7 @@ This module tests:
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import WSMsgType
@@ -21,6 +22,7 @@ from qontinui_devtools.runtime import (
     EventMetrics,
     MetricsCollector,
     SystemMetrics,
+    metrics_collector,
 )
 
 # The library is named in lower case in its address and nowhere else on the page
@@ -174,16 +176,36 @@ class TestMetricsCollector:
         assert metrics is not None
         assert "system" in metrics
 
-    def test_action_history_limit(self) -> None:
-        """Test that action history respects size limit."""
+    def test_action_metrics_cover_every_action_of_the_last_minute(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test the window, with 10 actions in each of 200 seconds."""
+        clock = SimpleNamespace(time=time.time, monotonic=lambda: now)
+        monkeypatch.setattr(metrics_collector, "time", clock)
         collector = MetricsCollector(history_size=5)
 
-        # Record more actions than history size
-        for i in range(10):
-            collector.record_action(f"action_{i}", 0.1, success=True)
+        for tenth in range(2000):
+            now = 7.0 + tenth / 10
+            second = tenth // 10
+            # The actions of the last 60 seconds take 1 s. A quarter of them fails.
+            collector.record_action(
+                "click", 1.0 if second >= 140 else 9.0, success=second < 185
+            )
 
-        # Should only keep last 5
-        assert len(collector._action_history) == 5
+        metrics = collector.collect_action_metrics()
+        assert metrics.total_actions == 2000
+        assert metrics.actions_per_minute == 600
+        assert metrics.avg_duration == 1.0
+        assert metrics.success_rate == 75.0
+        assert len(collector._recent_actions) == 60  # Not one entry for each action
+
+        now += 30
+        assert collector.collect_action_metrics().actions_per_minute == 300
+        now += 30
+        metrics = collector.collect_action_metrics()
+        assert metrics.actions_per_minute == 0
+        assert metrics.success_rate == 100.0
+        assert metrics.total_actions == 2000
 
     def test_actions_per_minute_calculation(self) -> None:
         """Test actions per minute calculation."""

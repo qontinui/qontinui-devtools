@@ -108,14 +108,15 @@ def test_summary_describes_one_moment(summary_of: Any) -> None:
     assert summary["successful_actions"] + summary["failed_actions"] == 1
 
 
-def test_action_totals_go_beyond_the_history() -> None:
+def test_action_metrics_go_beyond_the_history() -> None:
     collector = MetricsCollector(history_size=5)
     for number in range(20):
         collector.record_action("click", 0.5, success=number >= 10)
     metrics = collector.collect_action_metrics()
     assert metrics.total_actions == 20
     assert metrics.error_count == 10
-    assert metrics.success_rate == 100.0  # That of the recent actions
+    assert metrics.actions_per_minute == 20
+    assert metrics.success_rate == 50.0
 
 
 @pytest.mark.parametrize("listed", [True, False], ids=["listed", "searched"])
