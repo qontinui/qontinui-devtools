@@ -127,9 +127,20 @@ def test_race_test_passes_only_if_every_iteration_did(
         ({"fine.py": "x = 1\n"}, 0, "[OK] No race conditions detected in the analyzed"),
         ({"fine.py": "x = 1\n", "broken.py": "def f(:\n"}, 0, "Not analyzed: "),
         ({"broken.py": "def f(:\n"}, 1, "[FAIL] No Python file could be analyzed"),
+        (
+            {"broken.py": "def f(:\n", "test_a.py": "x = 1\n"},
+            1,
+            "[FAIL] No Python file could be analyzed",
+        ),
         ({"notes.txt": "x"}, 1, "[FAIL] No Python file could be analyzed"),
     ],
-    ids=["all analyzed", "one of two", "only a broken file", "no Python file"],
+    ids=[
+        "all analyzed",
+        "one of two",
+        "only a broken file",
+        "broken and excluded",
+        "no Python file",
+    ],
 )
 def test_concurrency_check_is_ok_only_if_a_file_was_analyzed(
     files: dict[str, str],
@@ -153,3 +164,19 @@ def test_concurrency_check_is_ok_only_if_a_file_was_analyzed(
     assert code == exit_code
     assert message in output
     assert ("[OK]" in output) is (exit_code == 0)
+
+
+def test_concurrency_check_says_that_every_file_is_excluded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "project").mkdir()
+    (tmp_path / "project" / "test_module.py").write_text("x = 1\n")
+    monkeypatch.chdir(tmp_path)
+    main(["concurrency", "check", "project"], standalone_mode=False)
+    output = " ".join(capsys.readouterr().out.split())
+
+    assert "Nothing was analyzed: all 1 Python files match an exclude" in output
+    assert "test_" in output
+    assert "[OK]" not in output

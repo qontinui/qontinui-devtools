@@ -308,6 +308,14 @@ def check_concurrency(
                     )
                 )
                 console.print()
+        elif detector.excluded_files and not (
+            detector.contexts or detector.parse_errors
+        ):
+            patterns = escape(", ".join(detector.exclude_patterns))
+            console.print(
+                f"[yellow]Nothing was analyzed: all {detector.excluded_files} Python "
+                f"files match an exclude pattern ({patterns})[/yellow]"
+            )
         elif not detector.contexts:
             console.print("[red][FAIL] No Python file could be analyzed[/red]")
             sys.exit(1)
