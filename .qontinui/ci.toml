@@ -3,10 +3,10 @@
 # [[siblings]] when it makes a worktree, and the runner reads the whole file
 # (qontinui-runner, src-tauri/src/ci_node/manifest.rs).
 #
-# The steps mirror the `Static checks` job of .github/workflows/ci.yml. Change both in the
-# same pull request.
+# The steps mirror the `Static checks` job of .github/workflows/ci.yml, and the type check of
+# its `tests` job. Change both in the same pull request.
 #
-# The `tests` job of ci.yml is not mirrored. It needs system packages installed with apt,
+# The suite of the `tests` job is not mirrored. It needs system packages installed with apt,
 # and `xvfb-run`, without which importing the package fails. A manifest can ask for
 # neither, and must not run `sudo` on the machine of a user.
 #
@@ -55,3 +55,7 @@ command = ["poetry", "run", "ruff", "check", "python/", "scripts/"]
 [[steps]]
 name = "compile"
 command = ["poetry", "run", "python", "-m", "compileall", "-q", "python/", "scripts/"]
+
+[[steps]]
+name = "types"
+command = ["poetry", "run", "mypy"]

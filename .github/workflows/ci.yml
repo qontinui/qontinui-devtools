@@ -1,10 +1,10 @@
 name: CI
 
-# Two jobs: `Static checks` lints and compiles, and `tests` runs the whole suite.
+# Two jobs: `Static checks` lints and compiles, and `tests` runs the whole suite and the
+# type check.
 #
-# Two checks are still missing, because the code does not pass them yet:
-#   * `ruff format --check`: it would change more than half of the files.
-#   * `mypy`, with the strict settings of pyproject.toml: a handful of files has errors.
+# `ruff format --check` is still missing, because the code does not pass it yet: it would
+# change more than half of the files.
 
 on:
   push:
@@ -66,7 +66,7 @@ jobs:
     #
     # Budget: see BUDGET_MINUTES. It covers the whole job and has no owner yet. The last
     # step reports the minutes used against it. Being over budget does not fail the job;
-    # the two `timeout-minutes` stop a hang.
+    # the `timeout-minutes` stop a hang.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -134,11 +134,19 @@ jobs:
       # `logical` starts a worker for each of the 4 virtual CPUs; `auto` counts physical
       # cores, which can be fewer. Under xdist, pytest-benchmark measures nothing, but still
       # calls each benchmarked function once and the test checks the result.
-      # The limit of this step is below that of the job, so that the next step still runs
+      # The limit of this step is below that of the job, so that the next steps still run
       # after a hang.
       - name: Run tests
         timeout-minutes: 40
         run: xvfb-run -a poetry run pytest --no-cov -n logical --junitxml=junit.xml
+
+      # In this job and not in `Static checks`, because mypy reads the types of the installed
+      # packages. Also after a red suite, so that one run shows both results. What it checks
+      # is in [tool.mypy] of pyproject.toml.
+      - name: Check types with mypy
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: poetry run mypy
 
       # Also after a red or a failed step. Raise --min-ran as the suite grows, and lower it
       # in the same pull request when tests are removed on purpose. No test may be skipped:
