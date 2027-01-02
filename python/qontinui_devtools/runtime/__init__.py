@@ -53,14 +53,21 @@ from .metrics_collector import (
     MetricsCollector,
     SystemMetrics,
 )
+from .script_tools import get_profiler, get_tracer
 from .timeline import export_chrome_trace, export_timeline_html
+from .trace_file import load_traces, save_traces
 
 __all__ = [
+    # Recording from a script under a devtools command
+    "get_tracer",
+    "get_profiler",
     # Event tracing
     "EventTracer",
     "EventTrace",
     "EventFlow",
     "Checkpoint",
+    "save_traces",
+    "load_traces",
     # Latency analysis
     "analyze_latencies",
     "find_bottleneck",

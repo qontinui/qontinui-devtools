@@ -163,6 +163,13 @@ class EventTracer:
         self._enable_metadata = enable_metadata
         self._running = True  # Tracer is active once instantiated
 
+    @classmethod
+    def from_traces(cls, traces: list[EventTrace]) -> "EventTracer":
+        """Create a tracer that holds existing traces, such as those of a file."""
+        tracer = cls(max_traces=max(len(traces), 1))
+        tracer._traces = {trace.event_id: trace for trace in traces}
+        return tracer
+
     def start_trace(
         self, event_id: str, event_type: str, metadata: dict[str, Any] | None = None
     ) -> EventTrace:

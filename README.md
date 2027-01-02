@@ -441,13 +441,17 @@ Licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-
 
 ```bash
 # Profile action execution
-qontinui-devtools profile action script.py --flame-graph profile.svg
+qontinui-devtools profile action script.py --output profile.json
 
 # Trace events
-qontinui-devtools trace events --duration 60 --html timeline.html
+qontinui-devtools trace events script.py --output events.json --html timeline.html
+qontinui-devtools trace report events.json
 
 # Profile memory usage
-qontinui-devtools profile memory --duration 120
+qontinui-devtools profile memory script.py --output memory.html
+
+# Draw a CPU flame graph
+qontinui-devtools profile cpu script.py --output profile.svg
 
 # Start performance dashboard
 qontinui-devtools dashboard --port 8765

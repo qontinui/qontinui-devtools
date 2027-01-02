@@ -7,6 +7,8 @@ including Chrome Trace Event Format and interactive HTML timelines.
 import json
 from typing import TYPE_CHECKING, Any
 
+from .trace_file import trace_to_dict
+
 if TYPE_CHECKING:
     from .event_tracer import EventTrace
 
@@ -401,27 +403,7 @@ def export_timeline_html(traces: list["EventTrace"], output_path: str) -> None:
 </body>
 </html>"""
 
-    # Convert traces to JSON
-    traces_data: list[Any] = []
-    for trace in traces:
-        traces_data.append(
-            {
-                "event_id": trace.event_id,
-                "event_type": trace.event_type,
-                "created_at": trace.created_at,
-                "completed": trace.completed,
-                "total_latency": trace.total_latency,
-                "checkpoints": [
-                    {
-                        "name": cp.name,
-                        "timestamp": cp.timestamp,
-                        "thread_id": cp.thread_id,
-                        "metadata": cp.metadata,
-                    }
-                    for cp in trace.checkpoints
-                ],
-            }
-        )
+    traces_data = [trace_to_dict(trace) for trace in traces]
 
     # Replace placeholder with actual data
     html_content = html_template.replace("TRACES_DATA", json.dumps(traces_data))

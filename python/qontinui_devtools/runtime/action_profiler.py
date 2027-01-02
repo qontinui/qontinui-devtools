@@ -207,9 +207,9 @@ class ActionProfiler:
 
             profile.success = True
 
-        except Exception as e:
+        except BaseException as e:  # An exit or an interrupt ends the action too
             profile.success = False
-            profile.error = str(e)
+            profile.error = str(e) or type(e).__name__
             raise
 
         finally:
@@ -321,15 +321,9 @@ class ActionProfiler:
 
         generate_flame_graph(all_samples, output_path, format=format)
 
-    def export_to_json(self, output_path: str) -> None:
-        """Export current profiles to JSON.
-
-        Args:
-            output_path: Path to save JSON file
-        """
-        import json
-
-        data = {
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the current session to plain data, without the stack samples."""
+        return {
             "session_id": self._session_id,
             "session_start": self._session_start,
             "profiles": [
@@ -353,5 +347,13 @@ class ActionProfiler:
             "summary": self.get_summary(),
         }
 
+    def export_to_json(self, output_path: str) -> None:
+        """Export current profiles to JSON.
+
+        Args:
+            output_path: Path to save JSON file
+        """
+        import json
+
         with open(output_path, "w") as f:
-            json.dump(data, f, indent=2)
+            json.dump(self.to_dict(), f, indent=2)
