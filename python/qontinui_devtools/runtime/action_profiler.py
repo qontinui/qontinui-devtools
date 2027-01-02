@@ -5,14 +5,21 @@ analyzing action execution, including timing, CPU usage, memory tracking,
 and flame graph generation.
 """
 
+import contextlib
+import inspect
+import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from types import FrameType
 from typing import Any
 
 import psutil
+
+from .stack_sampler import StackSampler
 
 
 @dataclass
@@ -35,6 +42,8 @@ class ActionProfile:
     )  # For flame graph
     success: bool = True
     error: str | None = None
+    # Ran within another sampled action, whose stack samples cover this one too
+    nested: bool = False
 
     def __post_init__(self) -> None:
         """Validate profile data."""
@@ -42,6 +51,29 @@ class ActionProfile:
             raise ValueError("Duration cannot be negative")
         if self.cpu_time < 0:
             raise ValueError("CPU time cannot be negative")
+
+
+_ENTERS = ("__enter__", "__aenter__")
+
+
+def _statement_frame(frame: FrameType) -> FrameType:
+    """Find the frame whose block is being entered, from the caller of __enter__ on.
+
+    Context managers, and ``__enter__`` or ``__aenter__`` methods, that wrap the
+    profiler are not on the stack while the block runs, so they are skipped. An action
+    in the setup of a context manager is taken for such a wrapper too. Its stacks then
+    start one function further out.
+    """
+    while frame.f_back:
+        code, back = frame.f_code, frame.f_back.f_code
+        wraps = code.co_filename == contextlib.__file__ or code.co_name in _ENTERS
+        # The generator of a function decorated with contextmanager
+        generator = code.co_flags & (inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR)
+        entered = back.co_filename == contextlib.__file__ and back.co_name in _ENTERS
+        if not (wraps or (generator and entered)):
+            break
+        frame = frame.f_back
+    return frame
 
 
 @dataclass
@@ -72,6 +104,9 @@ class ActionProfiler:
     - Memory usage (before/after/delta/peak)
     - Optional stack sampling for flame graphs
 
+    The peak memory is the larger of the memory before and after the action. With stack
+    sampling it is also read with every sample, so a rise within the action is seen.
+
     Example:
         profiler = ActionProfiler()
         profiler.start_session()
@@ -100,6 +135,9 @@ class ActionProfiler:
             enable_cpu: Track CPU time
             enable_stack_sampling: Sample call stacks for flame graphs (expensive)
         """
+        if not 0 < sample_interval <= threading.TIMEOUT_MAX:
+            raise ValueError("sample_interval must be a positive number of seconds")
+
         self.sample_interval = sample_interval
         self.enable_memory = enable_memory
         self.enable_cpu = enable_cpu
@@ -109,6 +147,20 @@ class ActionProfiler:
         self._session_start: float | None = None
         self._profiles: list[ActionProfile] = []
         self._process = psutil.Process()
+        # The frames of the sampled actions that are open in each thread
+        self._open = threading.local()
+        # The CPU time of the samplers is the process's, but not the actions'
+        self._samplers: set[StackSampler] = set()
+        self._ended_sampler_cpu = 0.0
+        # Reentrant: garbage collection can end an action while the lock is held
+        self._sampler_lock = threading.RLock()
+
+    def _sampler_cpu(self) -> float:
+        """Get the CPU time that the samplers have used so far."""
+        with self._sampler_lock:
+            # A copy, which an action that ends meanwhile cannot change
+            running = sum(sampler.cpu_time for sampler in list(self._samplers))
+            return self._ended_sampler_cpu + running
 
     def start_session(self) -> str:
         """Start a new profiling session.
@@ -184,19 +236,35 @@ class ActionProfiler:
             stack_samples=[],
         )
 
-        # Stack sampling setup (if enabled)
+        sampler = None
+        anchor = None
+        open_frames: list[FrameType] = []
+        sampler_cpu = self._sampler_cpu()
         if self.enable_stack_sampling:
-            pass
-            # Note: Actual stack sampling would require threading or signal-based approach
-            # For now, we'll just mark it as available
-            # A production implementation would use a background thread or py-spy
+            anchor = _statement_frame(sys._getframe(1))
+            if not hasattr(self._open, "frames"):
+                self._open.frames = []
+            # Kept: the action may end in another thread
+            open_frames = self._open.frames
+            # Nested if the frame of an open action is on the stack. It is not for the
+            # action of another coroutine, which is suspended.
+            outer: FrameType | None = anchor
+            while outer and outer not in open_frames:
+                outer = outer.f_back
+            profile.nested = outer is not None
+            sampler = StackSampler(
+                anchor,
+                action_type,
+                self.sample_interval,
+                self._process if self.enable_memory else None,
+                # This function, which runs while the block is entered and left
+                ignore=sys._getframe().f_code,
+            )
+            with self._sampler_lock:
+                self._samplers.add(sampler)
+            open_frames.append(anchor)
 
         try:
-            # Track peak memory during execution
-            if self.enable_memory:
-                # Sample once at start
-                peak_memory = memory_before
-
             # Yield profile for user code
             yield profile
 
@@ -206,7 +274,7 @@ class ActionProfiler:
                 memory_after = mem_info.rss
                 profile.memory_after = memory_after
                 profile.memory_delta = memory_after - memory_before
-                profile.peak_memory = max(peak_memory, memory_after)
+                profile.peak_memory = max(memory_before, memory_after)
 
             profile.success = True
 
@@ -216,13 +284,31 @@ class ActionProfiler:
             raise
 
         finally:
+            if sampler:
+                sampler.request_stop()
+
             # Final measurements
             end_time = time.perf_counter()
+            if sampler and anchor:
+                sampler.stop()
+                with self._sampler_lock:
+                    self._samplers.discard(sampler)
+                    self._ended_sampler_cpu += sampler.cpu_time
+                open_frames.remove(anchor)
             end_cpu = time.process_time() if self.enable_cpu else 0.0
 
             profile.end_time = end_time
             profile.duration = end_time - start_time
-            profile.cpu_time = end_cpu - start_cpu if self.enable_cpu else 0.0
+            if self.enable_cpu:
+                used = end_cpu - start_cpu - (self._sampler_cpu() - sampler_cpu)
+                profile.cpu_time = max(used, 0.0)
+
+            if sampler:
+                profile.stack_samples = sampler.samples
+                if self.enable_memory:
+                    profile.peak_memory = max(
+                        memory_before, memory_after, sampler.peak_memory
+                    )
 
             # Store profile
             self._profiles.append(profile)
@@ -309,10 +395,7 @@ class ActionProfiler:
             ValueError: If no stack samples available
             ImportError: If flame graph generation dependencies not available
         """
-        # Collect all stack samples from profiles
-        all_samples: list[tuple[float, list[str]]] = []
-        for profile in self._profiles:
-            all_samples.extend(profile.stack_samples)
+        all_samples = self.get_stack_samples()
 
         if not all_samples:
             raise ValueError(
@@ -323,6 +406,19 @@ class ActionProfiler:
         from .flame_graph import generate_flame_graph
 
         generate_flame_graph(all_samples, output_path, format=format)
+
+    def get_stack_samples(self) -> list[tuple[float, list[str]]]:
+        """Get the stack samples of the current session, each moment once.
+
+        Returns:
+            (seconds, stack) of the actions that ran in no other action
+        """
+        return [
+            sample
+            for profile in self._profiles
+            if not profile.nested
+            for sample in profile.stack_samples
+        ]
 
     def to_dict(self) -> dict[str, Any]:
         """Convert the current session to plain data, without the stack samples."""

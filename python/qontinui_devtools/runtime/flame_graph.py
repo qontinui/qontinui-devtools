@@ -5,7 +5,9 @@ supporting both SVG (static) and speedscope JSON (interactive) formats.
 """
 
 import json
+import zlib
 from collections import defaultdict
+from html import escape
 from typing import Any
 
 
@@ -18,7 +20,7 @@ def generate_flame_graph(
     """Generate flame graph from stack samples.
 
     Args:
-        stack_samples: List of (timestamp, stack_frames) tuples
+        stack_samples: List of (seconds, stack_frames) tuples
         output_path: Path to save the output file
         title: Title for the flame graph
         format: Output format - "svg" for static SVG or "json" for speedscope format
@@ -31,11 +33,11 @@ def generate_flame_graph(
 
     if format == "json":
         data = samples_to_speedscope(stack_samples, title)
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
     elif format == "svg":
         svg_content = samples_to_svg(stack_samples, title)
-        with open(output_path, "w") as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.write(svg_content)
     else:
         raise ValueError(f"Unsupported format: {format}. Use 'svg' or 'json'")
@@ -49,7 +51,7 @@ def samples_to_speedscope(
     Speedscope (https://www.speedscope.app/) is an interactive flame graph visualizer.
 
     Args:
-        stack_samples: List of (timestamp, stack_frames) tuples
+        stack_samples: List of (seconds, stack_frames) tuples, outermost frame first
         name: Profile name
 
     Returns:
@@ -65,22 +67,10 @@ def samples_to_speedscope(
             frames.append(frame)
         return frame_index[frame]
 
-    # Convert samples to speedscope format
-    events: list[dict[str, Any]] = []
-    start_time = stack_samples[0][0] if stack_samples else 0.0
+    samples = [[get_frame_index(f) for f in stack] for _, stack in stack_samples]
 
-    for timestamp, stack in stack_samples:
-        relative_time = timestamp - start_time
-        # Convert to microseconds for speedscope
-        time_us = int(relative_time * 1_000_000)
-
-        # Add stack frames (reversed - deepest first for speedscope)
-        frame_indices = [get_frame_index(frame) for frame in reversed(stack)]
-
-        events.append({"type": "O", "at": time_us, "frame": frame_indices[-1]})
-
-    # Build speedscope profile
-    speedscope_data = {
+    weights = [seconds for seconds, _ in stack_samples]
+    return {
         "$schema": "https://www.speedscope.app/file-format-schema.json",
         "version": "0.0.1",
         "shared": {"frames": [{"name": frame} for frame in frames]},
@@ -88,22 +78,14 @@ def samples_to_speedscope(
             {
                 "type": "sampled",
                 "name": name,
-                "unit": "microseconds",
+                "unit": "seconds",
                 "startValue": 0,
-                "endValue": (
-                    int((stack_samples[-1][0] - start_time) * 1_000_000)
-                    if stack_samples
-                    else 0
-                ),
-                "samples": [
-                    [get_frame_index(f) for f in reversed(s)] for _, s in stack_samples
-                ],
-                "weights": [1] * len(stack_samples),
+                "endValue": sum(weights),
+                "samples": samples,
+                "weights": weights,
             }
         ],
     }
-
-    return speedscope_data
 
 
 def samples_to_svg(
@@ -119,7 +101,7 @@ def samples_to_svg(
     FlameGraph tool.
 
     Args:
-        stack_samples: List of (timestamp, stack_frames) tuples
+        stack_samples: List of (seconds, stack_frames) tuples
         title: Graph title
         width: SVG width in pixels
         height: SVG height in pixels
@@ -127,40 +109,47 @@ def samples_to_svg(
     Returns:
         SVG content as string
     """
-    # Aggregate stacks to count occurrences
-    stack_counts: dict[tuple[str, ...], int] = defaultdict(int)
-    for _, stack in stack_samples:
+    # Sum the time of each stack
+    stack_times: dict[tuple[str, ...], float] = defaultdict(float)
+    for seconds, stack in stack_samples:
         # Build cumulative stacks (root to leaf)
         for i in range(1, len(stack) + 1):
             stack_tuple: tuple[str, ...] = tuple(stack[:i])
-            stack_counts[stack_tuple] += 1
+            stack_times[stack_tuple] += seconds
 
-    if not stack_counts:
+    if not stack_times:
         return _generate_empty_svg(title, width, height)
 
-    # Calculate total samples for normalization
-    total_samples = len(stack_samples)
+    # The whole width is the whole time
+    total = sum(seconds for seconds, _ in stack_samples) or 1.0
 
     # Build flame graph structure
     # Each level is a list of (frame_name, x, width, parent_stack)
     levels: list[list[tuple[str, float, float, tuple[str, ...]]]] = []
 
     # Sort stacks by depth
-    stacks_by_depth: dict[int, list[tuple[tuple[str, ...], int]]] = defaultdict(list)
-    for stack_key, count in stack_counts.items():
-        stacks_by_depth[len(stack_key)].append((stack_key, count))
+    stacks_by_depth: dict[int, list[tuple[tuple[str, ...], float]]] = defaultdict(list)
+    for stack_key, spent in stack_times.items():
+        stacks_by_depth[len(stack_key)].append((stack_key, spent))
+
+    # Where each frame starts, so that its children are drawn above it
+    starts: dict[tuple[str, ...], float] = {(): 0.0}
 
     # Build levels bottom-up
     for depth in sorted(stacks_by_depth.keys()):
         level: list[tuple[str, float, float, tuple[str, ...]]] = []
-        x_offset = 0.0
+        # The next free position above each parent
+        free: dict[tuple[str, ...], float] = {}
 
-        for stack_tuple, count in sorted(stacks_by_depth[depth], key=lambda x: x[0]):
-            frame_width = (count / total_samples) * width
+        for stack_tuple, spent in sorted(stacks_by_depth[depth], key=lambda x: x[0]):
+            frame_width = (spent / total) * width
             frame_name = stack_tuple[-1]  # Last frame in stack
+            parent = stack_tuple[:-1]
+            x_offset = free.get(parent, starts[parent])
 
             level.append((frame_name, x_offset, frame_width, stack_tuple))
-            x_offset += frame_width
+            starts[stack_tuple] = x_offset
+            free[parent] = x_offset + frame_width
 
         levels.append(level)
 
@@ -170,7 +159,7 @@ def samples_to_svg(
 
     svg_parts = [
         f'<svg width="{width}" height="{svg_height}" xmlns="http://www.w3.org/2000/svg">',
-        f'<text x="{width / 2}" y="30" text-anchor="middle" font-size="18" font-weight="bold">{title}</text>',
+        f'<text x="{width / 2}" y="30" text-anchor="middle" font-size="18" font-weight="bold">{escape(title)}</text>',
         '<g transform="translate(0, 50)">',
     ]
 
@@ -195,7 +184,8 @@ def samples_to_svg(
                 continue
 
             # Choose color based on frame name hash
-            color = colors[hash(frame_name) % len(colors)]
+            # Not hash(), which differs from one process to the next
+            color = colors[zlib.crc32(frame_name.encode()) % len(colors)]
 
             # Truncate frame name if too long
             display_name = frame_name
@@ -207,9 +197,10 @@ def samples_to_svg(
             svg_parts.extend(
                 [
                     f'<rect x="{x}" y="{y}" width="{frame_width}" height="{frame_height}" '
-                    f'fill="{color}" stroke="white" stroke-width="0.5"/>',
+                    f'fill="{color}" stroke="white" stroke-width="0.5">'
+                    f"<title>{escape(frame_name)} ({stack_times[_stack]:.3f} s)</title></rect>",
                     f'<text x="{x + 2}" y="{y + frame_height - 5}" '
-                    f'font-size="11" fill="white" font-family="monospace">{display_name}</text>',
+                    f'font-size="11" fill="white" font-family="monospace">{escape(display_name)}</text>',
                 ]
             )
 
@@ -231,49 +222,46 @@ def _generate_empty_svg(title: str, width: int, height: int) -> str:
     """
     return f"""<svg width="{width}" height="{height}" xmlns="http://www.w3.org/2000/svg">
     <text x="{width / 2}" y="{height / 2}" text-anchor="middle" font-size="18" fill="#999">
-        {title} - No samples available
+        {escape(title)} - No samples available
     </text>
 </svg>"""
 
 
 def aggregate_stacks(
     stack_samples: list[tuple[float, list[str]]],
-) -> dict[tuple[str, ...], int]:
-    """Aggregate stack samples into counts.
+) -> dict[tuple[str, ...], float]:
+    """Aggregate stack samples into the time spent in each stack.
 
     Args:
-        stack_samples: List of (timestamp, stack_frames) tuples
+        stack_samples: List of (seconds, stack_frames) tuples
 
     Returns:
-        Dictionary mapping stack tuples to their occurrence counts
+        Dictionary mapping stack tuples to their seconds
     """
-    counts: dict[tuple[str, ...], int] = defaultdict(int)
-    for _, stack in stack_samples:
-        stack_tuple = tuple(stack)
-        counts[stack_tuple] += 1
-    return dict(counts)
+    times: dict[tuple[str, ...], float] = defaultdict(float)
+    for seconds, stack in stack_samples:
+        times[tuple(stack)] += seconds
+    return dict(times)
 
 
 def get_hot_paths(
     stack_samples: list[tuple[float, list[str]]], top_n: int = 10
-) -> list[tuple[tuple[str, ...], int, float]]:
+) -> list[tuple[tuple[str, ...], float, float]]:
     """Find the hottest execution paths.
 
     Args:
-        stack_samples: List of (timestamp, stack_frames) tuples
+        stack_samples: List of (seconds, stack_frames) tuples
         top_n: Number of top paths to return
 
     Returns:
-        List of (stack, count, percentage) tuples sorted by count
+        List of (stack, seconds, percentage) tuples, the longest first
     """
-    counts = aggregate_stacks(stack_samples)
-    total = len(stack_samples)
+    times = aggregate_stacks(stack_samples)
+    total = sum(times.values()) or 1.0
 
     hot_paths = [
-        (stack, count, (count / total) * 100) for stack, count in counts.items()
+        (stack, spent, (spent / total) * 100) for stack, spent in times.items()
     ]
-
-    # Sort by count descending
     hot_paths.sort(key=lambda x: x[1], reverse=True)
 
     return hot_paths[:top_n]

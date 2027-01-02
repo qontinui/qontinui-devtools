@@ -445,7 +445,27 @@ with get_profiler().profile_action("click", "submit") as action:
 
 ```bash
 qontinui-devtools profile action script.py --output profile.json
+
+# Also draw where the time within the actions goes
+qontinui-devtools profile action script.py --flame-graph actions.svg
 ```
+
+`--flame-graph` samples the thread of each action while the action runs. Each stack
+starts with the type of the action, followed by the function that holds the `with`
+statement and what it calls. A name that ends in `.json` gives a file for
+[speedscope](https://www.speedscope.app/) instead of an SVG.
+
+- The width of a box is time, not a number of samples. An action within another action is
+  drawn once, as part of the outer one.
+- A thread that computes is sampled about every 5 ms. An action shorter than that may get
+  no sample. The command fails if no action got one.
+- Code that the action hands to another thread or process is not sampled. Neither is a
+  call into C code that keeps the interpreter to itself.
+- The peak memory is the larger of the memory before and after each action. With
+  `--flame-graph` it is also read with every sample, so a rise within the action is seen.
+
+In your own code, `ActionProfiler(enable_stack_sampling=True)` does the same, and
+`generate_flame_graph()` writes the file before `end_session()`.
 
 ### Event Tracing
 
