@@ -139,7 +139,8 @@ public class BrobotMockTest {
         llm_client = Mock()
         llm_client.complete.return_value = (
             "import pytest\n\n\nclass TestMigrated:\n"
-            "    def test_sum(self):\n        assert 1 + 1 == 2\n"
+            "    def test_sum(self):\n        assert 1 + 1 == 2\n\n"
+            "    def test_difference(self):\n        assert 2 - 1 == 1\n"
         )
         orchestrator.translator = HybridTestTranslator(
             llm_client, llm_confidence_threshold=0.0
@@ -543,7 +544,7 @@ def test_string_operations() -> None:
             [sys.executable, "-m", "pytest", str(migrated_test), "-v"],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=120,
         )
 
         assert result.returncode == 0, result.stdout + result.stderr

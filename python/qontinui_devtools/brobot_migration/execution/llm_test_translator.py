@@ -2,12 +2,14 @@
 LLM-based test translator for handling complex Java to Python test conversions.
 """
 
+import ast
 import json
 import re
 from typing import Any
 
 from ..core.interfaces import TestTranslator
 from ..core.models import TestFile, TestType
+from ..translation.assertion_converter import STRING_LITERAL
 
 
 class LLMTestTranslator(TestTranslator):
@@ -346,8 +348,6 @@ public class {test_file.class_name} {{
             r"String\s+(\w+)\s*=": r"\1 =",
             r"int\s+(\w+)\s*=": r"\1 =",
             r"boolean\s+(\w+)\s*=": r"\1 =",
-            # Java-style comments
-            r"//": "#",
         }
 
         for pattern, replacement in fixes.items():
@@ -466,6 +466,11 @@ public class {test_file.class_name} {{
             if self._comparable_name(test_method.name) not in translated:
                 errors.append(f"Missing translated method for {test_method.name}")
 
+        java_tests = self._count_java_tests(test_file.original_content)
+        python_tests = self._count_python_tests(python_code)
+        if python_tests < java_tests:
+            errors.append(f"Only {python_tests} of {java_tests} tests are translated")
+
         # Check for mock usage if original had mocks
         if test_file.mock_usage and "Mock" not in python_code:
             errors.append(
@@ -473,6 +478,33 @@ public class {test_file.class_name} {{
             )
 
         return errors
+
+    def _count_java_tests(self, java_code: str) -> int:
+        """Count the methods with a JUnit test annotation, or with a JUnit 3 name."""
+        code = re.sub(
+            rf"{STRING_LITERAL}|//[^\n]*|/\*.*?\*/", " ", java_code, flags=re.DOTALL
+        )
+        annotation = r"@(?:\w+\.)*(?:(?:Parameterized|Repeated)?Test|TestFactory|TestTemplate)\b"
+        return len(
+            re.findall(annotation, code)
+            or re.findall(r"public\s+void\s+test\w*\s*\(", code)
+        )
+
+    def _count_python_tests(self, python_code: str) -> int:
+        """Count the test functions that no later one of the same name replaces."""
+        try:
+            module = ast.parse(python_code)
+        except SyntaxError:
+            return 0
+        names = {
+            (scope, node.name)
+            for scope in ast.walk(module)
+            if isinstance(scope, ast.Module | ast.ClassDef)
+            for node in scope.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            and node.name.startswith("test_")
+        }
+        return len(names)
 
     def _comparable_name(self, method_name: str) -> str:
         """Reduce a test name to what testFindUser and test_find_user share."""

@@ -43,6 +43,53 @@ class TestLLMTranslationValidation:
 
         assert errors == ["Missing translated method for testSave"]
 
+    @staticmethod
+    def _count_errors(java_code: str, *python_tests: str) -> list[str]:
+        test_file = TestFile(
+            path=Path("UserTest.java"),
+            test_type=TestType.UNIT,
+            class_name="UserTest",
+            original_content=java_code,
+        )
+        code = "import pytest\n\n\nclass TestUser:\n" + "".join(
+            f"    def {name}(self):\n        pass\n" for name in python_tests
+        )
+        return LLMTestTranslator(Mock()).validate_translation(code, test_file)
+
+    def test_fewer_tests_than_in_java_is_an_error(self) -> None:
+        java_code = (
+            "@Test void a() {}\n@ParameterizedTest void b() {}\n"
+            "@org.junit.jupiter.api.RepeatedTest(3) void c() {}\n"
+        )
+
+        assert self._count_errors(java_code, "test_a", "test_b", "test_c") == []
+        assert self._count_errors(java_code, "test_a") == ["Only 1 of 3 tests are translated"]
+        # The second test_b replaces the first
+        assert self._count_errors(java_code, "test_a", "test_b", "test_b") == [
+            "Only 2 of 3 tests are translated"
+        ]
+        assert self._count_errors("public void testA() {} public void testB() {}", "test_a") == [
+            "Only 1 of 2 tests are translated"
+        ]
+
+    def test_only_test_annotations_count(self) -> None:
+        java_code = (
+            "// don't @Test\n/* @Test\n * @Test */\n@TestConfiguration\n"
+            "@TestInstance(PER_CLASS) class UserTest {\n"
+            'char q = \'"\'; String s = "// @Test"; @Test void a() {}\n'
+            'String t = """\n  @Test "x"\n""";\n}'
+        )
+
+        assert self._count_errors(java_code, "test_a") == []
+        assert self._count_errors(java_code + "@Test void b() {}", "test_a") == [
+            "Only 1 of 2 tests are translated"
+        ]
+
+    def test_division_and_urls_are_kept(self) -> None:
+        code = 'assert total // 2 == 99\nassert url == "http://host"'
+
+        assert LLMTestTranslator(Mock())._fix_common_issues(code) == code
+
 
 class TestTranslationResult:
     """Test cases for TranslationResult."""
