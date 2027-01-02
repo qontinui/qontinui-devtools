@@ -34,7 +34,7 @@ circular-dependencies:
   stage: analyze
   script:
     - |
-      qontinui-devtools import-cmd check . \
+      qontinui-devtools import check . \
         --output $QONTINUI_OUTPUT_DIR/circular-deps.json \
         --format json
     - |

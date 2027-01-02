@@ -294,7 +294,7 @@ repos:
     hooks:
       - id: dead-code-check
         name: Check for dead code
-        entry: python -m qontinui_devtools.cli quality dead-code
+        entry: qontinui-devtools quality dead-code .
         language: system
         args: ['--min-confidence', '0.9', '--type', 'imports']
         pass_filenames: false

@@ -56,7 +56,7 @@ stages:
             displayName: 'Create output directory'
 
           - script: |
-              qontinui-devtools import-cmd check . \
+              qontinui-devtools import check . \
                 --output $(outputDir)/circular-deps.json \
                 --format json
             displayName: 'Check circular dependencies'
@@ -127,7 +127,7 @@ stages:
             inputs:
               versionSpec: '3.12'
           - script: pip install qontinui-devtools
-          - script: qontinui-devtools import-cmd check . --output circular-deps.json --format json
+          - script: qontinui-devtools import check . --output circular-deps.json --format json
           - publish: circular-deps.json
             artifact: circular-deps
 

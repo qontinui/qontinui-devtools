@@ -100,10 +100,10 @@ def verify_installation() -> bool:
     try:
         import importlib.util
 
-        if importlib.util.find_spec("qontinui_devtools.cli") is not None:
+        if importlib.util.find_spec("qontinui_devtools.devtools_cli") is not None:
             print("  \u2713 CLI entry point available")
         else:
-            raise ImportError("qontinui_devtools.cli module not found")
+            raise ImportError("qontinui_devtools.devtools_cli module not found")
     except ImportError as e:
         print(f"  \u2717 CLI: {e}")
         all_passed = False
@@ -146,7 +146,10 @@ def verify_installation() -> bool:
         print("\u274c Some checks failed. Please review the errors above.")
         print()
         print("Common fixes:")
-        print("  1. Reinstall: poetry install")
+        print("  1. Reinstall: poetry install, then run")
+        print(
+            "     poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock"
+        )
         print("  2. Update dependencies: poetry update")
         print("  3. Check Python version: python --version (requires 3.12+)")
     print("=" * 70)

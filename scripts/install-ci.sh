@@ -134,7 +134,7 @@ main() {
     log_success "Installation complete!"
     echo ""
     log_info "Available commands:"
-    echo "  - qontinui-devtools import-cmd check"
+    echo "  - qontinui-devtools import check"
     echo "  - qontinui-devtools architecture god-classes"
     echo "  - qontinui-devtools concurrency check"
     echo "  - qontinui-devtools analyze"
@@ -147,7 +147,7 @@ main() {
     # Platform-specific tips
     case "$CI_PLATFORM" in
         "GitHub Actions")
-            log_info "GitHub Actions detected. Use the workflow at .github/workflows/code-quality.yml"
+            log_info "GitHub Actions detected. See docs/ci-examples/github-actions.md for a workflow"
             ;;
         "GitLab CI")
             log_info "GitLab CI detected. See .gitlab-ci-example.yml for configuration"

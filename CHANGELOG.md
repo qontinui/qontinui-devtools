@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The second `qontinui` command. This package installed an outdated copy of the command
+  that `qontinui` itself provides, and replaced it. Upgrading this package removes the
+  command, so upgrade first and then run, from this repository,
+  `poetry run pip install --force-reinstall --no-deps ../qontinui`.
+- Options that only the copy had: `run` and `test` lose `--monitor`, `--stream`,
+  `--cloud-url`, `--api-token`, `--project-id` and the `-t` short form of `--timeout`,
+  and `test` loses `--stream-to` and `--continue-on-failure`. `test --format` is now
+  `--output-format`. `test --output` is now `--output-dir`, which always names a
+  directory.
 - `profile memory`: `--duration` and `--tracemalloc/--no-tracemalloc`
 - `profile action`: `--flame-graph`, `--format`, `--sample-interval` and
   `--enable-stack-sampling`
@@ -37,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CI examples and `scripts/install-ci.sh` named a command, `import-cmd`, that does not
+  exist. It is `import`.
 - `MemoryProfiler.generate_report()` of a profile with a single snapshot
 - `brobot_migration` `migrate --preserve-structure` and `--no-preserve-structure` override
   a `--config` file. Before, they had no effect with one.

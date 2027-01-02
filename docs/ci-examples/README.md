@@ -100,7 +100,7 @@ For most projects:
 - pip install qontinui-devtools
 
 # Run analyses
-- qontinui-devtools import-cmd check . --output circular-deps.json --format json
+- qontinui-devtools import check . --output circular-deps.json --format json
 - qontinui-devtools architecture god-classes . --output god-classes.json --format json
 - qontinui-devtools concurrency check . --output race-conditions.json --format json
 

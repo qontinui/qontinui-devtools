@@ -50,11 +50,12 @@ pip install -e .
 
 ### GitHub Actions
 
-1. **Copy workflow file**
+1. **Create the workflow file**
    ```bash
    mkdir -p .github/workflows
-   cp .github/workflows/code-quality.yml .github/workflows/
    ```
+   Save one of the workflows in [the GitHub Actions guide](github-actions.md) as
+   `.github/workflows/code-quality.yml`.
 
 2. **Customize configuration** (optional)
    ```bash

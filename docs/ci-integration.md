@@ -38,7 +38,7 @@ Run all analyses:
 
 ```bash
 # Check circular dependencies
-qontinui-devtools import-cmd check src/ --output circular-deps.json --format json
+qontinui-devtools import check src/ --output circular-deps.json --format json
 
 # Detect god classes
 qontinui-devtools architecture god-classes src/ --min-lines 500 --output god-classes.json --format json
@@ -56,7 +56,7 @@ qontinui-devtools analyze src/ --output report.html --format html
 
 **File**: `.github/workflows/code-quality.yml`
 
-The project includes a complete GitHub Actions workflow. Copy it to your repository:
+Save this workflow in your repository:
 
 ```yaml
 name: Code Quality Analysis
@@ -96,7 +96,7 @@ jobs:
 - Workflow summaries
 
 **Setup**:
-1. Copy `.github/workflows/code-quality.yml` to your repo
+1. Save the workflow above as `.github/workflows/code-quality.yml`
 2. Adjust source directory paths
 3. Configure quality gate thresholds
 4. Commit and push
@@ -155,7 +155,7 @@ pipeline {
         stage('Analyze') {
             steps {
                 sh '''
-                    qontinui-devtools import-cmd check . \
+                    qontinui-devtools import check . \
                         --output circular-deps.json \
                         --format json
 
@@ -578,7 +578,7 @@ jobs:
   circular-deps:
     runs-on: ubuntu-latest
     steps:
-      - run: qontinui-devtools import-cmd check .
+      - run: qontinui-devtools import check .
 
   god-classes:
     runs-on: ubuntu-latest

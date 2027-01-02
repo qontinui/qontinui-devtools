@@ -29,7 +29,7 @@ before_script:
 
 script:
   # Run analyses
-  - qontinui-devtools import-cmd check . --output analysis-results/circular-deps.json --format json || true
+  - qontinui-devtools import check . --output analysis-results/circular-deps.json --format json || true
   - qontinui-devtools architecture god-classes . --min-lines 500 --output analysis-results/god-classes.json --format json || true
   - qontinui-devtools concurrency check . --output analysis-results/race-conditions.json --format json || true
 
@@ -83,7 +83,7 @@ jobs:
   include:
     - stage: analyze
       name: "Circular Dependencies"
-      script: qontinui-devtools import-cmd check . --output circular-deps.json --format json
+      script: qontinui-devtools import check . --output circular-deps.json --format json
 
     - stage: analyze
       name: "God Classes"
