@@ -262,6 +262,9 @@ def check_race_conditions(filenames: Sequence[str], severity: str) -> None:
                 if race_severity_level >= min_severity_level:
                     found_issues.append((file, race))
 
+        for path, error in detector.parse_errors.items():
+            console.print(f"[red]❌ Could not analyze {path}: {error}[/red]")
+
         if found_issues:
             console.print(
                 f"[red]❌ Found {len(found_issues)} race condition(s) "
@@ -278,6 +281,8 @@ def check_race_conditions(filenames: Sequence[str], severity: str) -> None:
             console.print(
                 "\n[yellow]Add proper synchronization to prevent race conditions[/yellow]"
             )
+            sys.exit(1)
+        elif detector.parse_errors:
             sys.exit(1)
         else:
             console.print(
