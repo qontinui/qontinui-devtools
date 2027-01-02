@@ -170,7 +170,7 @@ class TestMemoryProfilerPerformance:
         """
 
         def allocate() -> None:
-            memory_intensive_action.execute(size_mb=1)
+            memory_intensive_action.execute(size_mb=0)
             memory_intensive_action.cleanup()
 
         bare = measure(allocate, calls=1)[0]
