@@ -115,17 +115,22 @@ class MemoryIntensiveAction:
 
     def __init__(self):
         self.data = []
+        self.block = b''
 
-    def execute(self, size_mb: int = 10) -> int:
-        '''Allocate memory.'''
-        # Allocate roughly size_mb of memory
-        elements = (size_mb * 1024 * 1024) // 8  # 8 bytes per element
-        self.data = [i for i in range(elements)]
+    def execute(self, size_mb: int = 64, integers: int = 100_000) -> int:
+        '''Allocate a block of memory and some objects.
+
+        The process gets a block of more than 32 MB from the system and returns it at
+        once. Small objects may go where others were, and do not change its memory.
+        '''
+        self.block = b'x' * (size_mb * 1024 * 1024)
+        self.data = [i for i in range(integers)]
         return len(self.data)
 
     def cleanup(self) -> None:
         '''Clean up allocated memory.'''
         self.data.clear()
+        self.block = b''
 
 
 class ConcurrentAction:
