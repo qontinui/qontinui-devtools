@@ -414,7 +414,7 @@ class TestAssertionConverter:
         self.assert_converted(
             ('assertTrue("msg", isOk())', 'assert isOk(), "msg"'),
             ('assertNotNull("msg", x)', 'assert x is not None, "msg"'),
-            ('assertNotEquals("msg", a, b)', 'assert b != a, "msg"'),
+            ('assertNotEquals("msg", a, 5)', 'assert 5 != a, "msg"'),
             ('assertThat("msg", x, is(3))', 'assert x == 3, "msg"'),
         )
 
@@ -422,9 +422,42 @@ class TestAssertionConverter:
         """Test that neither end is guessed to be the message."""
         self.assert_unconverted(
             'assertNotEquals("msg", x, "Bob")',
+            'assertNotEquals("ERROR", status, "status for " + name)',
+            'assertNotEquals("ERROR", status, message)',
+            'assertNotSame("ERROR", status, message)',
+            'assertNotEquals(message, status, "ERROR")',
+            "assertNotEquals(message, status, 0.5)",
             "assertTrue(first, second)",
             'assertTrue("a".equals(s) || t == "b", second)',
             "assertEquals(a, b, third)",
+        )
+
+    def test_negated_matcher_variable_stays_unconverted(self) -> None:
+        """Test that a variable, which may hold a matcher, is not compared."""
+        self.assert_unconverted(
+            "assertThat(x, not(m))",
+            "assertThat(x, not(is(m)))",
+            "assertThat(x, is(not(m)))",
+            "assertThat(x, not(hasSize(m)))",
+        )
+        self.assert_converted(
+            ("assertThat(x, not(5))", "assert not (x == 5)"),
+            ('assertThat(x, not("a"))', 'assert not (x == "a")'),
+            ("assertThat(x, not(equalTo(m)))", "assert not (x == m)"),
+        )
+
+    def test_raises_does_not_hide_an_assertion(self) -> None:
+        """Test that an assertion inside assertThrows(Exception) is not accepted."""
+        self.assert_unconverted(
+            "assertThrows(Exception.class, () -> assertEquals(1, x))",
+            "assertThrows(Exception.class, () -> assertEquals(x, 1, y, z))",
+            "assertThrows(Exception.class, () -> assertCustom(x))",
+        )
+        self.assert_converted(
+            (
+                'assertThrows(Exception.class, () -> run("assert x"))',
+                'with pytest.raises(Exception):\n    run("assert x")',
+            )
         )
 
     def test_string_as_the_last_value(self) -> None:

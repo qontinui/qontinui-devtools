@@ -8,7 +8,7 @@ from typing import Any
 from ..core.interfaces import TestTranslator
 from ..core.models import TestFile, TestMethod
 from ..core.unique_names import unique_names
-from .assertion_converter import AssertionConverter
+from .assertion_converter import AssertionConverter, hides_assertion
 
 
 class JavaToPythonTranslator(TestTranslator):
@@ -78,12 +78,13 @@ class JavaToPythonTranslator(TestTranslator):
         class_definition = self._translate_class_definition(test_file.class_name)
         python_code.append(class_definition)
         python_code.append("")
+        class_body: list[str] = []
 
         # Add setup methods
         for setup_method in test_file.setup_methods:
             method_code = self._translate_setup_method(setup_method)
-            python_code.extend(method_code)
-            python_code.append("")
+            class_body.extend(method_code)
+            class_body.append("")
 
         # Add test methods
         method_names = unique_names(
@@ -93,14 +94,16 @@ class JavaToPythonTranslator(TestTranslator):
             test_file.test_methods, method_names, strict=True
         ):
             method_code = self._translate_test_method_full(test_method, method_name)
-            python_code.extend(method_code)
-            python_code.append("")
+            class_body.extend(method_code)
+            class_body.append("")
 
         # Add teardown methods
         for teardown_method in test_file.teardown_methods:
             method_code = self._translate_teardown_method(teardown_method)
-            python_code.extend(method_code)
-            python_code.append("")
+            class_body.extend(method_code)
+            class_body.append("")
+
+        python_code.extend(f"    {line}" if line else "" for line in class_body or ["pass"])
 
         return "\n".join(python_code)
 
@@ -170,12 +173,9 @@ class JavaToPythonTranslator(TestTranslator):
 
     def _translate_class_definition(self, class_name: str) -> str:
         """Translate Java class definition to Python."""
-        # Remove 'Test' suffix if present and convert to snake_case for class name
-        python_class_name = class_name
-        if class_name.endswith("Test"):
-            python_class_name = class_name[:-4] + "Test"
-
-        return f"class {python_class_name}:"
+        # pytest only collects classes whose name starts with Test
+        name = class_name.removesuffix("Test").removeprefix("Test")
+        return f"class Test{name}:"
 
     def _translate_setup_method(self, method: TestMethod) -> list[str]:
         """Translate Java @Before/@BeforeClass methods to pytest fixtures."""
@@ -255,7 +255,13 @@ class JavaToPythonTranslator(TestTranslator):
             r"expected\s*=\s*(?:[a-z]\w*\.)*([\w.]+)\.class", test_annotation
         )
         if expected_match:
+            skipped = (
+                ['pytest.skip("Not translated: pytest.raises would hide an assertion")']
+                if hides_assertion(expected_match.group(1), "\n".join(body_lines))
+                else []
+            )
             body_lines = [
+                *skipped,
                 f"with pytest.raises({expected_match.group(1)}):",
                 *(f"    {line}" for line in body_lines),
             ]

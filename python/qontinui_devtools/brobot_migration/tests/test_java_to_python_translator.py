@@ -11,6 +11,7 @@ from qontinui_devtools.brobot_migration.core.models import (
     TestMethod,
     TestType,
 )
+from qontinui_devtools.brobot_migration.execution.pytest_runner import PytestRunner
 from qontinui_devtools.brobot_migration.translation.java_to_python_translator import (
     JavaToPythonTranslator,
 )
@@ -249,10 +250,10 @@ class TestJavaToPythonTranslator:
     def test_class_definition_translation(self) -> None:
         """Test Java class definition translation."""
         result = self.translator._translate_class_definition("UserServiceTest")
-        assert result == "class UserServiceTest:"
+        assert result == "class TestUserService:"
 
         result = self.translator._translate_class_definition("SimpleTest")
-        assert result == "class SimpleTest:"
+        assert result == "class TestSimple:"
 
     def test_complete_test_file_translation(self) -> None:
         """Test complete test file translation."""
@@ -284,7 +285,7 @@ class TestJavaToPythonTranslator:
 
         # Check that the generated code contains expected elements
         assert "import pytest" in python_code
-        assert "class UserServiceTest:" in python_code
+        assert "class TestUserService:" in python_code
         assert "@pytest.fixture(autouse=True)" in python_code
         assert "def set_up(self):" in python_code
         assert "def test_valid_user(self):" in python_code
@@ -382,3 +383,46 @@ class TestJavaToPythonTranslator:
         lines = self.translator._translate_test_method_full(TestMethod(name="testFoo"))
 
         assert lines[1].startswith("    pytest.skip(")
+
+    def test_expected_exception_does_not_hide_an_assertion(self) -> None:
+        """Test that the error of an assertion is not the expected Exception."""
+        for body in ("assertEquals(x, 1, y, z);", "assertEquals(1, 2);", "fail(a, b);"):
+            lines = self.translator._translate_test_method_full(
+                TestMethod(
+                    name="testRun",
+                    annotations=["@Test(expected = Exception.class)"],
+                    body=body,
+                )
+            )
+            assert lines[1].startswith("    pytest.skip("), body
+            assert lines[2] == "    with pytest.raises(Exception):"
+
+        assert self._first_lines("@Test(expected = Exception.class)")[1] == (
+            "    with pytest.raises(Exception):"
+        )
+
+    def test_generated_file_compiles_and_runs(self, tmp_path: Path) -> None:
+        """Test that the methods belong to a class that pytest collects."""
+        test_file = TestFile(
+            path=Path("FooTest.java"), test_type=TestType.UNIT, class_name="FooTest"
+        )
+        compile(self.translator.translate_test_file(test_file), "empty", "exec")
+
+        test_file.setup_methods = [TestMethod(name="setUp", body="print(1);")]
+        test_file.test_methods = [
+            TestMethod(name="testFoo", body="assertEquals(4, 2 + 2);"),
+            TestMethod(name="testWrong", body="assertEquals(5, 2 + 2);"),
+            TestMethod(
+                name="testBar",
+                annotations=["@Test(expected = ValueError.class)"],
+                body='int("x");',
+            ),
+        ]
+        test_file.teardown_methods = [TestMethod(name="tearDown", body="print(2);")]
+        code = self.translator.translate_test_file(test_file)
+        compile(code, "FooTest", "exec")
+        (tmp_path / "test_foo.py").write_text(code)
+
+        results = PytestRunner().run_test_suite(tmp_path)
+
+        assert (results.passed_tests, results.failed_tests) == (2, 1)

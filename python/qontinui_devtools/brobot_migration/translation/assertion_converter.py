@@ -15,6 +15,9 @@ _CALL = re.compile(
     r"(\w+)\s*\("
 )
 _NUMBER = r"[\d.][\d_.]*(?:[eE][+-]?\d+)?[dDfF]?"
+_CONSTANT = (
+    rf"(?:{STRING_LITERAL}|[-+]?{_NUMBER}[lL]?|true|false|null|True|False|None)"
+)
 # What binds weaker than, or as weak as, the comparison an operand is put into
 _WEAK_OPERATOR = r"&&|\|\||[=!<>]=|[<>?]|->|\b(?:instanceof|and|or|not|in|is|if|lambda)\b"
 
@@ -39,6 +42,8 @@ _ARITY = {
     "assertTimeout": 2,
     "assertTimeoutPreemptively": 2,
 }
+# A wrong guess about the order of these arguments passes, where others would fail
+_NEGATED = {"assertNotEquals", "assertNotSame"}
 _TAKES_DELTA = {"assertEquals", "assertNotEquals", "assertArrayEquals"}
 _STANDARD_ASSERTIONS = {*_ARITY, "assertLinesMatch", "fail"}
 
@@ -83,6 +88,18 @@ def split_top_level(code: str, separator: str) -> tuple[list[str], str | None]:
             parts[-1] += token
 
     return [part.strip() for part in parts if part.strip()], rest
+
+
+def hides_assertion(exception: str, body: str) -> bool:
+    """
+    Check if pytest.raises(exception) accepts the error of an assertion in its body.
+
+    AssertionError, and the NameError of an unconverted assertion, are an Exception.
+    """
+    code = re.sub(STRING_LITERAL, "", body)
+    return exception == "Exception" and bool(
+        re.search(r"\bassert\w*|(?<!\.)\b(?:fail|verify\w*)\s*\(", code)
+    )
 
 
 class AssertionConverter:
@@ -205,6 +222,7 @@ class AssertionConverter:
 
         JUnit 4 takes the message first and JUnit 5 takes it last. An argument is the
         message only if there is one too many and only one end holds a string literal.
+        For a negated comparison the other end must be a constant, so no message.
         """
         surplus = len(arguments) - _ARITY.get(method_name, len(arguments))
         if method_name in _TAKES_DELTA and surplus == 2:
@@ -216,6 +234,9 @@ class AssertionConverter:
             self._is_string_literal(argument)
             for argument in (arguments[0], arguments[-1])
         )
+        other_end = arguments[-1] if first else arguments[0]
+        if method_name in _NEGATED and not re.fullmatch(_CONSTANT, other_end):
+            return arguments, None
         if first and not last:
             return arguments[1:], arguments[0]
         if last and not first:
@@ -254,6 +275,7 @@ class AssertionConverter:
             method_name in _TAKES_DELTA
             and len(params) == arity + 1
             and re.fullmatch(_NUMBER, params[2])
+            and (method_name not in _NEGATED or re.fullmatch(_NUMBER, params[0]))
         ):
             expected, actual = operands[:2]
             if method_name == "assertArrayEquals":
@@ -277,10 +299,15 @@ class AssertionConverter:
             return None
         return self._convert_hamcrest_matcher(self._operand(params[0]), params[1])
 
-    def _convert_hamcrest_matcher(self, actual: str, matcher: str) -> str | None:
+    def _convert_hamcrest_matcher(
+        self, actual: str, matcher: str, negated: bool = False
+    ) -> str | None:
         """Convert a Hamcrest matcher, or a value that stands for equalTo(value)."""
         call = self._parse_call(matcher)
         if call is None:
+            # A variable may hold a matcher, which is never equal to the value
+            if negated and not re.fullmatch(_CONSTANT, matcher):
+                return None
             return f"{actual} == {self._operand(matcher)}"
 
         name, arguments, rest = call
@@ -297,12 +324,12 @@ class AssertionConverter:
 
         argument = arguments[0]
         if name == "is" and not argument.endswith(".class"):
-            return self._convert_hamcrest_matcher(actual, argument)
+            return self._convert_hamcrest_matcher(actual, argument, negated)
         if name == "not":
-            condition = self._convert_hamcrest_matcher(actual, argument)
+            condition = self._convert_hamcrest_matcher(actual, argument, True)
             return f"not ({condition})" if condition else None
         if name == "hasSize":
-            return self._convert_hamcrest_matcher(f"len({actual})", argument)
+            return self._convert_hamcrest_matcher(f"len({actual})", argument, negated)
         if name == "instanceOf" and argument.endswith(".class"):
             return f"isinstance({actual}, {argument.removesuffix('.class')})"
 
@@ -314,6 +341,8 @@ class AssertionConverter:
         if body is None:
             return None
         exception_class = params[0].removesuffix(".class")
+        if hides_assertion(exception_class, body):
+            return None
         return f"with pytest.raises({exception_class}):\n" + textwrap.indent(
             body, "    "
         )
