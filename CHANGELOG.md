@@ -69,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `brobot_migration`: a test that expects an `Exception` no longer passes because of a
   failed assertion, such as `Mockito.verify(...)` or `Assert.fail()`, or of a name that the
   migrated test does not define.
+- `brobot_migration` `IntegrationTestGenerator` writes a file that runs: its fixtures work,
+  and each Java test is a skipped test. Before, every test failed, and some Java tests were
+  missing.
 - Names of events are shown as text in the HTML timeline. They could run as script.
 
 ## [1.1.0] - 2025-10-28
