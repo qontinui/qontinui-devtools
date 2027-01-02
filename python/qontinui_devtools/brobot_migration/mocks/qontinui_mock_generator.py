@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..core.interfaces import MockGenerator
-from ..core.java_literals import convert_java_literals
+from ..core.java_literals import convert_comments, convert_java_literals
 from ..core.models import GuiModel, MockUsage
 from ..translation.assertion_converter import STRING_LITERAL, split_top_level
 
@@ -513,7 +513,7 @@ action_simulator = ActionSimulator()"""
         return re.sub(
             r"__string_(\d+)__",
             lambda match: strings[int(match.group(1))],
-            convert_java_literals(qontinui_setup),
+            convert_java_literals(convert_comments(qontinui_setup)),
         )
 
     def _map_action_behaviors(self, mock_usage: MockUsage) -> dict[str, str]:

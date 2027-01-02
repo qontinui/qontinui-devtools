@@ -404,6 +404,13 @@ class TestQontinuiMockGenerator:
             == "assert s.go.call_args_list.count(call()) == 2;"
         )
 
+    def test_numbers_and_classes_in_a_setup(self) -> None:
+        """Test literals that Python does not have."""
+        assert (
+            self.generator._map_setup_behavior("verify(s).go(1L, User.class); // 1L")
+            == "assert s.go.call_args_list.count(call(1, User)) == 1; # 1L"
+        )
+
     def test_verify_counts_the_calls_with_its_arguments(self) -> None:
         """Test that the checks pass and fail as in Mockito."""
         imports = self.generator._generate_imports(
