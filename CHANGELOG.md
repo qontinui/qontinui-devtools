@@ -43,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `security scan` names the files it could not read or parse, and lists them in the report.
+  Before, a broken file read as a clean one and counted as scanned.
+- `security scan` reads a file in the encoding it declares. Before, it skipped files with a
+  byte order mark or an encoding that isn't UTF-8.
+- `security scan` follows Python's scopes in comprehensions: it reports a weak cipher created
+  in the first iterable, and not one named by a local that `:=` binds.
+- The HTML report of `security scan` escapes the scanned code, so a scanned file can no longer
+  put markup or scripts into it.
 - `MemoryProfiler.generate_report()` of a profile with a single snapshot
 - `brobot_migration` `migrate --preserve-structure` and `--no-preserve-structure` override
   a `--config` file. Before, they had no effect with one.

@@ -1478,3 +1478,74 @@ def unsafe_function(user_input):
 
     # Code snippet should contain the problematic line
     assert "os.system" in vulns[0].code_snippet
+
+
+# Comprehension scopes and files that can't be analyzed
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "y = [x for DES in DES.new(k)]",
+        "def f():\n    return {DES for DES in DES.new(k)}",
+    ],
+)
+def test_first_iterable_of_comprehension_uses_the_outer_name(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that the first iterable of a comprehension sees the import."""
+    path = temp_dir / "first.py"
+    path.write_text(f"from Crypto.Cipher import DES\n{code}\n")
+
+    assert len(analyzer.analyze_file(str(path))) == 1
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(x):\n    [(DES := y) for y in x]\n    DES.new(1)",
+        "def f(x):\n    [[(DES := y) for y in z] for z in x]\n    DES.new(1)",
+        "def f(x):\n    y = [a for a in x for b in DES.new(a) for DES in b]",
+    ],
+)
+def test_names_bound_in_comprehensions_hide_the_import(
+    analyzer: SecurityAnalyzer, temp_dir: Path, code: str
+) -> None:
+    """Test that a local bound by a comprehension is not taken for the import."""
+    path = temp_dir / "local.py"
+    path.write_text(f"from Crypto.Cipher import DES\n{code}\n")
+
+    assert analyzer.analyze_file(str(path)) == []
+
+
+def test_report_lists_files_that_cannot_be_parsed(
+    analyzer: SecurityAnalyzer, temp_dir: Path
+) -> None:
+    """Test that a broken file does not read as a clean one."""
+    (temp_dir / "broken.py").write_text("def f(:\n")
+    (temp_dir / "fine.py").write_text("x = 1\n")
+
+    report = analyzer.analyze_directory(str(temp_dir))
+
+    assert report.total_files_scanned == 1
+    assert len(report.errors) == 1
+    assert "broken.py" in report.errors[0]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"\xef\xbb\xbfimport hashlib\nhashlib.md5(b'x')\n",
+        b"# -*- coding: latin-1 -*-\nimport hashlib\nhashlib.md5('\xe9'.encode())\n",
+    ],
+)
+def test_file_is_read_in_its_declared_encoding(
+    analyzer: SecurityAnalyzer, temp_dir: Path, content: bytes
+) -> None:
+    """Test files with a byte order mark or a coding declaration."""
+    (temp_dir / "encoded.py").write_bytes(content)
+
+    report = analyzer.analyze_directory(str(temp_dir))
+
+    assert report.errors == []
+    assert len(report.vulnerabilities) == 1

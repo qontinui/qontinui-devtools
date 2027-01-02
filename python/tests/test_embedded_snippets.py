@@ -89,6 +89,10 @@ FAULTY_ON_PURPOSE = {
         '    print("This won\'t parse")\n',
     ): "the security analyzer must survive a syntax error",
     (
+        "security/test_security_analyzer.py",
+        "def f(:\n",
+    ): "the security report must name a file with a syntax error",
+    (
         "test_dead_code_detector.py",
         "\ndef broken function():\n    this is not valid python\n",
     ): "the dead code detector must survive a syntax error",
@@ -96,6 +100,10 @@ FAULTY_ON_PURPOSE = {
         "test_devtools_cli.py",
         "def f(:\n",
     ): "the concurrency check must name a file with a syntax error",
+    (
+        "test_devtools_cli.py",
+        "def broken(:\n",
+    ): "the security scan must name a file with a syntax error",
     (
         "test_pre_commit_race_hook.py",
         "def f(:\n",

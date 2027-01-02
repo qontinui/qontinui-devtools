@@ -1285,8 +1285,17 @@ def scan_security(path: str, output: str | None, format: str, severity: str) -> 
             )
             console.print(f"  {vuln.file_path}:{vuln.line_number}")
             console.print(f"  {vuln.description}\n")
+    elif report.errors:
+        console.print("No security issues detected in the files that were analyzed.")
     else:
         console.print("[green]No security issues detected![/green]")
+
+    if report.errors:
+        console.print(
+            f"\n[yellow]Not analyzed: {len(report.errors)} file(s)[/yellow]"
+        )
+        for error in report.errors:
+            console.print(f"  {error}", markup=False, highlight=False)
 
     if output:
         _generate_security_report(report, filtered_vulns, output, format)
@@ -1320,6 +1329,7 @@ def _generate_security_report(
                 "scan_duration": report.scan_duration,
             },
             "vulnerabilities": [v.to_dict() for v in vulnerabilities],
+            "errors": report.errors,
         }
 
         with open(output_path, "w") as f:
@@ -1343,6 +1353,8 @@ def _generate_security_report(
 
 def _generate_html_report(report: Any, vulnerabilities: list[Any]) -> str:
     """Generate HTML security report."""
+    from html import escape
+
     from qontinui_schemas.common import utc_now
 
     severity_colors = {
@@ -1423,16 +1435,20 @@ def _generate_html_report(report: Any, vulnerabilities: list[Any]) -> str:
                     <span class="severity-badge" style="background: {severity_colors[severity]}">{severity.upper()}</span>
                 </div>
                 <div class="meta">
-                    <strong>File:</strong> {vuln.file_path}:{vuln.line_number}<br>
+                    <strong>File:</strong> {escape(vuln.file_path)}:{vuln.line_number}<br>
                     <strong>CWE:</strong> {vuln.cwe_id} | <strong>OWASP:</strong> {vuln.owasp_category}
                 </div>
-                <p><strong>Description:</strong> {vuln.description}</p>
-                <pre class="code">{vuln.code_snippet}</pre>
+                <p><strong>Description:</strong> {escape(vuln.description)}</p>
+                <pre class="code">{escape(vuln.code_snippet)}</pre>
                 <div class="remediation">
                     <strong>Remediation:</strong> {vuln.remediation}
                 </div>
             </div>
         """
+
+    if report.errors:
+        items = "".join(f"<li>{escape(error)}</li>" for error in report.errors)
+        html += f"<h2>Files Not Analyzed</h2><ul>{items}</ul>"
 
     html += """
         </div>
