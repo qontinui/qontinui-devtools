@@ -100,7 +100,7 @@ class TestMockIntegration:
                         assert "pytest.fixture" in qontinui_mock_code
                         assert "QontinuiTestEnvironment" in qontinui_mock_code
                     elif mock_usage.mock_type == "brobot_annotation_mock":
-                        assert "Mock(spec=" in qontinui_mock_code
+                        assert "Mock(name=" in qontinui_mock_code
                     elif mock_usage.mock_type == "brobot_state_mock":
                         assert "Mock(spec=State)" in qontinui_mock_code
 
