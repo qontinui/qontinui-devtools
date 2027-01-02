@@ -2,7 +2,9 @@
 Unit tests for QontinuiMockGenerator.
 """
 
-from typing import cast
+from typing import Any, cast
+
+import pytest
 
 from qontinui_devtools.brobot_migration.core.models import GuiModel, MockUsage
 from qontinui_devtools.brobot_migration.mocks.qontinui_mock_generator import QontinuiMockGenerator
@@ -36,7 +38,7 @@ class TestQontinuiMockGenerator:
         assert "pytest.fixture" in mock_code
         assert "brobotMock" in mock_code
         assert "QontinuiMock" in mock_code
-        assert "Mock(spec=" in mock_code
+        assert "Mock(name=" in mock_code
 
     def test_create_programmatic_mock(self) -> None:
         """Test creation of programmatic mock."""
@@ -53,7 +55,7 @@ class TestQontinuiMockGenerator:
 
         assert "stateObj" in mock_code
         assert "QontinuiState" in mock_code
-        assert "Mock(spec=" in mock_code
+        assert "Mock(name=" in mock_code
         assert "configure_mock" in mock_code
 
     def test_create_state_mock(self) -> None:
@@ -175,8 +177,7 @@ class TestQontinuiMockGenerator:
 
         imports = self.generator._generate_imports(state_mock)
         assert "from unittest.mock import Mock" in imports
-        assert "from qontinui.state_management import StateManager" in imports
-        assert "from qontinui.model.element import Element" in imports
+        assert "from qontinui.state_management.models import Element, State" in imports
 
         # Test test environment imports
         env_mock = MockUsage(
@@ -185,7 +186,7 @@ class TestQontinuiMockGenerator:
 
         imports = self.generator._generate_imports(env_mock)
         assert "import pytest" in imports
-        assert "QontinuiTestEnvironment" in imports
+        assert "from qontinui.persistence.state_manager import StateManager" in imports
 
     def test_create_mock_behavior_mapping(self) -> None:
         """Test creation of behavior mapping."""
@@ -292,7 +293,7 @@ class TestQontinuiMockGenerator:
 
         # Should generate generic mock
         assert "Generic Qontinui mock" in mock_code
-        assert "Mock(spec=" in mock_code
+        assert "Mock(name=" in mock_code
 
     def test_complex_gui_model_simulation(self) -> None:
         """Test complex GUI model with multiple elements and actions."""
@@ -389,3 +390,35 @@ class TestQontinuiMockGenerator:
             self.generator._map_setup_behavior("verify(s, times(2)).go();")
             == "assert s.go.call_count == 2;"
         )
+
+    @pytest.mark.parametrize(
+        "mock_type",
+        [
+            "brobot_annotation_mock",
+            "brobot_programmatic_mock",
+            "brobot_state_mock",
+            "brobot_gui_model",
+            "brobot_test_environment",
+            "some_other_mock",
+        ],
+    )
+    def test_generated_mock_code_runs(self, mock_type: str) -> None:
+        mock_usage = MockUsage(
+            mock_type=mock_type,
+            mock_class="BrobotMock",
+            configuration={"elements": {"button": {}}, "actions": ["click"]},
+        )
+
+        if mock_type != "brobot_annotation_mock":
+            pytest.importorskip("qontinui.actions")
+
+        code = self.generator.create_equivalent_mock(mock_usage)
+        namespace: dict[str, Any] = {}
+        exec(code, namespace)
+
+        if mock_type == "brobot_state_mock":
+            assert namespace["state_mock"].element("button").click().success
+        if mock_type == "brobot_gui_model":
+            model = namespace["gui_model_mock"]
+            assert model.simulate_interaction("button", "click").success
+            assert not model.simulate_interaction("missing", "click").success

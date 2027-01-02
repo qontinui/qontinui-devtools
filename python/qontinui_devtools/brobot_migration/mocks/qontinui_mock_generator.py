@@ -49,20 +49,6 @@ class QontinuiMockGenerator(MockGenerator):
             "scroll": "scroll",
         }
 
-        # Qontinui import statements
-        self.qontinui_imports = {
-            "unittest.mock": ["Mock", "MagicMock", "patch"],
-            "qontinui.actions": ["ActionInterface", "ActionResult"],
-            "qontinui.state_management": ["StateManager", "State"],
-            "qontinui.find": ["FindImage", "Match", "Matches"],
-            "qontinui.model.element": ["Element"],
-            "qontinui.model.state": ["StateImage"],
-            "qontinui_devtools.brobot_migration.mocks.brobot_mocks": [
-                "QontinuiMock",
-                "QontinuiState",
-            ],
-        }
-
         # State simulation templates
         self.state_simulation_templates = {
             "basic_state": """
@@ -168,24 +154,25 @@ class GuiSimulator:
 
     def _generate_imports(self, mock_usage: MockUsage) -> str:
         """Generate necessary import statements."""
-        imports: list[Any] = []
+        imports = [
+            "from typing import Any",
+            "from unittest.mock import Mock, MagicMock, patch",
+        ]
+        mock_type = mock_usage.mock_type
 
-        # Always include basic mock imports
-        imports.append("from unittest.mock import Mock, MagicMock, patch")
-
-        # Add specific imports based on mock type
-        if mock_usage.mock_type in ["brobot_state_mock", "brobot_gui_model"]:
-            imports.append("from qontinui.state_management import StateManager, State")
-            imports.append("from qontinui.model.element import Element")
-
-        if mock_usage.mock_type in ["brobot_programmatic_mock", "brobot_gui_model"]:
-            imports.append("from qontinui.actions import ActionInterface, ActionResult")
-
-        if mock_usage.mock_type == "brobot_test_environment":
+        if mock_type in ["brobot_annotation_mock", "brobot_test_environment"]:
             imports.append("import pytest")
+
+        if mock_type in ["brobot_state_mock", "brobot_gui_model"]:
+            imports.append("from qontinui.state_management.models import Element, State")
+
+        if mock_type == "brobot_test_environment":
             imports.append(
-                "from qontinui_devtools.brobot_migration.mocks.brobot_mocks import QontinuiTestEnvironment"
+                "from qontinui.persistence.state_manager import StateManager"
             )
+
+        if mock_type != "brobot_annotation_mock":
+            imports.append("from qontinui.actions import ActionResult")
 
         return "\n".join(imports)
 
@@ -200,7 +187,7 @@ class GuiSimulator:
 # Equivalent Qontinui mock for {mock_usage.mock_class}
 @pytest.fixture
 def {field_name}():
-    mock = Mock(spec={qontinui_class})
+    mock = Mock(name="{qontinui_class}")
     # Configure mock behavior to match Brobot patterns
     mock.is_active = Mock(return_value=True)
     mock.get_elements = Mock(return_value=[])
@@ -215,11 +202,11 @@ def {field_name}():
 
         return f"""
 # Programmatic Qontinui mock for {mock_usage.mock_class}
-{variable_name} = Mock(spec={qontinui_class})
+{variable_name} = Mock(name="{qontinui_class}")
 {variable_name}.configure_mock(**{{
     'is_active.return_value': True,
     'get_elements.return_value': [],
-    'perform_action.return_value': ActionResult(success=True)
+    'perform_action.return_value': Mock(spec=ActionResult, success=True)
 }})"""
 
     def _generate_state_mock(self, mock_usage: MockUsage) -> str:
@@ -239,7 +226,7 @@ def mock_get_element(element_name) -> Any:
         element_mock = Mock(spec=Element)
         element_mock.name = element_name
         element_mock.is_visible = Mock(return_value=True)
-        element_mock.click = Mock(return_value=ActionResult(success=True))
+        element_mock.click = Mock(return_value=Mock(spec=ActionResult, success=True))
         {variable_name}.elements[element_name] = element_mock
     return {variable_name}.elements[element_name]
 
@@ -274,7 +261,7 @@ class GuiModelMock:
         if behavior:
             action_mock.side_effect = behavior
         else:
-            action_mock.return_value = ActionResult(success=True)
+            action_mock.return_value = Mock(spec=ActionResult, success=True)
         self.actions[name] = action_mock
         return action_mock
 
@@ -283,7 +270,7 @@ class GuiModelMock:
         action = self.actions.get(action_name)
         if element and action:
             return action(**kwargs)
-        return ActionResult(success=False, error="Element or action not found")
+        return Mock(spec=ActionResult, success=False, error="Element or action not found")
 
 gui_model_mock = GuiModelMock()"""
 
@@ -316,7 +303,7 @@ def qontinui_test_environment() -> Any:
         def setup_gui_simulation(self) -> None:
             \"\"\"Setup GUI simulation without actual GUI components.\"\"\"
             self.gui_simulator.is_active = True
-            self.gui_simulator.simulate_action = Mock(return_value=ActionResult(success=True))
+            self.gui_simulator.simulate_action = Mock(return_value=Mock(spec=ActionResult, success=True))
 
         def cleanup(self) -> None:
             \"\"\"Cleanup test environment.\"\"\"
@@ -335,10 +322,10 @@ def qontinui_test_environment() -> Any:
 
         return f"""
 # Generic Qontinui mock for {mock_usage.mock_class}
-mock_object = Mock(spec={qontinui_class})
+mock_object = Mock(name="{qontinui_class}")
 mock_object.configure_mock(**{{
     'is_active.return_value': True,
-    'perform_action.return_value': ActionResult(success=True)
+    'perform_action.return_value': Mock(spec=ActionResult, success=True)
 }})"""
 
     def _generate_state_setup(self, gui_model: GuiModel) -> str:
@@ -378,7 +365,7 @@ mock_state = MockState("{gui_model.model_name}")"""
             # Add action methods to element
             for action in gui_model.actions:
                 qontinui_action = self.action_mapping.get(action, action)
-                element_code += f"\n{element_name}_mock.{qontinui_action} = Mock(return_value=ActionResult(success=True))"
+                element_code += f"\n{element_name}_mock.{qontinui_action} = Mock(return_value=Mock(spec=ActionResult, success=True))"
 
         return element_code
 
@@ -395,7 +382,8 @@ class ActionSimulator:
 
     def simulate_action(self, action_name, element_name=None, **kwargs) -> Any:
         qontinui_action = self._map_action(action_name)
-        result = ActionResult(
+        result = Mock(
+            spec=ActionResult,
             success=True,
             action=qontinui_action,
             element=element_name,
@@ -590,7 +578,7 @@ def integrated_mock_environment() -> Any:
             setup_code += f"""
 
     # Add {mock_usage.mock_class} mock
-    {mock_name} = Mock(spec={qontinui_class})
+    {mock_name} = Mock(name="{qontinui_class}")
     env.add_mock('{mock_name}', {mock_name})"""
 
         setup_code += """
