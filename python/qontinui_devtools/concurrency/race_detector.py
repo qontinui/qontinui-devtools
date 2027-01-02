@@ -7,8 +7,8 @@ from typing import Any
 from .ast_analyzer import LOCK_TYPES, AnalysisContext, StateAccess, analyze_file
 from .heuristics import (
     calculate_severity,
+    different_locks_severity,
     get_false_positive_indicators,
-    have_different_locks,
     is_check_then_act_pattern,
     is_double_checked_locking,
     is_likely_thread_safe,
@@ -49,7 +49,8 @@ class RaceConditionDetector:
     It looks at one file at a time and does not follow calls. What it cannot see:
 
     - A release by a helper function, through a bound method (``r = lock.release``)
-      or by calling ``__exit__``: the lock still counts as held.
+      or by calling ``__exit__``: the lock still counts as held. So does one after a
+      statement that fails because a variable is unassigned or None.
     - Two different locks, unless the file creates both and they are variables of the
       module or attributes of self, cls or the class. A lock that is a parameter,
       imported, returned by a call or reached through another object may be the same
@@ -79,6 +80,7 @@ class RaceConditionDetector:
         ]
         self.contexts: dict[str, AnalysisContext] = {}
         self.parse_errors: dict[str, str] = {}  # file path -> error
+        self.excluded_files = 0  # Python files that match an exclude pattern
         self.shared_states: list[SharedState] = []
         self.race_conditions: list[RaceCondition] = []
 
@@ -227,7 +229,7 @@ class RaceConditionDetector:
 
         # If all accesses are in lock context, it's protected
         if accesses and all(a.in_lock_context for a in accesses):
-            return not self._has_different_locks(state, accesses, context)
+            return not self._different_locks_severity(state, accesses, context)
 
         return False
 
@@ -266,7 +268,7 @@ class RaceConditionDetector:
             if is_double_checked_locking(accesses):
                 patterns.append("double-checked-locking")
 
-            different_locks = self._has_different_locks(state, accesses, context)
+            different_locks = self._different_locks_severity(state, accesses, context)
             if not unprotected_writes and not patterns and not different_locks:
                 # No unprotected writes, likely safe
                 continue
@@ -286,8 +288,8 @@ class RaceConditionDetector:
                 severity = "medium"  # A fault even if every write is locked
             if different_locks:
                 patterns.append("different-locks")
-                if severity != "critical":
-                    severity = "high"  # No better than a write without a lock
+                levels = ["low", "medium", "high", "critical"]
+                severity = max(severity, different_locks, key=levels.index)
 
             # Build description
             description = self._build_description(state, accesses, context)
@@ -356,10 +358,10 @@ class RaceConditionDetector:
         return accesses
 
     @staticmethod
-    def _has_different_locks(
+    def _different_locks_severity(
         state: SharedState, accesses: list[StateAccess], context: AnalysisContext
-    ) -> bool:
-        """Check if the accesses are guarded by locks that do not exclude each other."""
+    ) -> str | None:
+        """Rate accesses that are guarded by locks that do not exclude each other."""
         if state.class_name:
             # An attribute of the same name may belong to an unrelated object
             family = context.families.get(state.class_name)
@@ -368,7 +370,7 @@ class RaceConditionDetector:
                 for a in accesses
                 if a.owner == family and a.name.split(".")[1] == state.name
             ]
-        return have_different_locks(accesses)
+        return different_locks_severity(accesses)
 
     @staticmethod
     def _holds_lock(state: SharedState, context: AnalysisContext) -> bool:
@@ -419,7 +421,7 @@ class RaceConditionDetector:
             )
         elif unprotected_writes == 1:
             parts.append("has unprotected write operation")
-        elif self._has_different_locks(state, accesses, context):
+        elif self._different_locks_severity(state, accesses, context):
             locks = {a.lock_name for a in accesses if a.lock_name}
             parts.append(f"is guarded by different locks: {', '.join(sorted(locks))}")
         elif unprotected_reads > 0:
@@ -446,11 +448,13 @@ class RaceConditionDetector:
         if self.root_path.is_file():
             return [self.root_path]
 
+        self.excluded_files = 0
         python_files: list[Any] = []
         for file_path in self.root_path.rglob("*.py"):
             # Only what is below the root counts, not the directory it lives in
             relative_path = "/" + file_path.relative_to(self.root_path).as_posix()
             if any(pattern in relative_path for pattern in self.exclude_patterns):
+                self.excluded_files += 1
                 continue
             python_files.append(file_path)
 

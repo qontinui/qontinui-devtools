@@ -217,6 +217,61 @@ PROTECTED = {
         _data[key] = 1
         _guard.release()
     """,
+    "release of another lock that a handler knows by name": """
+        with _lock:
+            try:
+                mine = _guard
+                mine.acquire()
+                session.send()
+            except OSError:
+                mine.release()
+            _data[key] = 1
+    """,
+    "release in finally, inside another lock": """
+        with session.lock:
+            try:
+                mine = _guard
+                mine.acquire()
+                session.send()
+            finally:
+                mine.release()
+            _data[key] = 1
+    """,
+    "error after a balanced acquire, inside another lock": """
+        with session.lock:
+            try:
+                session.send()
+                _guard.acquire()
+                _guard.release()
+                session.send()
+            except OSError:
+                _data[key] = 1
+    """,
+    "name that had another lock before": """
+        mine = _other_lock
+        mine = _guard
+        with mine:
+            _data[key] = 1
+    """,
+    "release of one of two other locks": """
+        if key:
+            mine = _guard
+        else:
+            mine = _other_lock
+        with _lock:
+            mine.release()
+            _data[key] = 1
+    """,
+    "release of a semaphore": """
+        with _lock:
+            _pool.release()
+            _data[key] = 1
+    """,
+    "release of something in a pool": """
+        with _lock:
+            session.release(key)
+            _data[key] = 1
+    """,
     "comprehension with a name of its own": """
         lock = session
         with lock:
@@ -580,6 +635,84 @@ UNPROTECTED = {
         mine.release()
         _data[key] = 1
     """,
+    "released by a name assigned together with another": """
+        mine, other = _guard, 1
+        _guard.acquire()
+        mine.release()
+        _data[key] = 1
+    """,
+    "released through an attribute": """
+        session.mine = _guard
+        _guard.acquire()
+        session.mine.release()
+        _data[key] = 1
+    """,
+    "released through a parameter": """
+        _guard.acquire()
+        session.release()
+        _data[key] = 1
+    """,
+    "lock of another object, which may be the released one": """
+        session.lock.acquire()
+        _guard.release()
+        _data[key] = 1
+    """,
+    "released by a name that had another lock before": """
+        mine = _other_lock
+        try:
+            mine = _guard
+            mine.acquire()
+            session.send()
+        finally:
+            mine.release()
+        _data[key] = 1
+    """,
+    "released by a name that the last round assigned": """
+        if key:
+            mine = _other_lock
+        _guard.acquire()
+        for k in key:
+            _data[k] = 1
+            mine.release()
+            mine = _guard
+    """,
+    "released by a parameter that may have another lock": """
+        if key:
+            session = _guard
+        _lock.acquire()
+        session.release()
+        _data[key] = 1
+    """,
+    "released by a name of two locks, the first": """
+        if key:
+            mine = _guard
+        else:
+            mine = _lock
+        _guard.acquire()
+        mine.release()
+        _data[key] = 1
+    """,
+    "released by a name of two locks, the second": """
+        if key:
+            mine = _guard
+        else:
+            mine = _lock
+        _lock.acquire()
+        mine.release()
+        _data[key] = 1
+    """,
+    "kept result after a release through a parameter": """
+        ok = _guard.acquire(False)
+        session.release()
+        if ok:
+            _data[key] = 1
+    """,
+    "lock taken in the place of the one that with releases": """
+        with _lock:
+            _lock.release()
+            session.lock.acquire()
+        _data[key] = 1
+    """,
     "released by a name given in one branch": """
         mine = _guard
         if key:
@@ -626,6 +759,48 @@ UNPROTECTED = {
             _data[key] = 1
     """,
 }
+
+
+# Each block runs its statements whenever the function continues after it
+BLOCKS = {
+    "try": "try:\n    BODY\nfinally:\n    session.send()",
+    "except": "try:\n    raise OSError\nexcept OSError:\n    BODY",
+    "else": "try:\n    session.send()\nexcept OSError:\n    return\nelse:\n    BODY",
+    "with": "with session:\n    BODY",
+    "with lock": "with _lock:\n    BODY",
+    "for": "for _ in range(3):\n    BODY\n    break",
+    "while": "while True:\n    BODY\n    break",
+    "branch": "if key:\n    BODY\nelse:\n    return",
+    "case": "match key:\n    case 1:\n        BODY\n    case _:\n        return",
+}
+
+
+@pytest.mark.parametrize("in_finally", [False, True], ids=["after", "in finally"])
+@pytest.mark.parametrize("acquire", ["before", "by alias", "by name"])
+@pytest.mark.parametrize("block", BLOCKS.values(), ids=BLOCKS.keys())
+def test_release_by_an_alias_from_an_earlier_block(
+    tmp_path: Path, block: str, acquire: str, in_finally: bool
+) -> None:
+    """A lock is released by any name, wherever the name was assigned."""
+    statements = {
+        "before": ["mine = _guard"],
+        "by alias": ["mine = _guard", "mine.acquire()"],
+        "by name": ["mine = _guard", "_guard.acquire()"],
+    }[acquire]
+    lines = []
+    for line in block.splitlines():
+        margin = line[: len(line) - len(line.lstrip())]
+        own = statements if line.strip() == "BODY" else [line.strip()]
+        lines += [margin + statement for statement in own]
+    if in_finally:
+        lines = ["try:", *(f"    {line}" for line in lines), "finally:"]
+        lines.append("    mine.release()")
+    else:
+        lines.append("mine.release()")
+    if acquire == "before":
+        lines.insert(0, "_guard.acquire()")
+    body = "\n".join([*lines, "_data[key] = 1"])
+    assert len(analyze_body(tmp_path, body)) == 1, body
 
 
 @pytest.mark.parametrize(
@@ -832,6 +1007,15 @@ if value is None:
     with _lock:
         _data[key] = 1
 """
+SHARED_COPY_CHECKED_OUTSIDE = """
+def reset():
+    nonlocal value
+    value = None
+value = _data.get(key)
+if value is None:
+    with _lock:
+        _data[key] = 1
+"""
 COPY_NOT_CHECKED = """
 value = _data.get(key)
 value = session
@@ -853,6 +1037,7 @@ with _lock:
         (CHECKED_OUTSIDE_ONLY, [["check-then-act"]]),
         (READ_OUTSIDE, []),
         (COPY_CHECKED_OUTSIDE, [["check-then-act"]]),
+        (SHARED_COPY_CHECKED_OUTSIDE, [["check-then-act"]]),
         (COPY_NOT_CHECKED, []),
         (CHECKED_INSIDE_ONLY, []),
     ],
@@ -861,6 +1046,7 @@ with _lock:
         "checked outside only",
         "read outside, not checked",
         "copy checked outside",
+        "shared copy checked outside",
         "copy replaced before the check",
         "no check",
     ],
@@ -980,6 +1166,56 @@ def test_locks_of_unrelated_classes_are_different(tmp_path: Path) -> None:
     source = LOCK_PAIRS.replace("{first}", "self._lock").replace("{second}", "cls._lock")
     (race,) = analyze(tmp_path, source + STRANGER)
     assert race.patterns_detected == ["different-locks"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "severity"),
+    [
+        ("_data[key] = 1", "_data[key] = 2", "high"),
+        ("_data[key] = 1", "return _data[key]", "medium"),
+        ("_data[key] = 1", "return _data.get(key)", "medium"),
+        ("_data.reads += 1", "_data.reads += 1", "high"),
+        ("_data.reads += 1", "_data = {}", "high"),
+        ("_data.reads += 1", "_data.writes += 1", None),
+        ("return _data[key]", "return _data[key]", None),
+    ],
+)
+def test_severity_of_different_locks(
+    tmp_path: Path, first: str, second: str, severity: str | None
+) -> None:
+    """Two writes are worse than a read, and attributes are separate variables."""
+    source = f"""{MODULE}
+def first(key):
+    with _lock:
+        {first}
+
+def second(key):
+    global _data
+    with _other_lock:
+        {second}
+"""
+    found = [race.severity for race in analyze(tmp_path, source)]
+    assert found == ([severity] if severity else [])
+
+
+def test_read_under_another_lock_does_not_excuse_an_unlocked_write(
+    tmp_path: Path,
+) -> None:
+    """The worst of the faults gives the severity."""
+    source = f"""{MODULE}
+def first(key):
+    with _lock:
+        _data[key] = 1
+
+def second(key):
+    with _other_lock:
+        return _data[key]
+
+def third(key):
+    _data[key] = 2
+"""
+    (race,) = analyze(tmp_path, source)
+    assert race.severity == "critical"
 
 
 CLASS_STATE = """

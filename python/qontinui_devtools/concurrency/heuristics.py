@@ -214,16 +214,35 @@ def is_double_checked_locking(accesses: list[StateAccess]) -> bool:
     return False
 
 
-def have_different_locks(accesses: list[StateAccess]) -> bool:
-    """Check if two accesses, one of them a write, hold locks but share none.
+def different_locks_severity(accesses: list[StateAccess]) -> str | None:
+    """Rate two accesses, one of them a write, that hold locks but share none.
 
-    A lock that may be the same as another one counts as the same.
+    A lock that may be the same as another one counts as the same. Two writes are no
+    better than writes without a lock. A read may hold its lock for another reason.
+
+    Returns: "high", "medium", or None if there are no such accesses
     """
     locked = [a for a in accesses if a.locks and None not in a.locks]
     writes = [a for a in locked if "write" in a.access_type]
-    return any(
-        set(write.locks).isdisjoint(other.locks) for write in writes for other in locked
-    )
+    conflicts = [
+        other
+        for write in writes
+        for other in locked
+        if set(write.locks).isdisjoint(other.locks)
+        and _is_part_of(write.name, other.name)
+    ]
+    if not conflicts:
+        return None
+    return "high" if any("write" in c.access_type for c in conflicts) else "medium"
+
+
+def _is_part_of(name: str, other: str) -> bool:
+    """Check if one dotted name is the other one or an attribute of it.
+
+    The first part does not count, because cls.x and self.x are one variable.
+    """
+    parts = zip(name.split(".")[1:], other.split(".")[1:], strict=False)
+    return all(a == b for a, b in parts)
 
 
 def analyze_lock_granularity(accesses: list[StateAccess]) -> str:
