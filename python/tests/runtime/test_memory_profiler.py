@@ -154,6 +154,27 @@ class TestMemoryProfiler:
         assert more.gc_stats["objects"] < sum(more.objects_by_type.values())
         del aliases, strings
 
+    def test_snapshot_with_an_unusual_class(self) -> None:
+        """Test that a metaclass cannot make a snapshot fail."""
+
+        class Meta(type):
+            """Without __hash__, because it defines __eq__."""
+
+            def __eq__(cls, other: object) -> bool:
+                return cls is other
+
+            @property
+            def __name__(cls) -> str:
+                raise RuntimeError("no name")
+
+        class Unusual(metaclass=Meta):
+            def __init__(self) -> None:
+                self.values: list[int] = []
+
+        instances = [Unusual() for _ in range(3)]
+        snapshot = MemoryProfiler(enable_tracemalloc=False).take_snapshot()
+        assert snapshot.objects_by_type["Unusual"] == len(instances)
+
     def test_multiple_snapshots(self) -> None:
         """Test taking multiple snapshots."""
         profiler = MemoryProfiler(enable_tracemalloc=False)

@@ -26,6 +26,9 @@ try:
 except ImportError:
     tracemalloc = None  # type: ignore[assignment]
 
+# The name of a class, whatever its metaclass makes of the attribute
+_type_name = type.__dict__["__name__"].__get__
+
 
 @dataclass
 class MemorySnapshot:
@@ -170,7 +173,7 @@ class MemoryProfiler:
 
         objects_by_type: dict[str, int] = defaultdict(int)
         for object_type, count in zip(types, counts, strict=False):
-            objects_by_type[object_type.__name__] += count
+            objects_by_type[_type_name(object_type)] += count
 
         return dict(objects_by_type), counts[-1]
 
@@ -195,14 +198,20 @@ class MemoryProfiler:
         untracked = {id(obj): obj for obj in referents}
 
         types = map(type, chain(objects, untracked.values()))
-        counts: dict[type, int] = defaultdict(int)
+        types_by_id: dict[int, type] = {}
+        counts: dict[int, int] = defaultdict(int)
         # Counts up to 256 are integers that CPython caches. Larger ones are new
         # objects, and allocating one per counted object is slow under tracemalloc.
-        while batch := Counter(islice(types, 256)):
-            for object_type, count in batch.items():
-                counts[object_type] += count
+        while batch := list(islice(types, 256)):
+            try:
+                found = list(Counter(batch).items())
+            except Exception:  # A metaclass can make its classes unhashable
+                found = [(object_type, 1) for object_type in batch]
+            for object_type, count in found:
+                types_by_id[id(object_type)] = object_type
+                counts[id(object_type)] += count
 
-        return list(counts), array("q", [*counts.values(), len(objects)])
+        return [types_by_id[i] for i in counts], array("q", [*counts.values(), len(objects)])
 
     def _get_top_objects(self, snapshot: Any | None) -> list[tuple[str, int]]:
         """Get top N objects by estimated size.
