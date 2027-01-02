@@ -10,6 +10,9 @@ from ..core.models import (
     MigrationConfig,
 )
 
+# The level that -v and -vv ask for, from the least detailed
+DIAGNOSTIC_LEVELS = ("minimal", "normal", "detailed")
+
 
 class ConfigLoader:
     """
@@ -35,7 +38,7 @@ class ConfigLoader:
             # A missing file raises: the defaults are not what was asked for
             config = ConfigLoader._load_from_file(args.config)
         else:
-            config = ConfigLoader._create_from_args(args)
+            config = ConfigLoader._create_default()
 
         # The command line overrides the file. The target paths keep the structure
         # below the source directory, so it has to be the one that is read
@@ -48,6 +51,16 @@ class ConfigLoader:
         preserve_structure = getattr(args, "preserve_structure", None)
         if preserve_structure is not None:
             config.preserve_structure = preserve_structure
+        # -v only adds detail: it does not lower the level of the file. A level that
+        # is not known counts as the lowest, as it does for the orchestrators
+        requested = min(args.verbose, len(DIAGNOSTIC_LEVELS) - 1)
+        configured = (
+            DIAGNOSTIC_LEVELS.index(config.diagnostic_level)
+            if config.diagnostic_level in DIAGNOSTIC_LEVELS
+            else 0
+        )
+        if requested > configured:
+            config.diagnostic_level = DIAGNOSTIC_LEVELS[requested]
         return config
 
     @staticmethod
@@ -70,19 +83,12 @@ class ConfigLoader:
         )
 
     @staticmethod
-    def _create_from_args(args: Namespace) -> MigrationConfig:
-        """Create configuration from command line arguments."""
-        source_dirs = [args.source] if hasattr(args, "source") else []
-        target_dir = args.target if hasattr(args, "target") else Path("tests/migrated")
-
+    def _create_default() -> MigrationConfig:
+        """Create the defaults to which the command line is applied."""
         return MigrationConfig(
-            source_directories=source_dirs,
-            target_directory=target_dir,
-            diagnostic_level=(
-                "detailed"
-                if args.verbose > 1
-                else "normal" if args.verbose > 0 else "minimal"
-            ),
+            source_directories=[],
+            target_directory=Path("tests/migrated"),
+            diagnostic_level=DIAGNOSTIC_LEVELS[0],
         )
 
     @staticmethod
