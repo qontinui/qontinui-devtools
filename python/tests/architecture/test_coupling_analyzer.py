@@ -519,9 +519,8 @@ class TestIntegration:
         assert len(coupling) >= 3
 
         # main.py should have efferent coupling > 0
-        main_module = next((c for c in coupling if "main.py" in c.file_path), None)
-        if main_module:
-            assert main_module.efferent_coupling >= 2
+        main_module = next(c for c in coupling if "main.py" in c.file_path)
+        assert main_module.efferent_coupling >= 2
 
     def test_high_coupling_fixture(self) -> None:
         """Test analyzing the high coupling fixture."""

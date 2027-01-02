@@ -386,15 +386,14 @@ class TestIntegration:
         assert len(user_manager_violations) > 0
 
         # Check violation has required fields
-        if user_manager_violations:
-            violation = user_manager_violations[0]
-            assert violation.class_name
-            assert violation.file_path
-            assert violation.line_number > 0
-            assert len(violation.clusters) >= 2
-            assert violation.severity
-            assert violation.recommendation
-            assert len(violation.suggested_refactorings) > 0
+        violation = user_manager_violations[0]
+        assert violation.class_name
+        assert violation.file_path
+        assert violation.line_number > 0
+        assert len(violation.clusters) >= 2
+        assert violation.severity
+        assert violation.recommendation
+        assert len(violation.suggested_refactorings) > 0
 
     def test_cluster_quality(self) -> None:
         """Test quality of clustering for known method groups."""

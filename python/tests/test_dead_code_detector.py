@@ -406,24 +406,13 @@ def regular_function():
         detector = DeadCodeDetector(str(temp_project))
         dead_code = detector.find_unused_functions()
 
-        # Find each function
-        main_dead = next((dc for dc in dead_code if dc.name == "main"), None)
-        test_dead = next((dc for dc in dead_code if dc.name == "test_something"), None)
-        regular_dead = next(
-            (dc for dc in dead_code if dc.name == "regular_function"), None
-        )
+        confidence = {dc.name: dc.confidence for dc in dead_code}
+        assert confidence.keys() == {"main", "test_something", "regular_function"}
 
-        # main should have lower confidence (common entry point)
-        if main_dead:
-            assert main_dead.confidence < 0.5
-
-        # test_ functions should have lower confidence
-        if test_dead:
-            assert test_dead.confidence < 0.5
-
-        # Regular functions should have higher confidence
-        if regular_dead:
-            assert regular_dead.confidence > 0.5
+        # Entry points and tests are called from outside the project's own code
+        assert confidence["main"] < 0.5
+        assert confidence["test_something"] < 0.5
+        assert confidence["regular_function"] > 0.5
 
     def test_skip_pycache(self, temp_project: Path) -> None:
         """Test that __pycache__ directories are skipped."""

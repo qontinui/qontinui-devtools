@@ -861,15 +861,22 @@ class TestEdgeCases:
         assert len(snapshot.functions) == 0
         assert len(snapshot.classes) == 0
 
-    def test_syntax_error_in_source(self, tmp_path: Path) -> None:
-        """Test handling of syntax errors in source files."""
+    def test_syntax_error_in_source(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Test that a file with a syntax error is named and the rest is read."""
         source_dir = tmp_path / "source"
         source_dir.mkdir()
         (source_dir / "bad.py").write_text("def bad_syntax( invalid python")
+        (source_dir / "good.py").write_text("def valid():\n    pass\n")
 
         snapshot = APISnapshot()
-        # Should not raise, just log warning
         snapshot.create_snapshot(source_dir, "v1.0")
+
+        assert [f.name for f in snapshot.functions.values()] == ["valid"]
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "bad.py" in warnings[0]
 
     def test_nonexistent_snapshot_load(self, tmp_path: Path) -> None:
         """Test loading nonexistent snapshot."""
