@@ -9,6 +9,8 @@ This module provides tools for:
 """
 
 import gc
+import logging
+import threading
 import time
 from array import array
 from collections import Counter, defaultdict
@@ -25,6 +27,8 @@ try:
     import tracemalloc
 except ImportError:
     tracemalloc = None  # type: ignore[assignment]
+
+logger = logging.getLogger(__name__)
 
 # The name of a class, whatever its metaclass makes of the attribute
 _type_name = type.__dict__["__name__"].__get__
@@ -73,25 +77,37 @@ class MemoryLeak:
 
 
 class MemoryProfiler:
-    """Profile memory usage and detect leaks."""
+    """Profile memory usage and detect leaks.
+
+    With a ``snapshot_interval``, a background thread takes a snapshot at that
+    interval from ``start()`` to ``stop()``. Without one, the only snapshots are the
+    baseline and those the caller takes. The caller can take snapshots in both cases.
+    """
 
     def __init__(
         self,
         enable_tracemalloc: bool = True,
-        snapshot_interval: float = 5.0,
+        snapshot_interval: float | None = None,
         track_top_n: int = 20,
     ) -> None:
         """Initialize memory profiler.
 
         Args:
             enable_tracemalloc: Enable tracemalloc for detailed tracking
-            snapshot_interval: Default interval between snapshots (seconds)
+            snapshot_interval: Seconds between background snapshots, or None to take
+                none. The pause between two of them is at least as long as the first
+                one took, so a shorter interval cannot starve the program.
             track_top_n: Number of top objects to track by size
         """
         if psutil is None:
             raise ImportError(
                 "psutil is required for memory profiling. Install it with: pip install psutil"
             )
+
+        if snapshot_interval is not None and not (
+            0 < snapshot_interval <= threading.TIMEOUT_MAX
+        ):
+            raise ValueError("snapshot_interval must be a positive number of seconds")
 
         self._snapshots: list[MemorySnapshot] = []
         self._baseline: MemorySnapshot | None = None
@@ -100,34 +116,77 @@ class MemoryProfiler:
         self._track_top_n = track_top_n
         self._running = False
         self._process = psutil.Process()
+        # Reentrant, because a snapshot collects garbage, which runs finalizers
+        self._snapshot_lock = threading.RLock()
+        # Held by start() and stop(). The sampler never takes it: stop() joins it.
+        self._state_lock = threading.RLock()
+        self._sampler: threading.Thread | None = None
+        self._stop_sampling = threading.Event()
+        self._sampling_errors: list[str] = []
 
     def start(self) -> None:
-        """Start memory profiling."""
-        if self._running:
-            raise RuntimeError("Memory profiler is already running")
+        """Take the baseline and start the background snapshots, if any."""
+        with self._state_lock:
+            if self._running:
+                raise RuntimeError("Memory profiler is already running")
 
-        if self._enable_tracemalloc:
-            tracemalloc.start()
+            if self._enable_tracemalloc:
+                tracemalloc.start()
 
-        self._baseline = self.take_snapshot()
-        self._running = True
+            self._baseline = self.take_snapshot()
+            self._sampling_errors = []
+            if self._interval is not None:
+                self._stop_sampling.clear()
+                self._sampler = threading.Thread(
+                    target=self._sample,
+                    args=(self._interval,),
+                    name="memory-sampler",
+                    daemon=True,
+                )
+                self._sampler.start()
+            self._running = True
 
     def stop(self) -> None:
-        """Stop memory profiling."""
-        if not self._running:
-            return
+        """Stop memory profiling. Waits for a background snapshot in progress."""
+        with self._state_lock:
+            if not self._running:
+                return
 
-        if self._enable_tracemalloc:
-            tracemalloc.stop()
+            if self._sampler is not None:
+                self._stop_sampling.set()
+                self._sampler.join()
+                self._sampler = None
 
-        self._running = False
+            if self._enable_tracemalloc:
+                tracemalloc.stop()
+
+            self._running = False
+
+    def _sample(self, interval: float) -> None:
+        """Take snapshots until stop() is called. Runs in the background thread."""
+        pause = interval
+        while not self._stop_sampling.wait(pause):
+            began = time.monotonic()
+            try:
+                self.take_snapshot()
+            except Exception as e:
+                # Kept as text: the traceback would keep every object of the walk alive
+                self._sampling_errors.append(f"{type(e).__name__}: {e}")
+                logger.warning("A background memory snapshot failed: %r", e)
+            took = time.monotonic() - began
+            pause = max(interval - took, took)
 
     def take_snapshot(self) -> MemorySnapshot:
-        """Take a memory snapshot.
+        """Take a memory snapshot. Waits for one that another thread is taking.
 
         Returns:
             MemorySnapshot with current memory state
         """
+        with self._snapshot_lock:
+            return self._take_snapshot_locked()
+
+    def _take_snapshot_locked(self) -> MemorySnapshot:
+        """Take and store a snapshot. The caller must hold ``_snapshot_lock``."""
         # Force garbage collection for accurate measurement
         gc.collect()
 
@@ -524,14 +583,20 @@ class MemoryProfiler:
         return self._baseline
 
     @property
+    def sampling_errors(self) -> list[str]:
+        """Get the errors of the background snapshots that failed since start()."""
+        return self._sampling_errors.copy()
+
+    @property
     def is_running(self) -> bool:
         """Get whether the profiler is currently running."""
         return self._running
 
     def clear(self) -> None:
         """Clear all collected snapshots."""
-        self._snapshots.clear()
-        self._baseline = None
+        with self._snapshot_lock:
+            self._snapshots.clear()
+            self._baseline = None
 
     def get_memory_usage(self) -> dict[str, float]:
         """Get current memory usage (for compatibility with tests).
