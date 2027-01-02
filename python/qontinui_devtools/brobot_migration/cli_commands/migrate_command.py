@@ -30,7 +30,7 @@ class MigrateCommand(BaseCommand):
         parser.add_argument(
             "--preserve-structure",
             action="store_true",
-            default=True,
+            default=None,  # None leaves it to the configuration file
             help="Preserve directory structure (default: True)",
         )
 
@@ -38,6 +38,7 @@ class MigrateCommand(BaseCommand):
             "--no-preserve-structure",
             action="store_false",
             dest="preserve_structure",
+            default=None,
             help="Don't preserve directory structure",
         )
 

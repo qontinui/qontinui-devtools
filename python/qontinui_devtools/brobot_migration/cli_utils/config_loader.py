@@ -33,9 +33,15 @@ class ConfigLoader:
         """
         if getattr(args, "config", None):
             # A missing file raises: the defaults are not what was asked for
-            return ConfigLoader._load_from_file(args.config)
+            config = ConfigLoader._load_from_file(args.config)
         else:
-            return ConfigLoader._create_from_args(args)
+            config = ConfigLoader._create_from_args(args)
+
+        # A flag on the command line overrides the file
+        preserve_structure = getattr(args, "preserve_structure", None)
+        if preserve_structure is not None:
+            config.preserve_structure = preserve_structure
+        return config
 
     @staticmethod
     def _load_from_file(config_file: Path) -> MigrationConfig:
@@ -65,7 +71,6 @@ class ConfigLoader:
         return MigrationConfig(
             source_directories=source_dirs,
             target_directory=target_dir,
-            preserve_structure=getattr(args, "preserve_structure", True),
             diagnostic_level=(
                 "detailed"
                 if args.verbose > 1

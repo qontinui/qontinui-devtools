@@ -46,6 +46,8 @@ python -m qontinui_devtools.brobot_migration.cli config --create --output migrat
 python -m qontinui_devtools.brobot_migration.cli config --validate --input migration_config.json
 ```
 
+`--preserve-structure` and `--no-preserve-structure` of `migrate` override the configuration file.
+
 `-h` after a command lists its options. `-v`, `-vv` and `-vvv`, before the command, raise the log level; `-vvv` also prints the traceback of a command that fails.
 
 `discover` and `migrate` read the files that match `java_test_patterns` and not `exclude_patterns` in the configuration. A file that is not UTF-8 gives a warning and exit code 1.

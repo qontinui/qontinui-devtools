@@ -265,6 +265,47 @@ def test_configured_patterns_reach_the_commands(
         assert "CalculatorTest" not in output
 
 
+@pytest.mark.parametrize(
+    ("configured", "flags", "nested"),
+    [
+        (True, [], True),
+        (True, ["--no-preserve-structure"], False),
+        (False, [], False),
+        (False, ["--preserve-structure"], True),
+    ],
+)
+def test_structure_flag_overrides_the_configuration_file(
+    cli: TestMigrationCLI,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    configured: bool,
+    flags: list[str],
+    nested: bool,
+) -> None:
+    source = tmp_path / "java"
+    (source / "math").mkdir(parents=True)
+    (source / "math" / "CalculatorTest.java").write_text(
+        "import org.junit.jupiter.api.Test;\nclass CalculatorTest { @Test void adds() {} }\n"
+    )
+    target = tmp_path / "out"
+    config_file = tmp_path / "config.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "source_directories": [str(source)],
+                "target_directory": str(target),
+                "preserve_structure": configured,
+            }
+        )
+    )
+
+    command = ["migrate", str(source), str(target), "--dry-run", *flags]
+    assert cli.run(["--config", str(config_file), *command]) == 0
+
+    expected = target / "math" if nested else target
+    assert f"-> {expected / 'Calculator_test.py'}" in capsys.readouterr().out
+
+
 def test_unreadable_file_is_reported(
     cli: TestMigrationCLI,
     java_tests: Path,

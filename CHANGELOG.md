@@ -29,10 +29,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `profile action`: `--flame-graph`, `--format`, `--sample-interval` and
   `--enable-stack-sampling`
 - `trace events`: `--duration`
+- `brobot_migration` `migrate`: `--enable-mocks`, `--no-mocks`, `--parallel` and
+  `--no-parallel`, which had no effect
+- The `brobot_migration.config` module and the `enable_mock_migration`,
+  `parallel_execution` and `comparison_mode` settings, which nothing read. A configuration
+  file that holds them still loads.
 
 ### Fixed
 
 - `MemoryProfiler.generate_report()` of a profile with a single snapshot
+- `brobot_migration` `migrate --preserve-structure` and `--no-preserve-structure` override
+  a `--config` file. Before, they had no effect with one.
 - Names of events are shown as text in the HTML timeline. They could run as script.
 
 ## [1.1.0] - 2025-10-28
