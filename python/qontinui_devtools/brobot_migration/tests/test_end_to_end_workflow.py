@@ -14,7 +14,6 @@ import pytest
 
 from ..cli import TestMigrationCLI
 from ..core.models import MigrationConfig
-from ..execution.hybrid_test_translator import HybridTestTranslator
 from ..orchestrator import TestMigrationOrchestrator
 from ..reporting.dashboard import MigrationReportingDashboard
 
@@ -133,15 +132,12 @@ public class BrobotMockTest {
         )
 
         # Create orchestrator
-        orchestrator = TestMigrationOrchestrator(config)
         llm_client = Mock()
+        orchestrator = TestMigrationOrchestrator(config, llm_client)
         llm_client.complete.return_value = (
             "import pytest\n\n\nclass TestMigrated:\n"
             "    def test_sum(self):\n        assert 1 + 1 == 2\n\n"
             "    def test_difference(self):\n        assert 2 - 1 == 1\n"
-        )
-        orchestrator.translator = HybridTestTranslator(
-            llm_client, llm_confidence_threshold=0.0
         )
 
         # Execute migration
@@ -174,7 +170,7 @@ public class BrobotMockTest {
         progress = orchestrator.get_migration_progress()
         assert progress["migrated_tests"] == 0
         assert progress["failed_migrations"] == 3
-        assert (results.skipped_tests, results.total_tests) == (3, 3)
+        assert results.total_tests == 0
 
     @patch("qontinui_devtools.brobot_migration.orchestrator.BrobotTestScanner")
     @patch("qontinui_devtools.brobot_migration.orchestrator.HybridTestTranslator")
@@ -379,16 +375,12 @@ def test_with_fixture(sample_data) -> None:
         dashboard = MigrationReportingDashboard()
 
         # Generate comprehensive report
-        report_data = dashboard.generate_comprehensive_report(
-            target_dir, include_coverage=True, include_diagnostics=True
-        )
+        report_data = dashboard.generate_comprehensive_report(target_dir)
 
         # Verify report structure
         assert "metadata" in report_data
         assert "summary" in report_data
         assert "migration_statistics" in report_data
-        assert "coverage" in report_data
-        assert "diagnostics" in report_data
 
         # Verify summary data
         summary = report_data["summary"]
@@ -404,17 +396,15 @@ def test_with_fixture(sample_data) -> None:
         assert patterns["assert_statements"] >= 2
 
     def test_reporting_dashboard_empty_directory(self, temp_workspace: Any) -> None:
-        """Test a report without tests, coverage and diagnostics."""
+        """Test a report without tests."""
         _, _, target_dir = temp_workspace
 
         report_data = MigrationReportingDashboard().generate_comprehensive_report(
-            target_dir, include_coverage=False, include_diagnostics=False
+            target_dir
         )
 
         assert report_data["summary"]["total_test_files"] == 0
         assert report_data["migration_statistics"]["total_migrated_files"] == 0
-        assert "coverage" not in report_data
-        assert "diagnostics" not in report_data
 
     def test_reporting_dashboard_multiple_formats(self, temp_workspace: Any) -> None:
         """Test reporting dashboard with multiple output formats."""
@@ -465,8 +455,6 @@ def test_with_fixture(sample_data) -> None:
             "html",
             "--output",
             str(report_file),
-            "--include-coverage",
-            "--include-diagnostics",
         ]
 
         exit_code = cli.run(args)

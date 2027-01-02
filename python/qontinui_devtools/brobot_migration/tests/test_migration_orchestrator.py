@@ -415,7 +415,12 @@ public class SampleTest {
             )
         )
 
-        orchestrator._migrate_tests(orchestrator._discover_tests(source_dir), target_dir)
+        with patch.object(
+            orchestrator.translator, "translate_test_file", return_value=""
+        ):
+            orchestrator._migrate_tests(
+                orchestrator._discover_tests(source_dir), target_dir
+            )
 
         assert {path.name for path in target_dir.iterdir()} == {
             "User_test.py",
@@ -507,7 +512,13 @@ public class SimpleTest {
         source_dir, target_dir, config = integration_setup
 
         # Create orchestrator
-        orchestrator = TestMigrationOrchestrator(config)
+        llm_client = Mock()
+        llm_client.complete.return_value = (
+            "class TestSimple:\n"
+            "    def test_addition(self):\n        pass\n"
+            "    def test_subtraction(self):\n        pass"
+        )
+        orchestrator = TestMigrationOrchestrator(config, llm_client)
 
         # Execute migration
         orchestrator.migrate_test_suite(source_dir, target_dir)
@@ -532,7 +543,11 @@ public class SimpleTest {
         orchestrator = TestMigrationOrchestrator(config)
 
         # Execute migration
-        orchestrator.migrate_test_suite(source_dir, target_dir)
+        with patch.object(
+            orchestrator.translator,
+            "translate_test_file",
+            return_value="def test_simple():\n    pass\n",
+        ):
+            orchestrator.migrate_test_suite(source_dir, target_dir)
 
-        # Without an LLM client the file holds one skipped test
-        assert orchestrator.migration_state["execution_results"].skipped_tests == 1
+        assert orchestrator.migration_state["execution_results"].passed_tests == 1

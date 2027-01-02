@@ -4,7 +4,7 @@ from argparse import ArgumentParser, Namespace
 from pathlib import Path
 
 from ..cli_commands.base_command import BaseCommand, CommandResult
-from ..reporting.dashboard import MigrationReportingDashboard
+from ..reporting.dashboard import MigrationReportingDashboard, load_test_results
 
 
 class ReportCommand(BaseCommand):
@@ -12,7 +12,7 @@ class ReportCommand(BaseCommand):
     Command to generate migration reports.
 
     Supports multiple report formats including HTML, JSON, YAML, text, and PDF.
-    Can include coverage and diagnostic information.
+    Can include the results of a validate run.
     """
 
     def __init__(self) -> None:
@@ -35,15 +35,9 @@ class ReportCommand(BaseCommand):
         parser.add_argument("--output", type=Path, help="Output file for the report")
 
         parser.add_argument(
-            "--include-coverage",
-            action="store_true",
-            help="Include test coverage information",
-        )
-
-        parser.add_argument(
-            "--include-diagnostics",
-            action="store_true",
-            help="Include diagnostic information",
+            "--results",
+            type=Path,
+            help="Include the test results that validate saved with --report-file",
         )
 
         parser.add_argument("--template", type=Path, help="Custom report template file")
@@ -57,11 +51,11 @@ class ReportCommand(BaseCommand):
             return error
 
         try:
+            test_results = load_test_results(args.results) if args.results else None
+
             # Generate report
             report_data = self.dashboard.generate_comprehensive_report(
-                args.test_directory,
-                include_coverage=args.include_coverage,
-                include_diagnostics=args.include_diagnostics,
+                args.test_directory, test_results
             )
 
             # Determine output file

@@ -53,7 +53,6 @@ class BrobotMockAnalyzer(MockAnalyzer):
 
         # Mock dependency mapping for Brobot-specific classes
         self.mock_dependencies = {
-            "io.github.jspinak.brobot.mock": "qontinui_devtools.brobot_migration.mocks.brobot_mocks",
             "io.github.jspinak.brobot.actions": "qontinui.actions",
             "io.github.jspinak.brobot.imageUtils": "qontinui.perception",
             "io.github.jspinak.brobot.stateStructure": "qontinui.state_management",

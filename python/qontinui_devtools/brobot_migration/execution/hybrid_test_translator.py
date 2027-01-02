@@ -5,12 +5,10 @@ Hybrid test translator that combines utility-based and LLM-based translation.
 import logging
 import textwrap
 import time
-from pathlib import Path
 from typing import Any
 
 from ..core.interfaces import TestTranslator
-from ..core.models import TestFile, TestMethod, TestType
-from ..core.unique_names import unique_names
+from ..core.models import TestFile, TestType
 from .llm_test_translator import LLMTestTranslator
 from .python_test_generator import PythonTestGenerator
 
@@ -32,6 +30,14 @@ class TranslationResult:
         self.errors = errors or []
         self.execution_time = execution_time
         self.success = len(self.errors) == 0
+
+
+class TranslationError(RuntimeError):
+    """No usable translation was produced."""
+
+    def __init__(self, reason: str, answer: str) -> None:
+        super().__init__(f"not translated: {reason}")
+        self.answer = answer  # Of the LLM, empty if it gave none
 
 
 class HybridTestTranslator(TestTranslator):
@@ -70,9 +76,6 @@ class HybridTestTranslator(TestTranslator):
         self.enable_llm_validation = enable_llm_validation and llm_client is not None
 
         self.logger = logging.getLogger(__name__)
-
-        # Java files that only got a skipped placeholder
-        self.untranslated_files: set[Path] = set()
 
         # Statistics tracking
         self.stats = {
@@ -145,13 +148,6 @@ class HybridTestTranslator(TestTranslator):
             self.stats["hybrid_success"] += 1
 
             return hybrid_result.content
-
-        except Exception as e:
-            self.logger.error(
-                f"Translation failed for {test_file.class_name}: {str(e)}"
-            )
-            # Return best effort result
-            return self._create_fallback_translation(test_file)
 
         finally:
             execution_time = time.time() - start_time
@@ -386,16 +382,9 @@ If improvements are needed, provide the corrected Python code.
         if llm_result.success and not utility_result.success:
             return llm_result
 
-        # Both failed - create minimal working version
         if not utility_result.success and not llm_result.success:
-            content = self._create_fallback_translation(test_file)
-            return TranslationResult(
-                content=content,
-                method="hybrid_fallback",
-                confidence=0.3,
-                errors=["Both utility and LLM translation failed"],
-                execution_time=utility_result.execution_time
-                + llm_result.execution_time,
+            raise TranslationError(
+                "; ".join(llm_result.errors), self.llm_translator.answer
             )
 
         # Both succeeded - use the result with higher confidence
@@ -403,54 +392,6 @@ If improvements are needed, provide the corrected Python code.
             return utility_result
         else:
             return llm_result
-
-    def _create_fallback_translation(self, test_file: TestFile) -> str:
-        """Create a skipped test for each Java test that was not translated."""
-        self.untranslated_files.add(test_file.path)
-        self.logger.warning(
-            f"Nothing was translated for {test_file.class_name}: its tests are skipped"
-        )
-        class_name = f"Test{test_file.class_name.replace('Test', '')}"
-
-        content = f'''"""
-Fallback translation for {test_file.class_name}.
-Manual review and completion required.
-"""
-
-import pytest
-
-
-class {class_name}:
-    """Not translated from {test_file.class_name}."""
-
-'''
-
-        # A file without any test would not show up as skipped
-        test_methods = test_file.test_methods or [TestMethod(name="notTranslated")]
-        method_names = unique_names(
-            [
-                self.utility_translator._convert_method_name(method.name)
-                for method in test_methods
-            ]
-        )
-        for test_method, method_name in zip(test_methods, method_names, strict=True):
-            java_body = test_method.body or "No body available"
-            if len(java_body) > 200:
-                java_body = java_body[:200] + "..."
-            commented_body = textwrap.indent(
-                textwrap.dedent(java_body).strip(), "        # ", lambda _: True
-            )
-            content += f'''
-    def {method_name}(self):
-        """TODO: Implement test for {test_method.name}."""
-        # Original Java method: {test_method.name}
-        # TODO: Translate the following Java code:
-{commented_body}
-        pytest.skip("Not translated from {test_file.path.name} - manual review required")
-
-'''
-
-        return content
 
     def get_translation_stats(self) -> dict[str, Any]:
         """Get translation statistics."""

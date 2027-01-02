@@ -8,7 +8,7 @@ from typing import Any
 
 from ..core.interfaces import TestTranslator
 from ..core.java_literals import convert_java_literals
-from ..core.models import Dependency, TestFile, TestMethod, TestType
+from ..core.models import Dependency, TestFile, TestMethod
 from ..core.unique_names import unique_names
 from ..translation.assertion_converter import AssertionConverter
 
@@ -180,26 +180,6 @@ class PythonTestGenerator(TestTranslator):
         if typing_imports:
             typing_list = ", ".join(sorted(typing_imports))
             imports.insert(-1, f"from typing import {typing_list}")
-
-        # Add Qontinui imports based on test type
-        qontinui_imports = self._generate_qontinui_imports(test_file)
-        imports.extend(qontinui_imports)
-
-        return imports
-
-    def _generate_qontinui_imports(self, test_file: TestFile) -> list[str]:
-        """Generate Qontinui-specific imports based on test content."""
-        imports: list[Any] = []
-
-        # Add mock imports if needed
-        if test_file.mock_usage:
-            imports.append(
-                "from qontinui_devtools.brobot_migration.mocks import QontinuiMockGenerator"
-            )
-
-        # Add integration test imports for integration tests
-        if test_file.test_type == TestType.INTEGRATION:
-            imports.append("from qontinui.config import ConfigurationManager")
 
         return imports
 

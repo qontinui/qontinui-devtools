@@ -99,8 +99,8 @@ Examples:
   # Preview a migration (dry run)
   python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests --dry-run
 
-  # Migrate tests from Brobot to Qontinui
-  python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests
+  # Migrate tests from Brobot to Qontinui. The Java source is sent to the command
+  python -m qontinui_devtools.brobot_migration.cli migrate /path/to/brobot/tests /path/to/qontinui/tests --llm-command 'my-llm --ask {prompt}'
 
   # Validate previously migrated tests
   python -m qontinui_devtools.brobot_migration.cli validate /path/to/qontinui/tests
