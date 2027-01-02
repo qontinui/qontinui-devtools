@@ -162,31 +162,46 @@ def trace_imports(
 
     console.print(f"[bold cyan]Tracing imports from:[/bold cyan] {module}\n")
 
-    try:
-        with ImportTracer() as tracer:
+    error: Exception | None = None
+    with ImportTracer() as tracer:
+        try:
             __import__(module)
+        except Exception as e:
+            error = e
 
+    # A cycle is often the reason why the import fails, so show it in both cases
+    try:
         events = tracer.get_events()
         cycles = tracer.find_circular_dependencies()
 
-        console.print(f"[green][OK] Imported {len(events)} modules[/green]\n")
+        if error is None:
+            console.print(f"[green][OK] Imported {len(events)} modules[/green]\n")
+        elif isinstance(error, ImportError):
+            console.print(
+                f"[red]Failed to import module:[/red] {escape(str(error))}\n"
+            )
+        else:
+            console.print(
+                f"[red]Error during trace:[/red] {type(error).__name__}: "
+                f"{escape(str(error))}\n"
+            )
 
         if cycles:
             console.print("[red][FAIL] Circular dependencies detected:[/red]")
             for cycle in cycles:
                 console.print(f"  {' → '.join(cycle)}")
-        else:
+        elif error is None:
             console.print("[green][OK] No circular dependencies[/green]")
 
         if visualize:
             visualize_import_graph(tracer.get_graph(), output)
             console.print(f"\n[blue]📊 Graph saved to:[/blue] {output}")
 
-    except ImportError as e:
-        console.print(f"[red]Failed to import module:[/red] {e}")
-        sys.exit(1)
     except Exception as e:
-        console.print(f"[red]Error during trace:[/red] {e}")
+        console.print(f"[red]Error during trace:[/red] {escape(str(e))}")
+        sys.exit(1)
+
+    if error is not None:
         sys.exit(1)
 
 

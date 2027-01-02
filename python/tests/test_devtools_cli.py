@@ -199,3 +199,38 @@ def test_concurrency_check_says_that_every_file_is_excluded(
     assert "Nothing was analyzed: all 1 Python files match an exclude" in output
     assert "test_" in output
     assert "[OK]" not in output
+
+
+@pytest.mark.parametrize(
+    ("use", "message", "code"),
+    [
+        ("from trace_b import VALUE", "Failed to import module", 1),
+        ("import trace_b; trace_b.VALUE", "Error during trace", 1),
+        ("import trace_b", "Imported 2 modules", 0),
+    ],
+)
+def test_import_trace_reports_the_cycle(
+    use: str,
+    message: str,
+    code: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "trace_a.py").write_text(f"{use}\n")
+    (tmp_path / "trace_b.py").write_text("import trace_a\nVALUE = 1\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        main(["import", "trace", "trace_b"], standalone_mode=False)
+        status: object = 0
+    except SystemExit as error:
+        status = error.code
+    finally:
+        for name in ("trace_a", "trace_b"):
+            sys.modules.pop(name, None)
+    output = capsys.readouterr().out
+
+    assert status == code
+    assert message in output
+    assert "Circular dependencies detected" in output
+    assert "trace_b → trace_a → trace_b" in output

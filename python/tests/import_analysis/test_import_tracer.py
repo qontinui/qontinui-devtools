@@ -8,12 +8,20 @@ This test suite verifies:
 - Report generation
 """
 
+import builtins
+import contextlib
+import importlib
+import importlib.util
 import sys
 import threading
 import time
 import unittest
+import warnings
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 # Add tests directory to path to allow imports of fixtures
 test_dir = Path(__file__).parent.parent
@@ -30,6 +38,16 @@ from qontinui_devtools.import_analysis import (  # noqa: E402
     ImportGraph,
     ImportTracer,
 )
+
+
+def forget(*modules: str) -> None:
+    """Make the next import of these modules load them again."""
+    for name in modules:
+        sys.modules.pop(name, None)
+        # "from . import module" takes this attribute before it looks for a module
+        parent, _, child = name.rpartition(".")
+        if parent in sys.modules:
+            vars(sys.modules[parent]).pop(child, None)
 
 
 class TestImportEvent(unittest.TestCase):
@@ -221,76 +239,31 @@ class TestImportTracer(unittest.TestCase):
 
     def test_detect_circular_import_simple(self) -> None:
         """Test detecting simple circular dependency A <-> B."""
-        # Remove modules if they exist
-        for mod in ["fixtures.circular_a", "fixtures.circular_b"]:
-            if mod in sys.modules:
-                del sys.modules[mod]
+        forget("fixtures.circular_a", "fixtures.circular_b")
 
         with ImportTracer() as tracer:
-            try:
-                import fixtures.circular_a  # type: ignore[import-not-found]  # noqa: F401
-            except ImportError:
-                # Circular import might fail, that's okay
-                pass
+            import fixtures.circular_a  # type: ignore[import-not-found]  # noqa: F401
 
         cycles = tracer.find_circular_dependencies()
 
-        # Should detect the circular dependency
-        if len(cycles) > 0:
-            found_ab_cycle = False
-            for cycle in cycles:
-                cycle_str = "->".join(cycle)
-                if "circular_a" in cycle_str and "circular_b" in cycle_str:
-                    found_ab_cycle = True
-                    break
-
-            self.assertTrue(
-                found_ab_cycle,
-                f"Should detect circular_a <-> circular_b cycle. Found: {cycles}",
-            )
+        a, b = "fixtures.circular_a", "fixtures.circular_b"
+        self.assertEqual(cycles, [[a, b, a]])
 
     def test_detect_circular_import_complex(self) -> None:
         """Test detecting complex three-way circular dependency C -> D -> E -> C."""
-        # Remove modules if they exist
-        for mod in [
-            "fixtures.circular_c",
-            "fixtures.circular_d",
-            "fixtures.circular_e",
-        ]:
-            if mod in sys.modules:
-                del sys.modules[mod]
+        forget("fixtures.circular_c", "fixtures.circular_d", "fixtures.circular_e")
 
         with ImportTracer() as tracer:
-            try:
-                import fixtures.circular_c  # type: ignore[import-not-found]  # noqa: F401
-            except ImportError:
-                # Circular import might fail, that's okay
-                pass
+            import fixtures.circular_c  # type: ignore[import-not-found]  # noqa: F401
 
         cycles = tracer.find_circular_dependencies()
 
-        # Should detect the circular dependency
-        if len(cycles) > 0:
-            found_cde_cycle = False
-            for cycle in cycles:
-                cycle_str = "->".join(cycle)
-                if all(
-                    name in cycle_str
-                    for name in ["circular_c", "circular_d", "circular_e"]
-                ):
-                    found_cde_cycle = True
-                    break
-
-            self.assertTrue(
-                found_cde_cycle,
-                f"Should detect C -> D -> E -> C cycle. Found: {cycles}",
-            )
+        c, d, e = (f"fixtures.circular_{name}" for name in "cde")
+        self.assertEqual(cycles, [[c, d, e, c]])
 
     def test_generate_report(self) -> None:
         """Test generating a text report."""
-        # Remove module if it exists
-        if "fixtures.simple_module" in sys.modules:
-            del sys.modules["fixtures.simple_module"]
+        forget("fixtures.simple_module")
 
         with ImportTracer() as tracer:
             import fixtures.simple_module  # noqa: F401
@@ -325,9 +298,7 @@ class TestImportTracer(unittest.TestCase):
 
     def test_multiple_threads(self) -> None:
         """Test that import tracking works across multiple threads."""
-        # Remove module if it exists
-        if "fixtures.simple_module" in sys.modules:
-            del sys.modules["fixtures.simple_module"]
+        forget("fixtures.simple_module")
 
         events_collected: list[Any] = []
 
@@ -347,17 +318,16 @@ class TestImportTracer(unittest.TestCase):
                 thread.join()
 
         # Should have tracked imports from multiple threads
-        events = tracer.get_events()
-        {e.thread_id for e in events}
-
-        # We expect at least the main thread
-        self.assertGreater(len(events), 0)
+        # One of the threads loads the module. The others find it loaded.
+        names = [e.module_name for e in tracer.get_events()]
+        self.assertEqual(names.count("fixtures.simple_module"), 1)
+        self.assertNotIn(
+            threading.get_ident(), {e.thread_id for e in tracer.get_events()}
+        )
 
     def test_no_false_positives(self) -> None:
         """Test that linear imports don't trigger false circular dependency warnings."""
-        # Remove module if it exists
-        if "fixtures.simple_module" in sys.modules:
-            del sys.modules["fixtures.simple_module"]
+        forget("fixtures.simple_module")
 
         with ImportTracer() as tracer:
             import fixtures.simple_module  # noqa: F401
@@ -383,20 +353,14 @@ class TestIntegration(unittest.TestCase):
 
     def test_full_workflow(self) -> None:
         """Test the complete workflow: trace -> analyze -> report."""
-        # Remove modules if they exist
-        for mod in ["fixtures.circular_a", "fixtures.circular_b"]:
-            if mod in sys.modules:
-                del sys.modules[mod]
+        forget("fixtures.circular_a", "fixtures.circular_b")
 
         # Step 1: Trace imports
         with ImportTracer() as tracer:
-            try:
-                import fixtures.circular_a  # noqa: F401
-            except ImportError:
-                pass
+            import fixtures.circular_a  # noqa: F401
 
         # Step 2: Analyze
-        tracer.find_circular_dependencies()
+        cycles = tracer.find_circular_dependencies()
         events = tracer.get_events()
         graph = tracer.get_graph()
 
@@ -405,30 +369,236 @@ class TestIntegration(unittest.TestCase):
         data = tracer.to_dict()
 
         # Verify we got useful data
-        self.assertIsInstance(events, list)
-        self.assertIsInstance(graph, ImportGraph)
-        self.assertIsInstance(report, str)
-        self.assertIsInstance(data, dict)
+        a, b = "fixtures.circular_a", "fixtures.circular_b"
+        self.assertEqual(
+            # The package itself can be loaded already
+            [
+                (e.importer, e.module_name)
+                for e in events
+                if e.module_name != "fixtures"
+            ],
+            [(__name__, a), (a, b)],
+        )
+        self.assertEqual(graph.get_dependencies(b), {a})
+        self.assertEqual(data["circular_dependencies"], cycles)
+        self.assertIn(a, report)
 
     def test_report_shows_circular_dependencies(self) -> None:
         """Test that report clearly shows circular dependencies."""
-        # Remove modules if they exist
-        for mod in ["fixtures.circular_a", "fixtures.circular_b"]:
-            if mod in sys.modules:
-                del sys.modules[mod]
+        forget("fixtures.circular_a", "fixtures.circular_b")
 
         with ImportTracer() as tracer:
-            try:
-                import fixtures.circular_a  # noqa: F401
-            except ImportError:
-                pass
+            import fixtures.circular_a  # noqa: F401
 
         report = tracer.generate_report()
 
-        # Report should mention circular dependencies if found
-        cycles = tracer.find_circular_dependencies()
-        if cycles:
-            self.assertIn("CIRCULAR", report.upper())
+        self.assertIn("CIRCULAR DEPENDENCIES DETECTED!", report)
+        self.assertIn(
+            "1. fixtures.circular_a -> fixtures.circular_b -> fixtures.circular_a",
+            report,
+        )
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """Return a function that writes modules, which are forgotten after the test."""
+    monkeypatch.syspath_prepend(str(tmp_path))
+    before = set(sys.modules)
+
+    def write(**files: str) -> None:
+        for name, source in files.items():
+            path = tmp_path / (name.replace("__", "/", 1) + ".py")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(source)
+        importlib.invalidate_caches()
+
+    yield write
+    for name in set(sys.modules) - before:
+        if getattr(sys.modules[name], "__file__", "").startswith(str(tmp_path)):
+            del sys.modules[name]
+
+
+def edges(tracer: ImportTracer, prefix: str) -> set[tuple[str, str]]:
+    """Return the edges between modules whose name has a prefix."""
+    return {
+        (edge["source"], edge["target"])
+        for edge in tracer.get_graph().to_dict()["edges"]
+        if edge["source"].startswith(prefix) and edge["target"].startswith(prefix)
+    }
+
+
+def test_cycle_that_makes_the_import_fail() -> None:
+    """Test that the import closing the cycle is recorded although it fails."""
+    a, b, c = (f"fixtures.circular.module_{name}" for name in "abc")
+    forget(a, b, c)
+
+    with ImportTracer() as tracer, pytest.raises(ImportError, match="partially"):
+        importlib.import_module(a)
+
+    assert tracer.find_circular_dependencies() == [[a, b, c, a]]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from . import VALUE",
+        "from trpkg import VALUE",
+        "import trpkg",
+        "from .missing import x",
+    ],
+)
+def test_import_of_the_unfinished_parent_package(project: Any, statement: str) -> None:
+    """Test that only an explicit import of the parent package closes a cycle."""
+    project(
+        trpkg____init__="VALUE = 1\nfrom . import first\n",
+        trpkg__first="from . import second\nfrom trpkg.second import X\n",
+        trpkg__second=f"X = 1\ntry:\n    {statement}\nexcept ImportError:\n    pass\n",
+    )
+    with ImportTracer() as tracer:
+        importlib.import_module("trpkg")
+
+    expected = {("trpkg", "trpkg.first"), ("trpkg.first", "trpkg.second")}
+    if "missing" in statement:
+        expected.add(("trpkg.second", "trpkg.missing"))
+    else:
+        expected.add(("trpkg.second", "trpkg"))
+    assert edges(tracer, "trpkg") == expected
+    assert bool(tracer.find_circular_dependencies()) == ("missing" not in statement)
+
+
+def test_attribute_of_a_package_precedes_its_submodule(project: Any) -> None:
+    """Test that a function is not taken for the unfinished submodule of its name."""
+    project(
+        trattr____init__="def run(): pass\nfrom . import first\n",
+        trattr__first="from . import run\n",
+    )
+    with ImportTracer() as tracer:
+        importlib.import_module("trattr")
+
+    assert ("trattr.first", "trattr") in edges(tracer, "trattr")
+
+
+def test_finished_module_closes_no_cycle(project: Any) -> None:
+    """Test that a later import inside a function is not reported as a cycle."""
+    project(
+        trlate_a="def load():\n    import trlate_b\n",
+        trlate_b="import trlate_a\n",
+    )
+    with ImportTracer() as tracer:
+        importlib.import_module("trlate_a").load()
+
+    assert edges(tracer, "trlate") == {("trlate_a", "trlate_b")}
+    assert tracer.find_circular_dependencies() == []
+
+
+def test_looking_for_a_module_is_not_an_import(project: Any) -> None:
+    """Test that importlib.util.find_spec() records nothing."""
+    project(trprobe="")
+    with ImportTracer() as tracer:
+        assert importlib.util.find_spec("trprobe")
+
+    assert tracer.get_events() == []
+
+
+def test_import_is_restored_after_an_exception() -> None:
+    """Test that a failing import inside the tracer leaves nothing behind."""
+    original, finders = builtins.__import__, list(sys.meta_path)
+
+    with pytest.raises(ModuleNotFoundError), ImportTracer():
+        assert builtins.__import__ is not original
+        import no_such_module_at_all  # type: ignore[import-not-found]  # noqa: F401
+
+    assert builtins.__import__ is original
+    assert sys.meta_path == finders
+
+
+@pytest.mark.parametrize("first_to_end", [0, 1])
+def test_import_is_restored_by_the_last_tracer(first_to_end: int, project: Any) -> None:
+    """Test two tracers at a time that end in either order."""
+    project(trtwo_a="import trtwo_b\n", trtwo_b="import trtwo_a\n")
+    original = builtins.__import__
+    tracers = [ImportTracer(), ImportTracer()]
+    for tracer in tracers:
+        tracer.__enter__()
+    tracers.pop(first_to_end).__exit__(None, None, None)
+    importlib.import_module("trtwo_a")
+    (last,) = tracers
+    last.__exit__(None, None, None)
+
+    assert last.find_circular_dependencies() == [["trtwo_a", "trtwo_b", "trtwo_a"]]
+    assert builtins.__import__ is original
+
+
+def test_replacement_by_other_code_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test a second tool that replaces __import__ and ends after the tracer."""
+    original = builtins.__import__
+    with ImportTracer() as first:
+        traced = builtins.__import__
+
+        def other(*args: Any, **kwargs: Any) -> Any:
+            return traced(*args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", other)
+    assert builtins.__import__ is other
+    monkeypatch.undo()  # The other tool puts the tracer's function back
+
+    with ImportTracer():
+        import json  # noqa: F401
+    assert builtins.__import__ is original
+    assert first._installed is False
+
+
+def test_threads_keep_their_own_importers(project: Any) -> None:
+    """Test that a module loaded by another thread is not added to the traced one."""
+    project(
+        trthread_main="import trthread_sync\ntrthread_sync.meet()\n",
+        trthread_other="import trthread_sync\ntrthread_sync.meet()\nimport trthread_leaf\n",
+        trthread_sync="import threading\nmeet = threading.Barrier(2, timeout=30).wait\n",
+        trthread_leaf="",
+    )
+    importlib.import_module("trthread_sync")
+    with ImportTracer() as tracer:
+        other = threading.Thread(target=lambda: __import__("trthread_other"))
+        other.start()
+        importlib.import_module("trthread_main")
+        other.join()
+
+    assert edges(tracer, "trthread") == {("trthread_other", "trthread_leaf")}
+    threads = {e.module_name: e.thread_id for e in tracer.get_events()}
+    assert threads["trthread_main"] == threading.get_ident()
+    assert threads["trthread_leaf"] == threads["trthread_other"] == other.ident
+
+
+def test_warning_names_the_importing_line(project: Any) -> None:
+    """Test that the stack level of a warning is the same as without a tracer."""
+    project(
+        trwarn="import warnings\nwarnings.warn('old', DeprecationWarning, stacklevel=2)\n",
+        trwarned="import sys\n\nimport trwarn\n",
+    )
+    with ImportTracer(), warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        user = importlib.import_module("trwarned")
+
+    found = [(w.filename, w.lineno) for w in caught if str(w.message) == "old"]
+    assert found == [(user.__file__, 3)]
+
+
+def test_names_of_a_lazy_module_are_not_asked_for(project: Any) -> None:
+    """Test that a module that creates names on demand is asked for the same names."""
+    project(
+        trlazy="asked = []\n\n\ndef __getattr__(name):\n"
+        "    asked.append(name)\n    raise AttributeError(name)\n",
+        truser="import trlazy\nfrom trlazy import asked\n"
+        "try:\n    from trlazy import value\nexcept ImportError:\n    pass\n",
+    )
+    asked = []
+    for context in (contextlib.nullcontext(), ImportTracer()):
+        forget("trlazy", "truser")
+        with context:
+            asked.append(importlib.import_module("truser").asked)
+
+    assert "value" in asked[0]
+    assert asked[0] == asked[1]
 
 
 def run_tests() -> Any:

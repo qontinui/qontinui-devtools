@@ -6,12 +6,16 @@ import chains in real-time, detecting circular dependencies that can cause
 freezes or deadlocks.
 """
 
+import builtins
+import importlib.util
 import sys
 import threading
 import time
 import traceback
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from types import FrameType, ModuleType
 from typing import Any
 
 
@@ -54,7 +58,8 @@ class ImportGraph:
     def __init__(self) -> None:
         """Initialize empty import graph."""
         self._graph: dict[str, set[str]] = defaultdict(set)
-        self._lock = threading.Lock()
+        # Reentrant, since a finalizer that imports can run while the lock is held
+        self._lock = threading.RLock()
 
     def add_import(self, importer: str, imported: str) -> None:
         """Add an import relationship to the graph.
@@ -150,11 +155,153 @@ class ImportGraph:
             return set(self._graph.keys())
 
 
-class ImportHook:
-    """Meta path finder hook to intercept module imports.
+# Frames that carry out an import on behalf of the module that asked for it
+_IMPORT_MACHINERY = {
+    __name__,
+    "importlib",
+    "importlib._bootstrap",
+    "importlib._bootstrap_external",
+    "importlib.util",
+}
 
-    This hook is installed in sys.meta_path to intercept all import attempts
-    and record them for analysis.
+
+def _find_importer(frame: FrameType | None) -> str | None:
+    """Return the name of the module whose code runs the import, or None for a script."""
+    while frame:
+        name = frame.f_globals.get("__name__")
+        if name == "__main__":
+            return None
+        if isinstance(name, str) and name not in _IMPORT_MACHINERY:
+            return name
+        frame = frame.f_back
+    return None
+
+
+def _namespace(module: object) -> dict[str, Any] | None:
+    """Return the names of a module without running code of a lazy module."""
+    if not isinstance(module, ModuleType):
+        return None
+    namespace: dict[str, Any] = object.__getattribute__(module, "__dict__")
+    return namespace
+
+
+def _is_initializing(module: object) -> bool:
+    """Tell whether the code of a module is still running for its import."""
+    spec = (_namespace(module) or {}).get("__spec__")
+    return bool(getattr(spec, "_initializing", False))
+
+
+def _find_unfinished_imports(
+    name: object, importing: object, fromlist: object, level: object
+) -> Iterator[tuple[str, str]]:
+    """Yield (importer, module) for each module that an import statement gets half-loaded.
+
+    These imports close a cycle. Python takes the module from sys.modules, so no finder
+    sees them.
+
+    Args:
+        name: The name given to __import__
+        importing: The global names of the importing module
+        fromlist: The imported names, for a 'from' import
+        level: The number of leading dots
+    """
+    if not (isinstance(name, str) and isinstance(importing, dict)):
+        return
+    importer = importing.get("__name__")
+    if not isinstance(importer, str) or importer == "__main__":
+        return
+    if isinstance(level, int) and level > 0:
+        package = importing.get("__package__")
+        if not isinstance(package, str):
+            package = (
+                importer if "__path__" in importing else importer.rpartition(".")[0]
+            )
+        try:
+            name = importlib.util.resolve_name("." * level + name, package)
+        except ImportError:
+            return
+
+    targets = {name}
+    if isinstance(fromlist, list | tuple) and fromlist:
+        namespace = _namespace(sys.modules.get(name)) or {}
+        targets.clear()
+        for item in fromlist:
+            # A package's attribute has precedence over its submodule
+            submodule = sys.modules.get(f"{name}.{item}")
+            is_submodule = submodule is not None and (
+                namespace.get(item, submodule) is submodule
+            )
+            targets.add(f"{name}.{item}" if is_submodule else name)
+
+    for target in targets:
+        if target != importer and _is_initializing(sys.modules.get(target)):
+            yield importer, target
+
+
+class _ImportObserver:
+    """Replaces builtins.__import__ while at least one tracer runs.
+
+    All tracers share one replacement, so that they can end in any order.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._tracers: tuple[ImportTracer, ...] = ()
+        self._original: Callable[..., Any] = builtins.__import__
+        self._replacement: Callable[..., Any] | None = None
+
+    def add(self, tracer: "ImportTracer") -> None:
+        """Report unfinished imports to a tracer."""
+        with self._lock:
+            self._tracers += (tracer,)
+            # Still installed if other code put it back after the last tracer ended
+            if len(self._tracers) == 1 and builtins.__import__ is not self._replacement:
+                self._original = builtins.__import__
+                self._replacement = self._create_replacement(self._original)
+                builtins.__import__ = self._replacement
+
+    def remove(self, tracer: "ImportTracer") -> None:
+        """Stop reporting to a tracer. Restore __import__ after the last one."""
+        with self._lock:
+            self._tracers = tuple(t for t in self._tracers if t is not tracer)
+            # Other code may have replaced __import__ since. Ours then only passes on.
+            if not self._tracers and builtins.__import__ is self._replacement:
+                builtins.__import__ = self._original
+                self._replacement = None
+
+    def _create_replacement(self, original: Callable[..., Any]) -> Callable[..., Any]:
+        def traced_import(
+            name: Any,
+            globals: Any = None,
+            locals: Any = None,
+            fromlist: Any = (),
+            level: Any = 0,
+        ) -> Any:
+            try:
+                return original(name, globals, locals, fromlist, level)
+            finally:
+                if self._tracers:
+                    for edge in _find_unfinished_imports(
+                        name, globals, fromlist, level
+                    ):
+                        for tracer in self._tracers:
+                            tracer._graph.add_import(*edge)
+
+        # The warnings module leaves frames of the import system out of its stack level.
+        # It knows them by the file name.
+        traced_import.__code__ = traced_import.__code__.replace(
+            co_filename="<importlib._bootstrap, traced>"
+        )
+        return traced_import
+
+
+_observer = _ImportObserver()
+
+
+class ImportHook:
+    """Meta path finder that records the modules that are loaded.
+
+    It is installed in sys.meta_path and never finds anything itself.
     """
 
     def __init__(self, tracer: "ImportTracer") -> None:
@@ -165,32 +312,23 @@ class ImportHook:
         """
         self.tracer = tracer
 
-    def find_module(self, fullname: str, path: Any = None) -> None:
-        """Called for every import attempt.
+    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> None:
+        """Record the import of a module that is not loaded yet.
 
         Args:
             fullname: Fully qualified name of the module
             path: Import path
+            target: Target module (for package reloads)
 
         Returns:
             None (we don't actually handle the import, just observe it)
         """
-        # Get the calling module
-        frame = sys._getframe(1)
-        importer = None
-
-        # Try to determine which module is doing the import
-        while frame:
-            frame_globals = frame.f_globals
-            if "__name__" in frame_globals:
-                potential_importer = frame_globals["__name__"]
-                if (
-                    potential_importer != "__main__"
-                    and not potential_importer.startswith("importlib")
-                ):
-                    importer = potential_importer
-                    break
-            frame = frame.f_back  # type: ignore[assignment]
+        search = sys._getframe(1)
+        if (
+            search.f_back
+            and search.f_back.f_globals.get("__name__") == "importlib.util"
+        ):
+            return None  # importlib.util.find_spec() only looks for the module
 
         # Get stack trace
         stack = traceback.format_stack()
@@ -204,7 +342,7 @@ class ImportHook:
         # Record the import event
         event = ImportEvent(
             module_name=fullname,
-            importer=importer,
+            importer=_find_importer(search),
             timestamp=time.time(),
             thread_id=threading.get_ident(),
             stack_trace=filtered_stack[-5:],  # Keep last 5 frames for context
@@ -215,27 +353,17 @@ class ImportHook:
         # Return None so other import hooks/finders handle the actual import
         return None
 
-    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> None:
-        """Modern import hook interface (Python 3.4+).
-
-        Args:
-            fullname: Fully qualified name of the module
-            path: Import path
-            target: Target module (for package reloads)
-
-        Returns:
-            None (we don't actually handle the import, just observe it)
-        """
-        # Call find_module for compatibility
-        self.find_module(fullname, path)
-        return None
-
 
 class ImportTracer:
     """Context manager to trace Python imports in real-time.
 
-    This class installs a hook into Python's import system to record every
-    module import, build an import graph, and detect circular dependencies.
+    This class hooks into Python's import system to record every module that is
+    loaded, build an import graph, and detect circular dependencies. Events cover the
+    first import of a module. The graph also has the imports that get a module whose
+    own code has not finished, which are those that close a cycle. Only import
+    statements show these: importlib.import_module() does not.
+
+    Imports of all threads are recorded, each under the module that runs it.
 
     Example:
         >>> with ImportTracer() as tracer:
@@ -249,7 +377,7 @@ class ImportTracer:
         """Initialize the import tracer."""
         self._events: list[ImportEvent] = []
         self._graph = ImportGraph()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._hook: ImportHook | None = None
         self._start_time: float | None = None
         self._installed = False
@@ -263,6 +391,7 @@ class ImportTracer:
         self._start_time = time.time()
         self._hook = ImportHook(self)
         sys.meta_path.insert(0, self._hook)
+        _observer.add(self)
         self._installed = True
         return self
 
@@ -273,6 +402,7 @@ class ImportTracer:
             *args: Exception information (ignored)
         """
         if self._hook and self._installed:
+            _observer.remove(self)
             try:
                 sys.meta_path.remove(self._hook)
             except ValueError:

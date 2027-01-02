@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flame graphs draw each call above its caller, show names such as `<module>` instead of
   writing a broken SVG, and give speedscope the outermost frame first
 - Names of events are shown as text in the HTML timeline. They could run as script.
+- `import trace` finds circular imports, and shows them also if the import fails. Before, it
+  never found any.
 
 ## [1.1.0] - 2025-10-28
 
