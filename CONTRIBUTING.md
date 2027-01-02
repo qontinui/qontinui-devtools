@@ -62,7 +62,7 @@ We pledge to make participation in our project a harassment-free experience for 
 
 - Python 3.12 or higher
 - Git
-- Poetry (for dependency management)
+- Poetry 2.4 or higher (for dependency management)
 - (Optional) Graphviz for visualization features
 
 ### Quick Start

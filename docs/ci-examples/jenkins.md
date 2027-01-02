@@ -283,12 +283,11 @@ post {
 ### Issue: Python not found
 
 ```groovy
-stage('Setup Python') {
-    steps {
-        sh '''
-            # Install Python if not available
-            apt-get update && apt-get install -y python3 python3-pip
-        '''
+// qontinui-devtools needs Python 3.12 or newer, which a distribution's python3
+// package may not be. Use an image that already has it.
+agent {
+    docker {
+        image 'python:3.12'
     }
 }
 ```
