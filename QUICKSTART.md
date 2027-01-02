@@ -260,6 +260,7 @@ dark_mode = true
 ```bash
 # Solution: Reinstall dependencies
 poetry install
+poetry run python ../qontinui/scripts/enforce_package_owners.py --lock poetry.lock
 # or
 pip install -e .
 ```
