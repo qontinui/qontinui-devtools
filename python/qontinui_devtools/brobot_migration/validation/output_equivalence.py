@@ -4,6 +4,7 @@ Equivalence of the texts that a Java test and a Python test print.
 
 import re
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 _NUMBER = r"(?:\d+(?:\.\d+)?|(?<![\w.])\.\d+)(?:[eE][+-]?\d+(?!\w))?"
 # Every other character that is not white space counts. ! and ? are an operator or a part
@@ -35,6 +36,22 @@ def same_words_and_numbers(java_output: str, python_output: str) -> bool:
     Digits with two or more dots between them are a word.
     """
     return _tokens(java_output) == _tokens(python_output)
+
+
+def same_values(java_value: Any, python_value: Any) -> bool:
+    """Check if two parsed values are equal; to Python alone, 1 and True are too."""
+    return bool(_typed(java_value) == _typed(python_value))
+
+
+def _typed(value: Any) -> Any:
+    """Replace what Python compares in another way than the value's text."""
+    if isinstance(value, dict):
+        return {_typed(key): _typed(item) for key, item in value.items()}
+    if isinstance(value, list | tuple | set):
+        return (type(value), type(value)(_typed(item) for item in value))
+    if isinstance(value, bool) or value != value:  # NaN
+        return (type(value), str(value))
+    return value
 
 
 def _tokens(output: str) -> list[str | Decimal]:

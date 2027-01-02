@@ -142,6 +142,10 @@ class TestBehaviorComparator:
             ("hash 1e99999999999999999999", "hash 2e99999999999999999999"),
             ("sum 3 - 0.0", "sum 3 0.0"),
             ("sum 3-0.0", "sum 3 0.0"),
+            ("1", "True"),
+            ('{"valid": 1}', '{"valid": true}'),
+            ('{"a": 1, "b": true}', '{"a": true, "b": 1}'),
+            ("[1, True]", "[True, 1]"),
         ],
     )
     def test_compare_outputs_one_difference(self, java: str, python: str) -> None:
@@ -154,7 +158,9 @@ class TestBehaviorComparator:
             ("Found: [alice, bob]", "Found: ['alice', 'bob']"),
             ('Sent {"a":1,"b":null}', 'Sent {"a": 1, "b": None}'),
             ("valid = true!", "valid = True"),
+            ('{"n": 1.0, "s": "\u00e9"}', '{"s": "\\u00e9", "n": 1}'),
             ("Mean: 1.0E-5", "Mean: 1e-05"),
+            ('{"mean": [NaN, -0.0]}', '{"mean":[NaN,0]}'),
             ("Mean: NaN, max: -Infinity", "Mean: nan, max: -inf"),
             ("Mean: -0.0", "Mean: 0.0"),
             ("host 10.0.0.1.", "host '10.0.0.1'"),
