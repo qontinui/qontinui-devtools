@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line, so a source below the package root no longer gets the package directories.
 - Flame graphs draw each call above its caller, show names such as `<module>` instead of
   writing a broken SVG, and give speedscope the outermost frame first
+- `brobot_migration` runs a test in a subdirectory with the modules beside it on the import
+  path. Before, a test that imports a helper in its directory failed.
 - Names of events are shown as text in the HTML timeline. They could run as script.
 
 ## [1.1.0] - 2025-10-28
