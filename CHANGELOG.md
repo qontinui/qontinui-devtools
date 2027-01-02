@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `profile cpu` needs py-spy 0.4.2 or newer.
 - `profile cpu` needs `--output`. The other commands write a file only if you name one.
 - The commands end with the exit code of the script if that fails.
+- `import check` reports the shortest cycle through each import instead of every cycle, and
+  leaves out imports inside functions and under `TYPE_CHECKING`.
 
 ### Removed
 
@@ -56,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Names of events are shown as text in the HTML timeline. They could run as script.
 - `import trace` finds circular imports, and shows them also if the import fails. Before, it
   never found any.
+- `import check` finds cycles through relative and aliased imports. Its suggestions fit
+  how the modules use the imported names. Before, they could break the code.
 
 ## [1.1.0] - 2025-10-28
 
