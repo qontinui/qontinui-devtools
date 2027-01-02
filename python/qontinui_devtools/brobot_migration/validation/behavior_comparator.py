@@ -389,7 +389,7 @@ class BehaviorComparatorImpl(BehaviorComparator):
         output = re.sub(
             r"[A-Za-z]:\\[^\\]+\\", lambda _: "[PATH]\\", output
         )  # Windows paths
-        output = re.sub(r"/[^/]+/", "[PATH]/", output)  # Unix paths
+        output = re.sub(r"(?<![\w/.])/[\w.-]+/", "[PATH]/", output)  # Unix paths
 
         return output
 

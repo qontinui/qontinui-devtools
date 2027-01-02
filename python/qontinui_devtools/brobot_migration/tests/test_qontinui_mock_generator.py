@@ -355,3 +355,36 @@ class TestQontinuiMockGenerator:
             assertion_mapping["verify(mock).method()"] == "mock.method.assert_called()"
         )
         assert "when(mock.method()).thenReturn(value)" in assertion_mapping
+
+    def test_setup_keeps_strings(self) -> None:
+        """Test that the contents of a string are not code."""
+        assert (
+            self.generator._map_setup_behavior(
+                'when(s.name()).thenReturn("brand new item (Mockito.any)");'
+            )
+            == 's.name.return_value = "brand new item (Mockito.any)";'
+        )
+
+    def test_setup_with_consecutive_values(self) -> None:
+        """Test that each call gets its value, not all of them."""
+        assert (
+            self.generator._map_setup_behavior("when(s.next()).thenReturn(1, f(2, 3));")
+            == "s.next.side_effect = [1, f(2, 3)];"
+        )
+
+    def test_setup_for_certain_arguments_stays_unconverted(self) -> None:
+        """Test that no stub or check loses its arguments or later behaviors."""
+        for setup in (
+            "when(s.get(1)).thenReturn(a);",
+            "when(s.get()).thenReturn(a).thenReturn(b);",
+            "verify(s, times(2)).go(a);",
+        ):
+            assert self.generator._map_setup_behavior(setup) == setup
+        assert (
+            self.generator._map_setup_behavior("when(s.get(anyInt())).thenReturn(a);")
+            == "s.get.return_value = a;"
+        )
+        assert (
+            self.generator._map_setup_behavior("verify(s, times(2)).go();")
+            == "assert s.go.call_count == 2;"
+        )

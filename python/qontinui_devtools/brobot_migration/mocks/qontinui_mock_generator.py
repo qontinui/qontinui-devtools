@@ -3,11 +3,13 @@ Qontinui mock generator for creating equivalent Qontinui mocks from Brobot patte
 """
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from ..core.interfaces import MockGenerator
 from ..core.java_literals import convert_java_literals
 from ..core.models import GuiModel, MockUsage
+from ..translation.assertion_converter import STRING_LITERAL, split_top_level
 
 
 class QontinuiMockGenerator(MockGenerator):
@@ -455,35 +457,59 @@ action_simulator = ActionSimulator()"""
 
     def _map_setup_behavior(self, setup_code: str) -> str:
         """Map Brobot setup code to Qontinui equivalent."""
+        # Patterns must not see what a string contains
+        strings: list[str] = []
+
+        def hide_string(match: re.Match[str]) -> str:
+            strings.append(match.group())
+            return f"__string_{len(strings) - 1}__"
+
+        def set_behavior(attribute: str) -> Callable[[re.Match[str]], str]:
+            def replace(match: re.Match[str]) -> str:
+                values, _ = split_top_level(match.group(2), ",")
+                if len(values) == 1:
+                    return f"{match.group(1)}.{attribute} = {values[0]}"
+                # Mockito gives one value per call
+                return f"{match.group(1)}.side_effect = [{', '.join(values)}]"
+
+            return replace
+
         # The text between balanced parentheses, one level of nesting deep
         args = r"([^()]*(?:\([^()]*\)[^()]*)*)"
-        replacements = [
+        # A Python mock has one behavior for all arguments, so a stub for certain
+        # arguments stays unconverted, as does a chain of several behaviors
+        when = r"\bwhen\(\s*([\w.]+)\((?:\s*any\w*\(\)\s*,?)*\s*\)\s*\)"
+        replacements: list[tuple[str, str | Callable[[re.Match[str]], str]]] = [
             (r"\bMockito\.", ""),
             (r"\bnew\s+(?=\w)", ""),
             (r"\bmock\(\s*(\w+)\.class\s*\)", r"Mock(spec=\1)"),
             (
-                rf"\bwhen\(\s*([\w.]+)\({args}\)\s*\)\s*\.thenReturn\({args}\)",
-                r"\1.return_value = \3",
+                rf"{when}\s*\.thenReturn\({args}\)(?!\s*\.)",
+                set_behavior("return_value"),
             ),
             (
-                rf"\bwhen\(\s*([\w.]+)\({args}\)\s*\)\s*\.thenThrow\({args}\)",
-                r"\1.side_effect = \3",
+                rf"{when}\s*\.thenThrow\({args}\)(?!\s*\.)",
+                set_behavior("side_effect"),
             ),
             (
                 rf"\bverify\(\s*(\w+)\s*\)\s*\.(\w+)\({args}\)",
                 r"\1.\2.assert_called_with(\3)",
             ),
             (
-                rf"\bverify\(\s*(\w+)\s*,\s*times\((\w+)\)\s*\)\s*\.(\w+)\({args}\)",
+                r"\bverify\(\s*(\w+)\s*,\s*times\((\w+)\)\s*\)\s*\.(\w+)\(\s*\)",
                 r"assert \1.\3.call_count == \2",
             ),
         ]
 
-        qontinui_setup = setup_code
-        for brobot_pattern, qontinui_pattern in replacements:
-            qontinui_setup = re.sub(brobot_pattern, qontinui_pattern, qontinui_setup)
+        qontinui_setup = re.sub(STRING_LITERAL, hide_string, setup_code)
+        for brobot_pattern, replacement in replacements:
+            qontinui_setup = re.sub(brobot_pattern, replacement, qontinui_setup)
 
-        return convert_java_literals(qontinui_setup)
+        return re.sub(
+            r"__string_(\d+)__",
+            lambda match: strings[int(match.group(1))],
+            convert_java_literals(qontinui_setup),
+        )
 
     def _map_action_behaviors(self, mock_usage: MockUsage) -> dict[str, str]:
         """Map Brobot action behaviors to Qontinui equivalents."""

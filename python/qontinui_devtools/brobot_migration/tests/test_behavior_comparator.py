@@ -502,3 +502,12 @@ AssertionError"""
         assert config.working_directory == Path("/tmp")
         assert config.clean_environment is True  # Default value
         assert config.capture_stdout is True  # Default value
+
+    def test_text_between_slashes_is_not_a_path(self) -> None:
+        """Test that only the root of a path is ignored."""
+        assert not self.comparator.compare_outputs(
+            "total 1/2, FAIL, 3/4", "total 1/99, ok 7777, 3/4"
+        )
+        assert self.comparator.compare_outputs(
+            "read /home/report.txt", "read /data/report.txt"
+        )
