@@ -32,6 +32,12 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+
+def _is_held_here(lock: Any) -> bool:
+    """Whether this thread holds a reentrant lock. Conditions ask it in the same way."""
+    return bool(lock._is_owned())
+
+
 # The name of a class, whatever its metaclass makes of the attribute
 _type_name = type.__dict__["__name__"].__get__
 
@@ -86,6 +92,10 @@ class MemoryProfiler:
     baseline and those the caller takes. The caller can take snapshots in both cases.
     """
 
+    # Shared by all profilers. Two walks at once would each find the lists of the other,
+    # with every object in them, and grow until the memory is used up.
+    _walk_lock = threading.RLock()
+
     def __init__(
         self,
         enable_tracemalloc: bool = True,
@@ -137,6 +147,7 @@ class MemoryProfiler:
 
         Another thread may have held the locks, and does not exist in this process.
         """
+        MemoryProfiler._walk_lock = threading.RLock()
         self._snapshot_lock = threading.RLock()
         self._state_lock = threading.RLock()
         self._stop_sampling = threading.Event()
@@ -175,10 +186,16 @@ class MemoryProfiler:
     def stop(self) -> None:
         """Stop memory profiling. Waits for a background snapshot in progress.
 
-        A finalizer that such a snapshot runs may call this too. Nothing can be waited
-        for then, and the profiler stops when the snapshot is complete.
+        A finalizer that such a snapshot runs may call this too, and so may a finalizer or
+        a signal handler that interrupts another snapshot, which the background thread
+        waits for. Nothing can be waited for then, and the profiler stops when the
+        background snapshot is complete.
         """
-        if threading.current_thread() is self._sampler:
+        if self._sampler is not None and (
+            threading.current_thread() is self._sampler
+            or _is_held_here(self._snapshot_lock)
+            or _is_held_here(MemoryProfiler._walk_lock)
+        ):
             self._stopped_by_sampler = True
             self._stop_sampling.set()
             return
@@ -195,9 +212,11 @@ class MemoryProfiler:
 
     def _finish(self) -> None:
         """Release what start() took, after the last background snapshot."""
-        if self._enable_tracemalloc:
-            tracemalloc.stop()
-        self._running = False
+        if self._running:  # Both stop() and the sampler may call this
+            if self._enable_tracemalloc:
+                tracemalloc.stop()
+            # Last: a start() in another thread may begin a new run from here on
+            self._running = False
 
     def _sample(self, interval: float) -> None:
         """Take snapshots until stop() is called. Runs in the background thread."""
@@ -220,9 +239,19 @@ class MemoryProfiler:
 
         Returns:
             MemorySnapshot with current memory state
+
+        Raises:
+            RuntimeError: If a finalizer or a signal handler that interrupts the snapshot
+                of another profiler calls this, and this profiler takes one already,
+                which cannot end before the interrupted one
         """
-        with self._snapshot_lock:
+        can_wait = not _is_held_here(MemoryProfiler._walk_lock)
+        if not self._snapshot_lock.acquire(blocking=can_wait):
+            raise RuntimeError("The profiler takes a snapshot, which waits for this thread")
+        try:
             return self._take_snapshot_locked()
+        finally:
+            self._snapshot_lock.release()
 
     def _take_snapshot_locked(self) -> MemorySnapshot:
         """Take and store a snapshot. The caller must hold ``_snapshot_lock``."""
@@ -267,7 +296,16 @@ class MemoryProfiler:
             Dictionary mapping type names to counts, and the number of objects the
             garbage collector tracks
         """
-        types, counts = self._count_types()
+        # An object whose last reference the walk holds is finalized with the lists. The
+        # finalizer may use another profiler, whose sampler may wait for the lock, so the
+        # lists must outlive the lock. An automatic garbage collection can still run a
+        # finalizer in here. To prevent that, collections would have to be disabled for
+        # the whole process, and would stay so in a process forked in the meantime. Only
+        # an object that became garbage since the snapshot collected is finalized here,
+        # and its stop() or take_snapshot() does not wait for the sampler.
+        with MemoryProfiler._walk_lock:
+            types, counts, walked = self._count_types()
+        del walked
 
         objects_by_type: dict[str, int] = defaultdict(int)
         for object_type, count in zip(types, counts, strict=False):
@@ -276,7 +314,7 @@ class MemoryProfiler:
         return dict(objects_by_type), counts[-1]
 
     @staticmethod
-    def _count_types() -> tuple[list[type], "array[int]"]:
+    def _count_types() -> tuple[list[type], "array[int]", tuple[list[Any], list[Any]]]:
         """Count the objects of each type in one walk over the process.
 
         The garbage collector does not track strings, numbers, or containers that
@@ -290,10 +328,11 @@ class MemoryProfiler:
             objects. The counts are in an array because an integer object created
             here and kept in the snapshot would share its memory arena with the
             temporaries of the walk, and keep several MB from being returned.
+            Last, the lists that keep the counted objects alive.
         """
         objects = gc.get_objects()
-        referents = filterfalse(gc.is_tracked, gc.get_referents(*objects))
-        untracked = {id(obj): obj for obj in referents}
+        referents = gc.get_referents(*objects)
+        untracked = {id(obj): obj for obj in filterfalse(gc.is_tracked, referents)}
 
         types = map(type, chain(objects, untracked.values()))
         types_by_id: dict[int, type] = {}
@@ -309,7 +348,8 @@ class MemoryProfiler:
                 types_by_id[id(object_type)] = object_type
                 counts[id(object_type)] += count
 
-        return [types_by_id[i] for i in counts], array("q", [*counts.values(), len(objects)])
+        totals = array("q", [*counts.values(), len(objects)])
+        return [types_by_id[i] for i in counts], totals, (objects, referents)
 
     def _get_top_objects(self, snapshot: Any | None) -> list[tuple[str, int]]:
         """Get top N objects by estimated size.
