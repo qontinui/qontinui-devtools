@@ -54,6 +54,8 @@ The command line overrides the configuration file: the source directory of `disc
 
 `migrate` never overwrites a file: if the target exists, it reports the Java file as not migrated. It exits with 1 if it finds no Java test, if a file is not translated or if a migrated test fails. `validate` exits with 1 if a test fails or none passes.
 
+The tests can import the modules in their own directory. Directories that have different modules of one name run one after the other, each in its own pytest. A report that your pytest configuration writes, such as `--junitxml` in `addopts`, then holds only the last of these runs. If a module of yours has the name of one that Python or pytest has already loaded, such as `calendar.py`, a test that imports it gets the other one. The directory of the tests also comes before the `pythonpath` of your pytest configuration: of two modules with one name, the one there wins over the one in `src`.
+
 ### Programmatic API
 
 ```python

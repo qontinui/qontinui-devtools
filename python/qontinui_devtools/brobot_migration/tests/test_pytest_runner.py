@@ -2,6 +2,8 @@
 Unit tests for PytestRunner.
 """
 
+import itertools
+import os
 import subprocess
 import sys
 import tempfile
@@ -122,8 +124,7 @@ class TestPytestRunner:
                 mock_subprocess.assert_called_once()
                 call_args = mock_subprocess.call_args[0][0]
                 assert self.runner.python_executable in call_args
-                assert "-m" in call_args
-                assert "pytest" in call_args
+                assert call_args[1].endswith("brobot_migration_import_path.py")
                 assert str(test_file) in call_args
 
             finally:
@@ -526,6 +527,9 @@ test_other.py::test_function3 PASSED
         self, tmp_path: Path, pattern: str
     ) -> None:
         """Test that a run without tests is not a success."""
+        for name in ("test_first.py", "test_second.py"):
+            (tmp_path / name).write_text("def test_one():\n    pass\n")
+
         results = self.runner.run_specific_tests([pattern], tmp_path)
 
         assert results.failed_tests == 1
@@ -542,3 +546,334 @@ test_other.py::test_function3 PASSED
         results = self.runner.run_test_suite(tmp_path)
 
         assert (results.passed_tests, results.failed_tests) == (1, 1)
+
+    def _write(self, root: Path, files: dict[str, str]) -> None:
+        for name, code in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(code)
+
+    def test_helper_beside_a_test_is_found(self, tmp_path: Path) -> None:
+        """Test that each way to run a test finds the module in its directory."""
+        self._write(
+            tmp_path,
+            {
+                "sub/helper_mod.py": "V = 1\n",
+                "sub/test_user.py": "from helper_mod import V\n\n\n"
+                "def test_user():\n    assert V == 1\n",
+            },
+        )
+
+        for results in (
+            self.runner.run_test_suite(tmp_path),
+            self.runner.run_specific_tests(["sub/test_user.py::test_user"], tmp_path),
+            self.runner.run_specific_tests(["-k", "user"], tmp_path),
+        ):
+            assert (results.total_tests, results.passed_tests) == (1, 1)
+        assert self.runner.run_single_test(tmp_path / "sub" / "test_user.py").passed
+
+    @pytest.mark.parametrize("directories", [("a", "b"), (".", "b"), ("a", "a/b")])
+    def test_each_test_gets_its_own_helper(
+        self, tmp_path: Path, directories: tuple[str, str]
+    ) -> None:
+        """Test that a helper is not replaced by one of the same name elsewhere."""
+        names = []
+        for number, directory in enumerate(directories):
+            names.append(f"{directory}/test_user{number}.py")
+            self._write(
+                tmp_path,
+                {
+                    f"{directory}/helper_mod.py": f"V = {number}\n",
+                    names[-1]: "from helper_mod import V\n\n\n"
+                    f"def test_user():\n    assert V == {number}\n",
+                },
+            )
+
+        for results in (
+            self.runner.run_test_suite(tmp_path),
+            self.runner.run_specific_tests(names, tmp_path),
+        ):
+            assert (results.total_tests, results.passed_tests) == (2, 2), results
+            assert len(results.individual_results) == 2
+
+    def test_helper_in_the_root_is_not_replaced(self, tmp_path: Path) -> None:
+        """Test that a helper beside one test does not reach another directory."""
+        for directory, number in (("a", 1), ("b", 0)):
+            self._write(
+                tmp_path,
+                {
+                    f"{directory}/test_user.py": "from helper_mod import V\n\n\n"
+                    f"def test_user():\n    assert V == {number}\n"
+                },
+            )
+        self._write(tmp_path, {"helper_mod.py": "V = 0\n", "a/helper_mod.py": "V = 1\n"})
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.total_tests, results.passed_tests) == (2, 2), results
+
+    def test_directory_without_a_test_does_not_fail_the_suite(
+        self, tmp_path: Path
+    ) -> None:
+        """Test that only a suite without any test is a failure."""
+        self._write(
+            tmp_path,
+            {
+                "a/helper_mod.py": "",
+                "a/test_data.py": "import helper_mod\n",
+                "b/helper_mod.py": "",
+            },
+        )
+        assert self.runner.run_test_suite(tmp_path).failed_tests == 1
+
+        self._write(
+            tmp_path,
+            {"b/test_user.py": "import helper_mod\n\n\ndef test_user():\n    pass\n"},
+        )
+        results = self.runner.run_test_suite(tmp_path)
+        assert (results.passed_tests, results.failed_tests) == (1, 0)
+
+    @pytest.mark.parametrize(
+        "file",
+        [
+            "types.py",
+            "coverage.py",
+            "sub/types.py",
+            "sub/calendar.py",
+            "sub/pluggy.py",
+            "sub/coverage.py",
+        ],
+    )
+    def test_module_named_like_one_that_pytest_needs(
+        self, tmp_path: Path, file: str
+    ) -> None:
+        """Test that a file beside a test breaks neither pytest nor a helper."""
+        self._write(
+            tmp_path,
+            {
+                file: "",
+                "sub/helper_mod.py": "",
+                "sub/test_user.py": "import helper_mod\n\n\ndef test_user():\n    pass\n",
+            },
+        )
+        self.runner.configure_test_environment({"collect_coverage": True})
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.total_tests, results.passed_tests) == (1, 1), results
+
+    _PLUGIN = (
+        "import pytest\nimport common\n\n\n@pytest.fixture\ndef value():\n    return 1\n"
+    )
+    _USES_PLUGIN = "def test_user(value):\n    assert value == 1\n"
+
+    @pytest.mark.parametrize(
+        ("files", "environment"),
+        [
+            ({"conftest.py": "import common\n"}, None),
+            ({"conftest.py": "from package.module import V\n"}, None),
+            ({"tests/conftest.py": "import beside\n"}, None),
+            ({"conftest.py": "from wave import V\n", "wave.py": "V = 1\n"}, None),
+            (
+                {
+                    "conftest.py": "pytest_plugins = ['my_plugin']\n",
+                    "tests/test_user.py": _USES_PLUGIN,
+                },
+                None,
+            ),
+            (
+                {
+                    "pytest.ini": "[pytest]\naddopts = -p my_plugin\n",
+                    "tests/test_user.py": _USES_PLUGIN,
+                },
+                None,
+            ),
+            ({"tests/test_user.py": _USES_PLUGIN}, "my_plugin"),
+            (
+                {
+                    "pytest.ini": "[pytest]\naddopts = -p my_plugin\n",
+                    "coverage.py": "",
+                    "tests/test_user.py": _USES_PLUGIN,
+                },
+                None,
+            ),
+        ],
+    )
+    def test_modules_that_pytest_loads_before_the_tests(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        files: dict[str, str],
+        environment: str | None,
+    ) -> None:
+        """Test what a conftest.py imports, and plugins of the project."""
+        if environment:
+            monkeypatch.setenv("PYTEST_PLUGINS", environment)
+        self._write(
+            tmp_path,
+            {
+                "common.py": "",
+                "my_plugin.py": self._PLUGIN,
+                "package/__init__.py": "",
+                "package/module.py": "V = 1\n",
+                "tests/beside.py": "",
+                "tests/test_user.py": "def test_user():\n    pass\n",
+                **files,
+            },
+        )
+        self.runner.configure_test_environment({"collect_coverage": True})
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.total_tests, results.passed_tests) == (1, 1), results
+
+    def test_single_test_with_a_conftest_that_imports(self, tmp_path: Path) -> None:
+        """Test that one file runs like a suite."""
+        self._write(
+            tmp_path,
+            {
+                "conftest.py": "import common\n",
+                "common.py": "",
+                "test_user.py": "def test_user():\n    pass\n",
+            },
+        )
+
+        assert self.runner.run_single_test(tmp_path / "test_user.py").passed
+
+    @pytest.mark.parametrize("package", ["io/github/jspinak/brobot", "queue/a"])
+    @pytest.mark.parametrize("init", [False, True])
+    def test_java_package_named_like_a_standard_module(
+        self, tmp_path: Path, package: str, init: bool
+    ) -> None:
+        """Test that the directory io of io.github does not hide the module io."""
+        module = package.partition("/")[0]
+        files = {
+            f"{package}/helper_mod.py": "",
+            f"{package}/test_user.py": f"import {module}\nimport helper_mod\n\n\n"
+            f"def test_user():\n    assert {module}.__all__\n",
+            f"{package}/test_other.py": "def test_other():\n    pass\n",
+        }
+        if init:
+            for directory in (Path(package), *Path(package).parents[:-1]):
+                files[f"{directory}/__init__.py"] = ""
+        self._write(tmp_path, files)
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.total_tests, results.passed_tests) == (2, 2), results
+
+    def test_conftest_in_a_parent_directory_gets_its_own_helper(
+        self, tmp_path: Path
+    ) -> None:
+        """Test a conftest.py without a test beside it."""
+        conftest = (
+            "import pytest\nfrom helper_mod import {0}\n\n\n"
+            "@pytest.fixture\ndef value():\n    return {0}\n"
+        )
+        self._write(
+            tmp_path,
+            {
+                "a/helper_mod.py": "A = 1\n",
+                "a/conftest.py": conftest.format("A"),
+                "a/test_a.py": "def test_a(value):\n    assert value == 1\n",
+                "b/helper_mod.py": "B = 2\n",
+                "b/conftest.py": conftest.format("B"),
+                "b/c/test_b.py": "def test_b(value):\n    assert value == 2\n",
+                "b/d/test_d.py": "def test_d(value):\n    assert value == 2\n",
+            },
+        )
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.total_tests, results.passed_tests) == (3, 3), results
+
+    @pytest.mark.parametrize("helper", ["helper_a", "helper_b"])
+    def test_coverage_holds_every_directory(self, tmp_path: Path, helper: str) -> None:
+        """Test one and two runs of pytest, after a suite that is not there any more."""
+        coverage = pytest.importorskip("coverage")
+        self._write(
+            tmp_path,
+            {
+                "old/test_old.py": "def test_old():\n    pass\n",
+                "a/helper_a.py": "",
+                "a/test_a.py": "import helper_a\n\n\ndef test_a():\n    pass\n",
+                f"b/{helper}.py": "",
+                "b/test_b.py": f"import {helper}\n\n\ndef test_b():\n    pass\n",
+            },
+        )
+        self.runner.configure_test_environment({"collect_coverage": True})
+        self.runner.run_test_suite(tmp_path / "old")
+        (tmp_path / "old" / ".coverage").rename(tmp_path / ".coverage")
+        (tmp_path / "old" / "test_old.py").unlink()
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert results.passed_tests == 2
+        data = coverage.CoverageData(str(tmp_path / ".coverage"))
+        data.read()
+        assert {Path(f).relative_to(tmp_path).as_posix() for f in data.measured_files()} == {
+            "a/helper_a.py",
+            "a/test_a.py",
+            f"b/{helper}.py",
+            "b/test_b.py",
+        }
+
+    def _write_two_groups(self, root: Path, code: str = "pass") -> None:
+        for directory in ("a", "b"):
+            self._write(
+                root,
+                {
+                    f"{directory}/helper_mod.py": "",
+                    f"{directory}/test_{directory}.py": "import time\nimport helper_mod\n"
+                    f"\n\ndef test_user():\n    {code}\n",
+                },
+            )
+
+    def test_one_failure_if_no_test_matches(self, tmp_path: Path) -> None:
+        """Test that the number of pytest runs does not change the result."""
+        self._write_two_groups(tmp_path)
+
+        results = self.runner.run_specific_tests(["-k", "nothing"], tmp_path)
+
+        assert (results.total_tests, results.failed_tests) == (1, 1)
+        assert len(results.individual_results) == 1
+
+    def test_all_runs_share_the_time_limit(self, tmp_path: Path) -> None:
+        """Test that a second run gets only the time that is left."""
+        self._write_two_groups(tmp_path)
+        self.runner.configure_test_environment({"suite_timeout": 100})
+
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("", 0)) as run:
+            with patch("time.time", side_effect=itertools.count(0, 10)):
+                self.runner.run_test_suite(tmp_path)
+
+        first, second = (call.kwargs["timeout"] for call in run.call_args_list)
+        assert 0 < second < first < 100
+
+    def test_inherited_import_path_stays(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that the user's PYTHONPATH works and comes after the test's directory."""
+        self._write(
+            tmp_path,
+            {
+                "lib/user_lib.py": "",
+                "lib/helper_mod.py": "V = 0\n",
+                "tests/sub/helper_mod.py": "V = 1\n",
+                "tests/sub/test_user.py": "import user_lib\nfrom helper_mod import V\n"
+                "\n\ndef test_user():\n    assert V == 1\n",
+            },
+        )
+        monkeypatch.setenv("PYTHONPATH", str(tmp_path / "lib"), prepend=os.pathsep)
+
+        results = self.runner.run_test_suite(tmp_path / "tests")
+
+        assert (results.total_tests, results.passed_tests) == (1, 1), results
+
+    def test_directories_that_pytest_skips_are_not_used(self, tmp_path: Path) -> None:
+        """Test that an installed package's tests do not count as tests of the suite."""
+        for directory in ("venv/lib", ".hidden", "node_modules/x", "build", "dist"):
+            self._write(tmp_path, {f"{directory}/test_other.py": ""})
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert results.individual_results[0].error_message == "No test files found"
