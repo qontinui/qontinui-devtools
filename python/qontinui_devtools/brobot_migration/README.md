@@ -17,7 +17,7 @@ This migration tool was originally part of the qontinui core library but has bee
 - **Test Discovery**: Scan Java test files and classify them by type
 - **Code Translation**: Convert Java test code to Python using hybrid LLM + rule-based approach
 - **Mock Generation**: Automatically generate Qontinui mocks for Brobot APIs
-- **Validation**: Verify translated tests match original behavior
+- **Validation**: Run the migrated Python tests and name each failure. The Java tests are not run: the Java side of the behavior comparator is a fixed result
 - **Coverage Analysis**: Track migration progress and test coverage
 - **Reporting**: Generate detailed migration reports
 
@@ -48,7 +48,9 @@ python -m qontinui_devtools.brobot_migration.cli config --validate --input migra
 
 `-h` after a command lists its options. `-v`, `-vv` and `-vvv`, before the command, raise the log level; `-vvv` also prints the traceback of a command that fails.
 
-`migrate` exits with 1 if it finds no Java test, if a file is not translated or if a migrated test fails. `validate` exits with 1 if a test fails or none passes.
+`discover` and `migrate` read the files that match `java_test_patterns` and not `exclude_patterns` in the configuration. A file that is not UTF-8 gives a warning and exit code 1.
+
+`migrate` never overwrites a file: if the target exists, it reports the Java file as not migrated. It exits with 1 if it finds no Java test, if a file is not translated or if a migrated test fails. `validate` exits with 1 if a test fails or none passes.
 
 ### Programmatic API
 
@@ -112,7 +114,9 @@ brobot_migration/
   "preserve_structure": true,
   "enable_mock_migration": true,
   "diagnostic_level": "detailed",
-  "parallel_execution": true
+  "parallel_execution": true,
+  "java_test_patterns": ["*Test.java", "*Tests.java", "Test*.java"],
+  "exclude_patterns": ["*/target/*", "*/build/*", "*/.git/*", "*/node_modules/*"]
 }
 ```
 
