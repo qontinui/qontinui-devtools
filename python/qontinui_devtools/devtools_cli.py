@@ -1243,6 +1243,8 @@ def scan_security(path: str, output: str | None, format: str, severity: str) -> 
         # Generate HTML report
         qontinui-devtools security scan ./src --output security.html --format html
     """
+    from rich.markup import escape
+
     try:
         from .security import SecurityAnalyzer
     except ImportError:
@@ -1250,7 +1252,7 @@ def scan_security(path: str, output: str | None, format: str, severity: str) -> 
         sys.exit(1)
 
     console.print(
-        f"[bold cyan]Scanning for security vulnerabilities:[/bold cyan] {path}\n"
+        f"[bold cyan]Scanning for security vulnerabilities:[/bold cyan] {escape(path)}\n"
     )
 
     analyzer = SecurityAnalyzer()

@@ -104,7 +104,9 @@ def find_comprehension_bindings(node: ast.AST) -> set[str]:
         part = pending.pop()
         if isinstance(part, ast.NamedExpr):
             found.add(part.target.id)
-        if not isinstance(part, ast.Lambda):
+        if isinstance(part, ast.Lambda):
+            pending.append(part.args)  # Its defaults are not inside the lambda
+        else:
             pending.extend(ast.iter_child_nodes(part))
     return found
 
@@ -418,7 +420,7 @@ class SecurityAnalyzer:
 
         found: list[Path] = []
         for directory, subdirectories, names in os.walk(path, onerror=note):
-            found.extend(Path(directory, n) for n in names if n.endswith(".py"))
+            found.extend(Path(directory, n) for n in names if os.path.normcase(n).endswith(".py"))
             if not recursive:
                 subdirectories.clear()
         return found

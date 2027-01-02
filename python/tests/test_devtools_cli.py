@@ -245,3 +245,6 @@ def test_security_scan_of_paths_with_odd_names(
 
         assert "a[/x].py:2" in capsys.readouterr().out
         assert "udcff" in (tmp_path / "r").read_text(encoding="utf-8")
+
+    main(["security", "scan", "odd/a[/x].py"], standalone_mode=False)
+    assert "a[/x].py" in capsys.readouterr().out

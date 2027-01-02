@@ -1561,6 +1561,7 @@ def test_file_is_read_in_its_declared_encoding(
         "@[(DES := y) for y in x][0]\ndef g(): pass",
         "class C((DES := x)): pass",
         "g = lambda a=(DES := x): a",
+        "[lambda a=(DES := y): a for y in x]",
     ],
 )
 def test_names_bound_in_the_header_of_a_nested_scope_are_local(
