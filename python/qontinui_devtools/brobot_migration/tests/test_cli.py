@@ -238,6 +238,26 @@ def test_runs_as_a_module(tmp_path: Path) -> None:
     assert config_file.exists()
 
 
+@pytest.mark.parametrize("output", [["--output", "own.json"], []])
+def test_config_create_keeps_an_existing_file(
+    cli: TestMigrationCLI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    output: list[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config_file = tmp_path / (output[1] if output else "migration_config.json")
+    config_file.write_text("mine")
+
+    assert cli.run(["config", "--create", *output]) == 1
+
+    assert config_file.read_text() == "mine"
+    printed = capsys.readouterr()
+    assert config_file.name in caplog.text + printed.out + printed.err
+
+
 def test_configured_patterns_reach_the_commands(
     cli: TestMigrationCLI,
     java_tests: Path,

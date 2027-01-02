@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   numbers such as `0x1F` and the first directory of a path make no difference.
   Before, outputs that are 90 % or 95 % alike were equal, such as "passed" and "failed" at
   the end of a long text.
+- `brobot_migration` `config --create` exits with 1 if the file exists. It overwrote the
+  file.
 - The commands end with the exit code of the script if that fails.
 
 ### Removed

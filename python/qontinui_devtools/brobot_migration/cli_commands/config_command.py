@@ -47,6 +47,8 @@ class ConfigCommand(BaseCommand):
 
     def _create_config_file(self, args: Namespace) -> CommandResult:
         """Create a new configuration file."""
+        output_file = args.output or Path("migration_config.json")
+
         try:
             # Create default configuration
             config = MigrationConfig(
@@ -63,17 +65,18 @@ class ConfigCommand(BaseCommand):
                 "exclude_patterns": config.exclude_patterns,
             }
 
-            # Determine output file
-            output_file = args.output or Path("migration_config.json")
-
             # Save configuration
-            with open(output_file, "w") as f:
+            with open(output_file, "x") as f:
                 json.dump(config_dict, f, indent=2)
 
             return CommandResult(
                 exit_code=0, message=f"Configuration file created: {output_file}"
             )
 
+        except FileExistsError:
+            return CommandResult(
+                exit_code=1, message=f"Error: {output_file} exists and is not overwritten"
+            )
         except Exception as e:
             self.log_traceback()
             return CommandResult(

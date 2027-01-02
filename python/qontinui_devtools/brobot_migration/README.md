@@ -109,7 +109,7 @@ brobot_migration/
 
 ## Configuration
 
-`config --create` writes a file with the defaults. Pass it before the command: `--config migration_config.json`.
+`config --create` writes a file with the defaults. If the file exists, it changes nothing and exits with 1. Pass it before the command: `--config migration_config.json`.
 
 ```json
 {
