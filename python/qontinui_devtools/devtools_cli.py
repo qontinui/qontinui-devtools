@@ -1303,7 +1303,7 @@ def scan_security(path: str, output: str | None, format: str, severity: str) -> 
 
     if output:
         _generate_security_report(report, filtered_vulns, output, format)
-        console.print(f"[green]Report saved to: {output}[/green]")
+        console.print(f"[green]Report saved to: {escape(output)}[/green]")
 
 
 def _generate_security_report(
