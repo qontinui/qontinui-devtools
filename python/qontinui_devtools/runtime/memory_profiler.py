@@ -141,6 +141,7 @@ class MemoryProfiler:
         self._state_lock = threading.RLock()
         self._stop_sampling = threading.Event()
         self._sampler = None
+        self._process = psutil.Process()
 
     def start(self) -> None:
         """Take the baseline and start the background snapshots, if any."""
@@ -153,6 +154,8 @@ class MemoryProfiler:
 
             self._baseline = self.take_snapshot()
             self._sampling_errors = []
+            # Before the sampler starts, because a snapshot may stop the profiler
+            self._running = True
             if self._interval is not None:
                 self._stop_sampling.clear()
                 self._stopped_by_sampler = False
@@ -163,7 +166,6 @@ class MemoryProfiler:
                     daemon=True,
                 )
                 self._sampler.start()
-            self._running = True
 
     def stop(self) -> None:
         """Stop memory profiling. Waits for a background snapshot in progress.
@@ -354,6 +356,7 @@ class MemoryProfiler:
         min_samples: int = 3,
         growth_threshold: float = 10.0,  # objects/second
         min_increase: int = 100,  # minimum object count increase
+        snapshots: list[MemorySnapshot] | None = None,
     ) -> list[MemoryLeak]:
         """Detect memory leaks from snapshots.
 
@@ -361,25 +364,27 @@ class MemoryProfiler:
             min_samples: Minimum number of samples required
             growth_threshold: Minimum growth rate (objects/sec)
             min_increase: Minimum absolute increase in object count
+            snapshots: Snapshots to judge. Default: all that were taken.
 
         Returns:
             List of detected memory leaks
         """
-        if len(self._snapshots) < min_samples:
+        if snapshots is None:
+            snapshots = self._snapshots
+        if len(snapshots) < min_samples:
             return []
 
         leaks: list[MemoryLeak] = []
 
         # Get all object types that appear in snapshots
         all_types: set[str] = set()
-        for snapshot in self._snapshots:
+        for snapshot in snapshots:
             all_types.update(snapshot.objects_by_type.keys())
 
         # Analyze each object type
         for obj_type in all_types:
             samples = [
-                (s.timestamp, s.objects_by_type.get(obj_type, 0))
-                for s in self._snapshots
+                (s.timestamp, s.objects_by_type.get(obj_type, 0)) for s in snapshots
             ]
 
             # Check for steady growth

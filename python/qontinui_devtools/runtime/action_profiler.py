@@ -148,9 +148,12 @@ class ActionProfiler:
         if self._session_id is None:
             raise RuntimeError("No active session. Call start_session() first.")
 
+        # The reports and the JSON file need text
+        action_type = str(action_type)
         # Generate ID if not provided
         if action_id is None:
             action_id = f"{action_type}_{len(self._profiles)}"
+        action_id = str(action_id)
 
         # Initial measurements
         start_time = time.perf_counter()
@@ -338,7 +341,7 @@ class ActionProfiler:
                     "memory_after": p.memory_after,
                     "memory_delta": p.memory_delta,
                     "peak_memory": p.peak_memory,
-                    "phases": p.phases,
+                    "phases": {str(name): time for name, time in p.phases.items()},
                     "success": p.success,
                     "error": p.error,
                 }

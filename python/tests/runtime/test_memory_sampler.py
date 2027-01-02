@@ -227,12 +227,14 @@ def test_forked_process_does_not_wait_for_the_sampler() -> None:
         assert sampling.wait(180)
         child = os.fork()
         if child == 0:
+            own = False
             # The sampler held the lock, and does not exist here
             try:
                 profiler.take_snapshot()
                 profiler.stop()
+                own = profiler._process.pid == os.getpid()
             finally:
-                os._exit(1 if profiler.is_running else 0)
+                os._exit(0 if own and not profiler.is_running else 1)
         ended: list[int] = []
 
         def has_ended() -> bool:
@@ -253,20 +255,37 @@ def test_forked_process_does_not_wait_for_the_sampler() -> None:
         profiler.stop()
 
 
-def test_stop_from_a_snapshot_in_the_background() -> None:
+@pytest.mark.parametrize("before_start_ends", [True, False])
+def test_stop_from_a_snapshot_in_the_background(
+    monkeypatch: pytest.MonkeyPatch, before_start_ends: bool
+) -> None:
     """A finalizer that runs during a snapshot may stop the profiler."""
     profiler = MemoryProfiler(enable_tracemalloc=True, snapshot_interval=0.01)
+    may_stop = threading.Event()
 
     def walk() -> None:
         if threading.current_thread() is profiler._sampler:
+            may_stop.wait(180)
             profiler.stop()
 
     replace_walk(profiler, walk)
+    if before_start_ends:
+        may_stop.set()
+        start = threading.Thread.start
+
+        def start_and_wait(thread: threading.Thread) -> None:
+            start(thread)
+            thread.join(180)
+
+        monkeypatch.setattr(threading.Thread, "start", start_and_wait)
     for _ in range(2):  # It can start again
         profiler.start()
-        assert profiler.is_running
+        assert profiler.is_running != before_start_ends
         sampler = sampler_of(profiler)
-        wait_until(lambda thread=sampler: not thread.is_alive())  # type: ignore[misc]
+        may_stop.set()
+        sampler.join(180)
         assert not profiler.is_running
         assert profiler.sampling_errors == []
         assert not tracemalloc.is_tracing()
+        if not before_start_ends:
+            may_stop.clear()
