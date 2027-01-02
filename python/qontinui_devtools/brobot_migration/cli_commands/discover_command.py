@@ -68,4 +68,5 @@ class DiscoverCommand(BaseCommand):
             return CommandResult(exit_code=0)
 
         except Exception as e:
+            self.log_traceback()
             return CommandResult(exit_code=1, message=f"Discovery failed: {str(e)}")

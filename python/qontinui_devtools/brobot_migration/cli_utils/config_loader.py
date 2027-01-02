@@ -27,7 +27,8 @@ class ConfigLoader:
         Returns:
             MigrationConfig instance
         """
-        if hasattr(args, "config") and args.config and args.config.exists():
+        if getattr(args, "config", None):
+            # A missing file raises: the defaults are not what was asked for
             return ConfigLoader._load_from_file(args.config)
         else:
             return ConfigLoader._create_from_args(args)

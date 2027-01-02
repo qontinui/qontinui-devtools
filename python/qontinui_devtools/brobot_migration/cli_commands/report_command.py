@@ -81,6 +81,7 @@ class ReportCommand(BaseCommand):
             return CommandResult(exit_code=0, message=f"Report saved to: {output_file}")
 
         except Exception as e:
+            self.log_traceback()
             return CommandResult(
                 exit_code=1, message=f"Report generation failed: {str(e)}"
             )

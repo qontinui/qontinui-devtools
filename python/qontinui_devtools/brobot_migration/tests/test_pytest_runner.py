@@ -183,10 +183,9 @@ class TestPytestRunner:
             result = self.runner.run_test_suite(temp_path)
 
             assert isinstance(result, TestResults)
-            assert result.total_tests == 0
             assert result.passed_tests == 0
-            assert result.failed_tests == 0
-            assert result.skipped_tests == 0
+            assert result.failed_tests == 1
+            assert result.individual_results[0].error_message == "No test files found"
 
     def test_run_test_suite_nonexistent_directory(self) -> None:
         """Test running test suite on non-existent directory."""
@@ -195,8 +194,8 @@ class TestPytestRunner:
         result = self.runner.run_test_suite(non_existent_dir)
 
         assert isinstance(result, TestResults)
-        assert result.total_tests == 0
-        assert result.execution_time >= 0
+        assert result.failed_tests == 1
+        assert result.individual_results[0].error_message == "Test directory not found"
 
     @patch("subprocess.run")
     def test_run_test_suite_success(self, mock_subprocess: Any) -> None:
@@ -430,12 +429,13 @@ AssertionError
     def test_run_specific_tests_timeout(
         self, mock_subprocess: Any, tmp_path: Path
     ) -> None:
-        """Test that a hanging run gives empty results, not an exception."""
+        """Test that a hanging run is reported as a failure."""
         mock_subprocess.side_effect = subprocess.TimeoutExpired("pytest", 300)
 
         results = self.runner.run_specific_tests(["test_sample.py"], tmp_path)
 
-        assert results.total_tests == 0
+        assert results.failed_tests == 1
+        assert "timed out" in (results.individual_results[0].error_message or "")
 
     def test_run_single_test_with_a_relative_path(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -468,3 +468,65 @@ test_other.py::test_function3 PASSED
         assert results[1].passed is False
         assert results[2].test_name == "test_function3"
         assert results[2].passed is True
+
+    def test_parse_test_counts_ignores_earlier_lines(self) -> None:
+        """Test that a printed text does not count."""
+        output = "worker: 7 failed\n=== 1 failed, 2 passed in 0.01s ==="
+
+        assert self.runner._parse_test_counts(output) == (3, 2, 1, 0)
+
+    @pytest.mark.parametrize("verbose", [True, False])
+    def test_failures_and_collection_errors_are_named(
+        self, tmp_path: Path, verbose: bool
+    ) -> None:
+        """Test that each failure has its name and its reason."""
+        (tmp_path / "test_broken.py").write_text("import no_such_module\n")
+        (tmp_path / "test_sample.py").write_text(
+            "def test_wrong():\n    assert 1 == 2\n"
+        )
+        self.runner.configure_test_environment({"verbose": verbose})
+        self.runner.default_pytest_args.append("--continue-on-collection-errors")
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert results.failed_tests == 2
+        errors = {r.test_name: r.error_message or "" for r in results.individual_results}
+        assert set(errors) == {"test_wrong", "test_broken.py"}
+        assert "assert 1 == 2" in errors["test_wrong"]
+
+    def test_failed_run_without_a_failed_test(self, tmp_path: Path) -> None:
+        """Test that the exit code of pytest counts, not only its summary."""
+        (tmp_path / "test_sample.py").write_text(
+            "import pytest\n\n\n"
+            "def test_first():\n    pass\n\n\n"
+            "def test_second():\n    pytest.exit('fatal', returncode=3)\n"
+        )
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.passed_tests, results.failed_tests) == (1, 1)
+        assert "exit code 3" in (results.individual_results[-1].error_message or "")
+
+    def test_counts_come_from_stdout_only(self, tmp_path: Path) -> None:
+        """Test that a process of the tests cannot change the counts."""
+        (tmp_path / "test_sample.py").write_text(
+            "import atexit\nimport os\n\n"
+            "atexit.register(os.write, 2, b'worker: 0 failed\\n')\n\n\n"
+            "def test_wrong():\n    assert False\n\n\n"
+            "def test_right():\n    pass\n"
+        )
+
+        results = self.runner.run_test_suite(tmp_path)
+
+        assert (results.passed_tests, results.failed_tests) == (1, 1)
+        assert "test_wrong" in {r.test_name for r in results.individual_results}
+
+    @pytest.mark.parametrize("pattern", ["test_missing.py", "--no-such-option"])
+    def test_run_specific_tests_reports_a_usage_error(
+        self, tmp_path: Path, pattern: str
+    ) -> None:
+        """Test that a run without tests is not a success."""
+        results = self.runner.run_specific_tests([pattern], tmp_path)
+
+        assert results.failed_tests == 1
+        assert "exit code 4" in (results.individual_results[0].error_message or "")

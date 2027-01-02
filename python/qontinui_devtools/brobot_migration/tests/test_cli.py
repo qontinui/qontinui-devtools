@@ -99,7 +99,80 @@ def test_dry_run_lists_targets_and_writes_no_test(
 
     assert exit_code == 0
     assert str(target / "Calculator_test.py") in capsys.readouterr().out
-    assert list(target.rglob("*.py")) == []
+    assert not target.exists()
+
+
+def test_migrate_fails_while_nothing_is_translated(
+    cli: TestMigrationCLI,
+    java_tests: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    target = tmp_path / "output"
+
+    assert cli.run(["migrate", str(java_tests), str(target)]) == 1
+
+    assert "3 files not migrated" in caplog.text
+    assert "CalculatorTest.java" in caplog.text
+    assert "pytest.skip(" in (target / "Calculator_test.py").read_text()
+
+
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]], ids=["run", "dry run"])
+def test_migrate_fails_without_java_tests(
+    cli: TestMigrationCLI, tmp_path: Path, dry_run: list[str]
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+
+    assert cli.run(["migrate", str(source), str(tmp_path / "out"), *dry_run]) == 1
+
+
+def test_validate_fails_without_test_files(cli: TestMigrationCLI, tmp_path: Path) -> None:
+    assert cli.run(["validate", str(tmp_path)]) == 1
+
+
+def test_validate_names_the_failed_test(
+    cli: TestMigrationCLI, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "test_sample.py").write_text("def test_wrong():\n    assert 1 == 2\n")
+
+    cli.run(["validate", str(tmp_path)])
+
+    assert "  - test_wrong: assert 1 == 2" in capsys.readouterr().out
+
+
+def test_missing_config_file_is_an_error(
+    cli: TestMigrationCLI, java_tests: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert cli.run(["--config", "nosuch.json", "discover", str(java_tests)]) == 1
+    assert "nosuch.json" in caplog.text
+
+
+@pytest.mark.parametrize(("verbosity", "shown"), [("-vv", False), ("-vvv", True)])
+def test_traceback_of_a_command_error(
+    java_tests: Path, tmp_path: Path, verbosity: str, shown: bool
+) -> None:
+    config_file = tmp_path / "bad.json"
+    config_file.write_text("{")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "qontinui_devtools.brobot_migration.cli",
+            verbosity,
+            "--config",
+            str(config_file),
+            "discover",
+            str(java_tests),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=50,
+    )
+
+    assert result.returncode == 1
+    assert ("Traceback" in result.stderr) is shown
 
 
 @pytest.mark.parametrize(
@@ -109,8 +182,9 @@ def test_dry_run_lists_targets_and_writes_no_test(
         ("def test_sample():\n    assert 1 == 2\n", 1, 0, 1),
         ("import no_such_module\n", 1, 0, 1),
         ("# no test\n", 1, 0, 1),
+        ("import pytest\n\ndef test_sample():\n    pytest.skip('x')\n", 1, 0, 0),
     ],
-    ids=["passing", "failing", "import error", "no test"],
+    ids=["passing", "failing", "import error", "no test", "only skipped"],
 )
 def test_validate_runs_the_tests_of_a_relative_directory(
     cli: TestMigrationCLI,

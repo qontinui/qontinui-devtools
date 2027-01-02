@@ -62,9 +62,10 @@ class ValidateCommand(BaseCommand):
                 OutputFormatter.save_validation_report(results, args.report_file)
                 print(f"\nReport saved to: {args.report_file}")
 
-            # Return error code if tests failed
-            exit_code = 0 if results.failed_tests == 0 else 1
-            return CommandResult(exit_code=exit_code)
+            if results.failed_tests == 0 and results.passed_tests == 0:
+                return CommandResult(exit_code=1, message="No test ran to its end")
+            return CommandResult(exit_code=0 if results.failed_tests == 0 else 1)
 
         except Exception as e:
+            self.log_traceback()
             return CommandResult(exit_code=1, message=f"Validation failed: {str(e)}")

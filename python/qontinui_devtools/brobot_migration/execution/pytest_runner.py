@@ -2,6 +2,7 @@
 Pytest test execution engine for running migrated Python tests.
 """
 
+import re
 import subprocess
 import sys
 import time
@@ -11,8 +12,8 @@ from typing import Any
 from ..core.interfaces import TestRunner
 from ..core.models import TestResult, TestResults
 
-# A loaded machine can need over 10 s to start pytest
-_VERSION_CHECK_TIMEOUT_S = 30
+# pytest --version took about 1 s at a load average of 350, and over 30 s at 590
+_VERSION_CHECK_TIMEOUT_S = 120
 
 
 class PytestRunner(TestRunner):
@@ -39,7 +40,7 @@ class PytestRunner(TestRunner):
             "-v",  # Verbose output
             "--tb=short",  # Short traceback format
             "--no-header",  # No pytest header
-            "--no-summary",  # No summary section
+            "-rfE",  # Name failures and errors whatever the verbosity
         ]
 
     def configure_test_environment(self, config: dict[str, Any]) -> None:
@@ -158,13 +159,8 @@ class PytestRunner(TestRunner):
             TestResults object with aggregated results
         """
         if not test_directory.exists():
-            return TestResults(
-                total_tests=0,
-                passed_tests=0,
-                failed_tests=0,
-                skipped_tests=0,
-                execution_time=0.0,
-                individual_results=[],
+            return self._create_failed_suite(
+                [test_directory], 0.0, "Test directory not found"
             )
 
         start_time = time.time()
@@ -173,13 +169,8 @@ class PytestRunner(TestRunner):
         test_files = self._discover_test_files(test_directory)
 
         if not test_files:
-            return TestResults(
-                total_tests=0,
-                passed_tests=0,
-                failed_tests=0,
-                skipped_tests=0,
-                execution_time=time.time() - start_time,
-                individual_results=[],
+            return self._create_failed_suite(
+                [test_directory], time.time() - start_time, "No test files found"
             )
 
         # Build pytest command for the entire suite
@@ -287,21 +278,19 @@ class PytestRunner(TestRunner):
             execution_time = time.time() - start_time
 
             # Parse results
-            return self._parse_suite_results(base_directory, result, execution_time, [])
+            return self._parse_suite_results(
+                base_directory, result, execution_time, [base_directory]
+            )
 
-        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as e:
             # SubprocessError: Timeout
             # OSError: File system errors, process execution failures
             # RuntimeError: Pytest execution errors
             # ValueError: Invalid command arguments or configuration
-            execution_time = time.time() - start_time
-            return TestResults(
-                total_tests=0,
-                passed_tests=0,
-                failed_tests=0,
-                skipped_tests=0,
-                execution_time=execution_time,
-                individual_results=[],
+            return self._create_failed_suite(
+                [base_directory],
+                time.time() - start_time,
+                f"Test execution failed: {str(e)}",
             )
 
     def _discover_test_files(self, directory: Path) -> list[Path]:
@@ -361,9 +350,9 @@ class PytestRunner(TestRunner):
 
         output = subprocess_result.stdout + subprocess_result.stderr
 
-        # Parse pytest output for test counts
+        # A test can write anything to stderr
         total_tests, passed_tests, failed_tests, skipped_tests = (
-            self._parse_test_counts(output)
+            self._parse_test_counts(subprocess_result.stdout)
         )
 
         # pytest exits with an error before any test on a usage or internal error
@@ -376,7 +365,22 @@ class PytestRunner(TestRunner):
             )
 
         # Create individual results from output
-        individual_results = self._parse_individual_results(output, test_files)
+        individual_results = self._parse_individual_results(
+            subprocess_result.stdout, test_files
+        )
+
+        # For example a plugin that fails the run, or pytest.exit() in a test
+        if failed_tests == 0 and subprocess_result.returncode != 0:
+            failed_run = self._create_failed_suite(
+                [test_directory],
+                execution_time,
+                f"pytest failed without a failed test "
+                f"(exit code {subprocess_result.returncode})",
+                output,
+            )
+            total_tests += 1
+            failed_tests = 1
+            individual_results += failed_run.individual_results
 
         return TestResults(
             total_tests=total_tests,
@@ -389,64 +393,56 @@ class PytestRunner(TestRunner):
 
     def _parse_test_counts(self, output: str) -> tuple[Any, ...]:
         """Parse test counts from pytest output."""
-        import re
+        # The last line with counts, such as "5 passed, 2 failed, 1 skipped in 0.10s":
+        # a test can print the like
+        count_pattern = r"(\d+)\s+(passed|failed|skipped|error)"
+        counts: dict[str, int] = {}
+        for line in reversed(output.splitlines()):
+            if matches := re.findall(count_pattern, line):
+                counts = {outcome: int(number) for number, outcome in matches}
+                break
 
-        # Look for pytest summary line like "5 passed, 2 failed, 1 skipped"
-        summary_pattern = r"(\d+)\s+passed|(\d+)\s+failed|(\d+)\s+skipped|(\d+)\s+error"
-
-        passed = 0
-        failed = 0
-        errors = 0
-        skipped = 0
-
-        for line in output.split("\n"):
-            if re.search(summary_pattern, line):
-                matches = re.findall(summary_pattern, line)
-                for match in matches:
-                    if "passed" in line and match[0]:
-                        passed = int(match[0])
-                    elif "failed" in line and match[1]:
-                        failed = int(match[1])
-                    elif "skipped" in line and match[2]:
-                        skipped = int(match[2])
-                    elif "error" in line and match[3]:
-                        errors = int(match[3])
-
-        failed += errors  # Count errors as failures
-        total = passed + failed + skipped
-        return total, passed, failed, skipped
+        passed = counts.get("passed", 0)
+        failed = counts.get("failed", 0) + counts.get("error", 0)
+        skipped = counts.get("skipped", 0)
+        return passed + failed + skipped, passed, failed, skipped
 
     def _parse_individual_results(
         self, output: str, test_files: list[Path]
     ) -> list[TestResult]:
         """Parse individual test results from pytest output."""
-        results: list[Any] = []
+        # "path::test PASSED [ 50%]" with -v; "FAILED path::test - message" with -rfE,
+        # where a collection error names only the path
+        progress, _, summary = output.rpartition("= short test summary info =")
+        if not progress:
+            progress, summary = summary, ""
+        found = [
+            (match.group(1), match.group(2), "Test failed")
+            for match in re.finditer(
+                r"^(\S[^\n]*?::[^\n]+?) (PASSED|FAILED)\b", progress, re.MULTILINE
+            )
+        ] + [
+            (match.group(2), match.group(1), match.group(3) or "Test failed")
+            for match in re.finditer(
+                r"^(FAILED|ERROR) (\S.*?)(?: - (.*))?$", summary, re.MULTILINE
+            )
+        ]
 
-        # This is a simplified parser - in practice, you'd want to use
-        # pytest's JSON report feature for more accurate parsing
-        lines = output.split("\n")
+        results: dict[str, TestResult] = {}
+        for node_id, outcome, message in found:
+            test_file, _, test_name = node_id.partition("::")
+            passed = outcome == "PASSED"
+            results[node_id] = TestResult(
+                test_name=test_name.rpartition("::")[2] or test_file,
+                test_file=test_file,
+                passed=passed,
+                execution_time=0.0,  # Would need more detailed parsing
+                error_message="" if passed else message,
+                stack_trace="",
+                output=f"{node_id} {outcome}",
+            )
 
-        for line in lines:
-            if "::" in line and ("PASSED" in line or "FAILED" in line):
-                parts = line.split("::")
-                if len(parts) >= 2:
-                    file_part = parts[0].strip()
-                    test_name = parts[-1].split()[0]
-                    passed = "PASSED" in line
-
-                    results.append(
-                        TestResult(
-                            test_name=test_name,
-                            test_file=file_part,
-                            passed=passed,
-                            execution_time=0.0,  # Would need more detailed parsing
-                            error_message="" if passed else "Test failed",
-                            stack_trace="",
-                            output=line,
-                        )
-                    )
-
-        return results
+        return list(results.values())
 
     def _extract_error_message(self, output: str) -> str:
         """Extract error message from pytest output."""

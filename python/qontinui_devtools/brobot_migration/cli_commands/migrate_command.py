@@ -94,9 +94,6 @@ class MigrateCommand(BaseCommand):
         if error := self.validate_path_exists(args.source, "Source directory"):
             return error
 
-        # Create target directory if it doesn't exist
-        args.target.mkdir(parents=True, exist_ok=True)
-
         try:
             # Load or create configuration
             config = ConfigLoader.load_or_create(args)
@@ -106,6 +103,9 @@ class MigrateCommand(BaseCommand):
 
             if args.dry_run:
                 return self._handle_dry_run(orchestrator, args.source, args.target)
+
+            # Create target directory if it doesn't exist
+            args.target.mkdir(parents=True, exist_ok=True)
 
             # Execute migration
             print("Starting migration process...")
@@ -121,9 +121,17 @@ class MigrateCommand(BaseCommand):
                 )
 
             # Return appropriate exit code
+            if failed := orchestrator.migration_state["failed_migrations"]:
+                errors = "\n".join(f"  {migration['error']}" for migration in failed)
+                return CommandResult(
+                    exit_code=1, message=f"{len(failed)} files not migrated:\n{errors}"
+                )
+            if results.total_tests == 0:
+                return CommandResult(exit_code=1, message="No tests found to migrate")
             return CommandResult(exit_code=0 if results.failed_tests == 0 else 1)
 
         except Exception as e:
+            self.log_traceback()
             return CommandResult(exit_code=1, message=f"Migration failed: {str(e)}")
 
     def _handle_dry_run(
@@ -139,8 +147,10 @@ class MigrateCommand(BaseCommand):
 
             print(f"Found {len(discovered_tests)} test files:")
 
-            for test_file in discovered_tests:
-                target_path = orchestrator._generate_target_path(test_file, target)
+            target_paths = orchestrator._generate_target_paths(discovered_tests, target)
+            for test_file, target_path in zip(
+                discovered_tests, target_paths, strict=True
+            ):
                 print(f"  {test_file.path} -> {target_path}")
                 print(f"    Type: {test_file.test_type.value}")
                 print(f"    Package: {test_file.package}")
@@ -148,7 +158,8 @@ class MigrateCommand(BaseCommand):
                     print(f"    Mock usage: {len(test_file.mock_usage)} mocks")
                 print()
 
-            return CommandResult(exit_code=0)
+            return CommandResult(exit_code=0 if discovered_tests else 1)
 
         except Exception as e:
+            self.log_traceback()
             return CommandResult(exit_code=1, message=f"Dry run failed: {str(e)}")

@@ -151,8 +151,10 @@ Examples:
             level = logging.ERROR
 
         logging.basicConfig(
-            level=level, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
         )
+        # An import has already configured logging, which makes basicConfig do nothing
+        logging.getLogger().setLevel(level)
 
 
 def main() -> None:

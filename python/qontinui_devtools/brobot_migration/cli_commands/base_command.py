@@ -1,5 +1,6 @@
 """Base command interface following Command Pattern."""
 
+import logging
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass
@@ -47,6 +48,10 @@ class BaseCommand(ABC):
             CommandResult with exit code and optional message
         """
         pass
+
+    def log_traceback(self) -> None:
+        """Log the traceback of the handled exception, which -vvv shows."""
+        logging.debug("Traceback:", exc_info=True)
 
     def validate_path_exists(self, path: Path, path_name: str) -> CommandResult | None:
         """
