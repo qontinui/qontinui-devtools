@@ -95,7 +95,7 @@ class ReportAggregator:
             from ..import_analysis import CircularDependencyDetector
 
             detector = CircularDependencyDetector(str(self.project_path))
-            cycles = detector.analyze()
+            cycles = [found.cycle for found in detector.analyze()]
 
             return {
                 "circular_dependencies": len(cycles),
@@ -119,7 +119,7 @@ class ReportAggregator:
             god_classes: list[Any] = []
 
             # Scan all Python files
-            for py_file in self.project_path.rglob("*.py"):
+            for py_file in self._python_files():
                 try:
                     classes = detector.analyze_file(str(py_file))
                     god_classes.extend(classes)
@@ -139,7 +139,7 @@ class ReportAggregator:
             violations: list[Any] = []
 
             # Scan all Python files
-            for py_file in self.project_path.rglob("*.py"):
+            for py_file in self._python_files():
                 try:
                     file_violations = analyzer.analyze_file(str(py_file))
                     violations.extend(file_violations)
@@ -164,8 +164,8 @@ class ReportAggregator:
         }
 
         # Count files and lines
-        for py_file in self.project_path.rglob("*.py"):
-            if "test" in str(py_file):
+        for py_file in self._python_files():
+            if "test" in py_file.relative_to(self.project_path).as_posix():
                 continue
 
             try:
@@ -201,6 +201,16 @@ class ReportAggregator:
 
         return result
 
+    def _python_files(self) -> list[Path]:
+        """Find the project's Python files, leaving out environments and caches."""
+        skipped = {".git", ".venv", "venv", "node_modules", "__pycache__"}
+        # Only what is below the project counts, not the directory it lives in
+        return [
+            path
+            for path in self.project_path.rglob("*.py")
+            if skipped.isdisjoint(path.relative_to(self.project_path).parts[:-1])
+        ]
+
     def _run_concurrency_analysis(self) -> dict[str, Any]:
         """Run concurrency analysis using RaceConditionDetector."""
         try:
@@ -210,7 +220,7 @@ class ReportAggregator:
             parse_errors: dict[str, str] = {}
 
             # Scan all Python files
-            for py_file in self.project_path.rglob("*.py"):
+            for py_file in self._python_files():
                 # One detector per file, so a failure stays with its own file
                 detector = RaceConditionDetector()
                 try:
